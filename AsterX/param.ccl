@@ -141,11 +141,11 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
 
 restricted:
 
-BOOLEAN use_ho_fv "HO FV terms" STEERABLE=always
+BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
 {
 } no
 
-BOOLEAN shock_pv_fallback "In HO FV scheme, disable 4th order cell/face averaging when shocks are detected?" STEERABLE=always
+BOOLEAN shock_pv_fallback "In HO FV scheme, disable 4th order cell/face averaging when shocks are detected?" STEERABLE=never
 {
 } no
 

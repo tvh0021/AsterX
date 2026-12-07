@@ -283,6 +283,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
       if (mask_local != 1.0) {
         c2p_Noble.bh_interior<EOSType, false>(eos_3p, pv_seeds, cv, glo);
         pv = pv_seeds;
+        write_back_cons = true;
         call_c2p = false;
       }
     }

@@ -35,7 +35,10 @@ LOFlagVar(const GF3D2<const CCTK_REAL> &gf, const CCTK_REAL ref,
     const CCTK_REAL d1Q = abs(0.5 * (qip - qim));
     const CCTK_REAL d2Q = abs(qip - 2.0 * qi + qim);
     const CCTK_REAL d3Q = abs(0.5 * (qipp - 2.0 * qip + 2.0 * qim - qimm));
-    const CCTK_REAL d4Q = abs(qipp - 4.0 * qip + 6.0 * qi - 4.0 * qim + qimm);
+    // Scale 4th difference by 1/4 so its O(1) step response matches d3Q and
+    // small odd-even post-shock ripples are not amplified 16x.
+    const CCTK_REAL d4Q =
+        0.25 * abs(qipp - 4.0 * qip + 6.0 * qi - 4.0 * qim + qimm);
 
     const CCTK_REAL eta_o = d3Q / (d0Q + d1Q + d3Q + epslo);
     const CCTK_REAL eta_e = d4Q / (d0Q + d2Q + d4Q + epslo);
@@ -56,6 +59,8 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
   // const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
 
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
+  const int iter = cctk_iteration;
+  const CCTK_REAL flag_etac = (eta_thresh > 0.0) ? (eta_thresh * 1.001) : 1.0;
 
   grid.loop_allmn_device<1, 1, 1>(
       grid.nghostzones, 2,
@@ -68,7 +73,7 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
                 : rho_abs_min;
         rho_atm = std::max(eos_3p->rgrho.min, rho_atm);
         if (rho(p.I) <= rho_atm * (1.0 + atmo_tol)) {
-          etac(p.I) = eta_thresh * 1.001;
+          etac(p.I) = flag_etac;
           return;
         }
 
@@ -87,7 +92,7 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
           const CCTK_REAL dtemp_PVprime = itemp * abs(temperature(p.I) - temp_PVprimeL);
           const CCTK_REAL dtemp_CAreavg = itemp * abs(temperature(p.I) - temp_CAreavgL);
           if ((dtemp_PVprime > dtemp_thresh) || (dtemp_CAreavg > dtemp_thresh)) {
-            etac(p.I) = eta_thresh * 1.001;
+            etac(p.I) = flag_etac;
             return;
           }
         }
@@ -96,7 +101,7 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
         // largest if all checks pass.
         CCTK_REAL etac_tot = 0.0;
 
-        // Check density
+        // Check density unconditionally (catches shocks, contacts, and surfaces)
         CCTK_REAL etacL = LOFlagVar(rho, rho(p.I), p);
         if (etacL > etac_tot) {
           etac_tot = etacL;
@@ -106,28 +111,49 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
           }
         }
 
-        // Check pressure
-        etacL = LOFlagVar(press, press(p.I), p);
-        if (etacL > etac_tot) {
-          etac_tot = etacL;
-          if (etac_tot > eta_thresh) {
-            etac(p.I) = etac_tot;
-            return;
-          }
-        }
-
-        // Calculate c_sound
+        // Gate velocity and non-steep pressure shock triggers on local
+        // compression (-div v_undiv > eta_thresh * c_s) so smooth shear/Alfven
+        // waves and hydrostatic stellar cores stay 4th-order. Still check
+        // pressure when there is a steep relative jump (e.g., uniform-density
+        // blast with v = 0) or at iteration 0.
         const CCTK_REAL cs =
             eos_3p->csnd_from_rho_temp_ye(rho(p.I), temperature(p.I), Ye(p.I));
-
-        // Check velocity
+        CCTK_REAL div_v_undiv = 0.0;
+        CCTK_REAL max_dp_rel = 0.0;
+        constexpr CCTK_REAL eps_p = 1e-22;
         for (int dir = 0; dir < 3; dir++) {
-          etacL = LOFlagVar(gf_vels(dir), cs, p);
+          div_v_undiv += 0.5 * (gf_vels(dir)(p.I + p.DI[dir]) -
+                                gf_vels(dir)(p.I - p.DI[dir]));
+          const CCTK_REAL pm = press(p.I - p.DI[dir]);
+          const CCTK_REAL pp = press(p.I + p.DI[dir]);
+          const CCTK_REAL dp_rel = abs(pp - pm) / (abs(pp) + abs(pm) + eps_p);
+          max_dp_rel = max(max_dp_rel, dp_rel);
+        }
+        const bool compressive = (-div_v_undiv > eta_thresh * cs);
+        const bool steep_press = (max_dp_rel > 0.1);
+
+        if (compressive || steep_press || iter == 0) {
+          // Check pressure
+          etacL = LOFlagVar(press, press(p.I), p);
           if (etacL > etac_tot) {
             etac_tot = etacL;
             if (etac_tot > eta_thresh) {
               etac(p.I) = etac_tot;
               return;
+            }
+          }
+        }
+
+        if (compressive) {
+          // Check velocity
+          for (int dir = 0; dir < 3; dir++) {
+            etacL = LOFlagVar(gf_vels(dir), cs, p);
+            if (etacL > etac_tot) {
+              etac_tot = etacL;
+              if (etac_tot > eta_thresh) {
+                etac(p.I) = etac_tot;
+                return;
+              }
             }
           }
         }
@@ -227,13 +253,20 @@ extern "C" void AsterX_SetLOFlag(CCTK_ARGUMENTS) {
           LOflag(p.I) = 1.0;
           return;
         }
-        // Check nearest neighbors
+        // Check self, 6 face-adjacent, and 12 edge-adjacent neighbors
+        // (|di| + |dj| + |dk| <= 2). This matches the 19-cell footprint of
+        // laplace_3d and calc_FV_flux (whose transverse laplace_perp reads
+        // faces bordering edge-adjacent cells), omitting only the 8 corners.
         bool flag = false;
-        for (int kk=-1; kk<2; kk++) { 
-          for (int jj=-1; jj<2; jj++) { 
-            for (int ii=-1; ii<2; ii++) { 
-              const auto II = p.I + ii * p.DI[0] + jj * p.DI[1] + kk * p.DI[2];
-              flag = flag || (etac(II) > eta_thresh);
+        for (int dk = -1; dk <= 1 && !flag; ++dk) {
+          for (int dj = -1; dj <= 1 && !flag; ++dj) {
+            for (int di = -1; di <= 1 && !flag; ++di) {
+              if (abs(di) + abs(dj) + abs(dk) <= 2) {
+                if (etac(p.I + di * p.DI[0] + dj * p.DI[1] + dk * p.DI[2]) >
+                    eta_thresh) {
+                  flag = true;
+                }
+              }
             }
           }
         }

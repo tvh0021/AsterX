@@ -149,13 +149,40 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
 
   RestrictFromAlignedChildren(cctkGH, restrict_groups);
   // The restriction only rewrites the coarse valid regions. At
-  // hydro_correction_order > 2 the flux-difference stencil in AsterX_RHS reads
-  // one face beyond each box's interior, so refresh the same-level ghost copies
-  // from the (now restricted) neighbouring interiors; otherwise a cell next to
-  // an interprocess boundary sees a restricted flux on one side and the stale
+  // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
+  // laplace_perp), the flux-difference stencil in AsterX_RHS reads one face
+  // beyond each box's interior, so refresh the same-level ghost copies from
+  // the (now restricted) neighbouring interiors; otherwise a cell next to an
+  // interprocess boundary sees a restricted flux on one side and the stale
   // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
-  if (hydro_correction_order > 2)
+  if (use_ho_fv || hydro_correction_order > 2)
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
+}
+
+extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  if (CCTK_MyProc(nullptr) != 0)
+    return;
+  if (!use_uct) {
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "AsterX::use_ho_fv = yes with AsterX::use_uct = no: default "
+               "Flux-CT uses a 2nd-order midpoint average of face fluxes and "
+               "degrades MHD convergence to 2nd order. Set "
+               "AsterX::use_uct = \"yes\" (Upwind-CT) for 4th-order MHD.");
+    if (use_subcycling) {
+      CCTK_VWARN(CCTK_WARN_ALERT,
+                 "AsterX::use_ho_fv = yes with AsterX::use_uct = no and "
+                 "subcycling enabled: Flux-CT does not populate longitudinal "
+                 "refinement ghosts of E; set AsterX::use_uct = \"yes\".");
+    }
+  }
+  if (use_pplim) {
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "AsterX::use_ho_fv = yes with AsterX::use_pplim = yes: the "
+               "positivity-preserving limiter acts on point fluxes before "
+               "HOFV adds the transverse Laplacian correction, so positivity "
+               "is not guaranteed.");
+  }
 }
 
 // Scheduled only with restrict_fluxes, without subcycling and without
@@ -211,14 +238,45 @@ extern "C" void AsterX_RestrictAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::G")};
 
   RestrictFromAlignedChildren(cctkGH, restrict_groups);
-  // Same as in AsterX_RestrictFluxes: at mag_correction_order > 2 the D_i G
+  // Same as in AsterX_RestrictFluxes: at mag_correction_order > 2, the D_i G
   // stencil in CalcRHSofAvec_impl reads one ghost vertex of G, so its ghost
-  // copies must match the restricted interiors of the neighbouring boxes. Only
-  // the generalized Lorenz gauge has that term; in the algebraic gauge G is
-  // not read at all.
+  // copies must match the restricted interiors of the neighbouring boxes.
+  // (Under HOFV, D_i G uses the exact 2-point edge difference.)
   if (mag_correction_order > 2 &&
       CCTK_EQUALS(vector_potential_gauge, "generalized Lorenz"))
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
+}
+
+extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::Ex"),
+                                          CCTK_GroupIndex("AsterX::Ey"),
+                                          CCTK_GroupIndex("AsterX::Ez")};
+
+  // Under subcycling, exchange same-level and physical-boundary ghosts only so
+  // UCT's stage-local longitudinal refinement ghosts are not overwritten by
+  // stale/invalidated parent electric fields.
+  if (use_subcycling) {
+    SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+    assert(active_levels);
+    for (const int gi : groups) {
+      active_levels->loop_serially([&](auto &restrict leveldata) {
+        auto &restrict groupdata = *leveldata.groupdata.at(gi);
+        assert(!groupdata.mfab.empty());
+        for (int vi = 0; vi < groupdata.numvars; ++vi) {
+          groupdata.valid.at(0).at(vi).set_ghosts(true, []() {
+            return "AsterX_SyncE: Mark ghost zones as valid";
+          });
+          if (groupdata.all_faces_have_symmetries_or_boundaries())
+            groupdata.valid.at(0).at(vi).set_outer(true, []() {
+              return "AsterX_SyncE: Mark outer boundaries as valid";
+            });
+        }
+      });
+    }
+  } else {
+    SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
+  }
 }
 
 extern "C" void AsterX_ProlongatedBstag(CCTK_ARGUMENTS) {
@@ -244,6 +302,9 @@ extern "C" void AsterX_CommdB(CCTK_ARGUMENTS) {
 }
 
 extern "C" void AsterX_CommConsCA(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  if (!use_ho_fv)
+    return;
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::cons_vector")};
 
   SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);

@@ -80,47 +80,45 @@ template <int dir> void ComputeStaggeredB(CCTK_ARGUMENTS) {
   constexpr array<int, dim> face_centred = {!(dir == 0), !(dir == 1),
                                             !(dir == 2)};
 
-  const int nloop = (mag_correction_order - 2) / 2;
-  grid.loop_allmn_device<face_centred[0], face_centred[1], face_centred[2]>(
-      grid.nghostzones, nloop,
+  // Fill every point at second order first. The high-order stencil below
+  // overwrites all points except the outer nloop layers, which keep the
+  // second-order values. This avoids loop_outer_n_device, which does not reach
+  // ghost points that lie outside the interior in a tangential direction.
+  grid.loop_all_device<face_centred[0], face_centred[1], face_centred[2]>(
+      grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         if (dir == 0) {
           /* dBx is curl(A) at (i-1/2,j,k) */
-          dBx_stag(p.I) =
-              calc_fd_forward_midpoint<1>(Avec_z, p, mag_correction_order) -
-              calc_fd_forward_midpoint<2>(Avec_y, p, mag_correction_order);
+          dBx_stag(p.I) = calc_fd_forward_midpoint<1>(Avec_z, p, 2) -
+                          calc_fd_forward_midpoint<2>(Avec_y, p, 2);
         } else if (dir == 1) {
           /* dBy is curl(A) at (i,j-1/2,k) */
-          dBy_stag(p.I) =
-              calc_fd_forward_midpoint<2>(Avec_x, p, mag_correction_order) -
-              calc_fd_forward_midpoint<0>(Avec_z, p, mag_correction_order);
+          dBy_stag(p.I) = calc_fd_forward_midpoint<2>(Avec_x, p, 2) -
+                          calc_fd_forward_midpoint<0>(Avec_z, p, 2);
         } else if (dir == 2) {
           /* dBz is curl(A) at (i,j,z-1/2) */
-          dBz_stag(p.I) =
-              calc_fd_forward_midpoint<0>(Avec_y, p, mag_correction_order) -
-              calc_fd_forward_midpoint<1>(Avec_x, p, mag_correction_order);
+          dBz_stag(p.I) = calc_fd_forward_midpoint<0>(Avec_y, p, 2) -
+                          calc_fd_forward_midpoint<1>(Avec_x, p, 2);
         }
-
-        // TODO: need to implement copy conditions?
       });
 
-  // Calculate Bstag in boundaries/ghosts with lower order
+  const int nloop = (mag_correction_order - 2) / 2;
   if (nloop != 0) {
-    grid.loop_outer_n_device<face_centred[0], face_centred[1], face_centred[2]>(
+    grid.loop_allmn_device<face_centred[0], face_centred[1], face_centred[2]>(
         grid.nghostzones, nloop,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           if (dir == 0) {
-            /* dBx is curl(A) at (i-1/2,j,k) */
-            dBx_stag(p.I) = calc_fd_forward_midpoint<1>(Avec_z, p, 2) -
-                            calc_fd_forward_midpoint<2>(Avec_y, p, 2);
+            dBx_stag(p.I) =
+                calc_fd_forward_midpoint<1>(Avec_z, p, mag_correction_order) -
+                calc_fd_forward_midpoint<2>(Avec_y, p, mag_correction_order);
           } else if (dir == 1) {
-            /* dBy is curl(A) at (i,j-1/2,k) */
-            dBy_stag(p.I) = calc_fd_forward_midpoint<2>(Avec_x, p, 2) -
-                            calc_fd_forward_midpoint<0>(Avec_z, p, 2);
+            dBy_stag(p.I) =
+                calc_fd_forward_midpoint<2>(Avec_x, p, mag_correction_order) -
+                calc_fd_forward_midpoint<0>(Avec_z, p, mag_correction_order);
           } else if (dir == 2) {
-            /* dBz is curl(A) at (i,j,z-1/2) */
-            dBz_stag(p.I) = calc_fd_forward_midpoint<0>(Avec_y, p, 2) -
-                            calc_fd_forward_midpoint<1>(Avec_x, p, 2);
+            dBz_stag(p.I) =
+                calc_fd_forward_midpoint<0>(Avec_y, p, mag_correction_order) -
+                calc_fd_forward_midpoint<1>(Avec_x, p, mag_correction_order);
           }
         });
   }
@@ -133,27 +131,29 @@ template <int dir> void SetStagIndicator(CCTK_ARGUMENTS) {
   constexpr array<int, dim> face_centred = {!(dir == 0), !(dir == 1),
                                             !(dir == 2)};
 
-  grid.loop_int_device<face_centred[0], face_centred[1], face_centred[2]>(
+  // Clear the whole indicator, then mark the interior. This gives the outer
+  // points zero without relying on a driver-specific outer-loop operation.
+  grid.loop_all_device<face_centred[0], face_centred[1], face_centred[2]>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         // Temporarily use a_i GF as helper
-        if (dir == 0) {
-          amin_xface(p.I) = 1.0;
-        } else if (dir == 1) {
-          amin_yface(p.I) = 1.0;
-        } else if (dir == 2) {
-          amin_zface(p.I) = 1.0;
-        }
-      });
-  grid.loop_outer_device<face_centred[0], face_centred[1], face_centred[2]>(
-      grid.nghostzones,
-      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         if (dir == 0) {
           amin_xface(p.I) = 0.0;
         } else if (dir == 1) {
           amin_yface(p.I) = 0.0;
         } else if (dir == 2) {
           amin_zface(p.I) = 0.0;
+        }
+      });
+  grid.loop_int_device<face_centred[0], face_centred[1], face_centred[2]>(
+      grid.nghostzones,
+      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        if (dir == 0) {
+          amin_xface(p.I) = 1.0;
+        } else if (dir == 1) {
+          amin_yface(p.I) = 1.0;
+        } else if (dir == 2) {
+          amin_zface(p.I) = 1.0;
         }
       });
 }
@@ -201,6 +201,20 @@ template <int dir> void ComputeStaggeredPointValB(CCTK_ARGUMENTS) {
 
   constexpr array<int, dim> face_centred = {!(dir == 0), !(dir == 1),
                                             !(dir == 2)};
+
+  // The perpendicular Laplacian has no stencil in the outermost layer, which
+  // keeps the face average.
+  grid.loop_all_device<face_centred[0], face_centred[1], face_centred[2]>(
+      grid.nghostzones,
+      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        if (dir == 0) {
+          dBx_stag(p.I) = dBx_stag_fa(p.I);
+        } else if (dir == 1) {
+          dBy_stag(p.I) = dBy_stag_fa(p.I);
+        } else if (dir == 2) {
+          dBz_stag(p.I) = dBz_stag_fa(p.I);
+        }
+      });
 
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
   grid.loop_imix_allmn_device<face_centred[0], face_centred[1], face_centred[2]>(
@@ -260,10 +274,29 @@ extern "C" void AsterX_CommIndicator(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_CommIndicator;
   DECLARE_CCTK_PARAMETERS;
 
+  // Exchange amin_*face (component 1 of a_*face) across same-level neighbor
+  // boxes and periodic wraparound WITHOUT applying physical outer boundary
+  // conditions. Calling SyncGroupsByDirIGhostOnly would invoke FillPatch_Sync
+  // and extrapolate 1.0 into physical outer ghosts, defeating the indicator
+  // (Bug A1 / HOFV-BC-001). Single-patch only (matching FillGhostsFromNeighbours
+  // in sync.cxx; multipatch would require inter-patch interpolation).
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::a_xface"),
                                           CCTK_GroupIndex("AsterX::a_yface"),
                                           CCTK_GroupIndex("AsterX::a_zface")};
-  SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  assert(CarpetX::active_levels);
+  assert(CarpetX::ghext->num_patches() == 1);
+  for (const int gi : groups) {
+    CarpetX::active_levels->loop_serially([&](auto &restrict leveldata) {
+      auto &restrict groupdata = *leveldata.groupdata.at(gi);
+      assert(!groupdata.mfab.empty());
+      const auto &geom = CarpetX::ghext->patchdata.at(leveldata.patch)
+                             .amrcore->Geom(leveldata.level);
+      auto &mfab = *groupdata.mfab.at(0);
+      assert(mfab.nComp() >= 2);
+      mfab.FillBoundary(1, 1, mfab.nGrowVect(), geom.periodicity());
+    });
+  }
+  CarpetX::synchronize();
 }
 
 extern "C" void AsterX_SetdBstagIter(CCTK_ARGUMENTS) {
@@ -297,15 +330,29 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
 
   *dBstag_pv_iter -= 1;
 
+  static const std::vector<int> groups = {
+      CCTK_GroupIndex("AsterX::dBx_stag"),
+      CCTK_GroupIndex("AsterX::dBy_stag"),
+      CCTK_GroupIndex("AsterX::dBz_stag")};
   int minghosts =
       min(cctk_nghostzones[0], min(cctk_nghostzones[1], cctk_nghostzones[2]));
   if (*dBstag_pv_iter == 0 ||
       ((n_dBstagpv_iters - *dBstag_pv_iter) % minghosts == 0)) {
-    static const std::vector<int> groups = {
-        CCTK_GroupIndex("AsterX::dBx_stag"),
-        CCTK_GroupIndex("AsterX::dBy_stag"),
-        CCTK_GroupIndex("AsterX::dBz_stag")};
     SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  } else {
+    // Keep physical outer and symmetry ghosts consistent with the current
+    // deconvolved iterate without extra MPI communication. Leaving physical
+    // ghosts frozen at dB_stag_fa injects an O(h^2) transverse jump into
+    // laplace_perp at boundary-adjacent interior faces (Bug A2 / HOFV-ORDER-001).
+    assert(CarpetX::active_levels);
+    for (const int gi : groups) {
+      CarpetX::active_levels->loop_serially([&](auto &restrict leveldata) {
+        auto &restrict groupdata = *leveldata.groupdata.at(gi);
+        assert(!groupdata.mfab.empty());
+        groupdata.apply_boundary_conditions(*groupdata.mfab.at(0));
+      });
+    }
+    CarpetX::synchronize();
   }
 }
 /* End Point Value dBstag Calculation */
@@ -315,18 +362,29 @@ extern "C" void AsterX_ComputedBFromdBstag(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_ComputedBFromdBstag;
   DECLARE_CCTK_PARAMETERS;
 
-  const int interp_order = use_ho_fv ? 4 : mag_correction_order;
-  grid.loop_int_device<1, 1, 1>(
+  // Second order everywhere, so the outer boundary is defined. Then overwrite
+  // all points whose high-order stencil fits.
+  grid.loop_all_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        /* Interpolation of staggered B components to cell center
-         */
-        const int ordL =
-            ((LOflag(p.I) > 0.0) && shock_Bstag_fallback) ? 2 : interp_order;
-        dBx(p.I) = calc_avg_f2c(dBx_stag, p, 0, ordL);
-        dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, ordL);
-        dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, ordL);
+        dBx(p.I) = calc_avg_f2c(dBx_stag, p, 0, 2);
+        dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, 2);
+        dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, 2);
       });
+
+  const int interp_order = use_ho_fv ? 4 : mag_correction_order;
+  const int nloop = (interp_order - 2) / 2;
+  if (nloop != 0) {
+    grid.loop_allmn_device<1, 1, 1>(
+        grid.nghostzones, nloop,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const int ordL =
+              ((LOflag(p.I) > 0.0) && shock_Bstag_fallback) ? 2 : interp_order;
+          dBx(p.I) = calc_avg_f2c(dBx_stag, p, 0, ordL);
+          dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, ordL);
+          dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, ordL);
+        });
+  }
 }
 
 extern "C" void AsterX_ComputeBFromdB(CCTK_ARGUMENTS) {

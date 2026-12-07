@@ -121,6 +121,9 @@ extern "C" void AsterX_LineAvgAvec_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_LineAvgAvec_Initial;
   DECLARE_CCTK_PARAMETERS;
 
+  if (!use_ho_fv)
+    return;
+
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
   // Use E GFs as temporary storage
   grid.loop_int_device<1, 0, 0>(
@@ -146,6 +149,9 @@ extern "C" void AsterX_LineAvgAvec_Initial(CCTK_ARGUMENTS) {
 extern "C" void AsterX_CopyLineAvgAvec_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_CopyLineAvgAvec_Initial;
   DECLARE_CCTK_PARAMETERS;
+
+  if (!use_ho_fv)
+    return;
 
   grid.loop_int_device<1, 0, 0>(
       grid.nghostzones,

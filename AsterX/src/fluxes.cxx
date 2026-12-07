@@ -90,8 +90,11 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   const vec<GF3D2<const CCTK_REAL>, dim> gf_Bvecs{Bvecx, Bvecy, Bvecz};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_dBstags{dBx_stag, dBy_stag,
                                                     dBz_stag};
+  // Face averages of dBstag; only read with HO FV (AsterX_InitFaceAvgB zeroes
+  // them otherwise, so the group is always defined)
   const vec<GF3D2<const CCTK_REAL>, dim> gf_dBstag_fas{dBx_stag_fa, dBy_stag_fa,
-                                                    dBz_stag_fa};
+                                                       dBz_stag_fa};
+  const bool Bstag_fallback = use_ho_fv && shock_Bstag_fallback;
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
 
@@ -334,6 +337,16 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           temp_rc(1) = temperature(p.I);
           Ye_rc(1) = Ye(p.I);
           entropy_rc(1) = entropy(p.I);
+
+          // Clamp unphysical raw cell states (e.g., extrapolated outer ghosts)
+          for (int f = 0; f < 2; ++f) {
+            if (rho_rc(f) < rho_atm(f)) rho_rc(f) = rho_atm(f);
+            if (Ye_rc(f) < eos_3p->rgye.min) Ye_rc(f) = eos_3p->rgye.min;
+            if (Ye_rc(f) > eos_3p->rgye.max) Ye_rc(f) = eos_3p->rgye.max;
+            if (entropy_rc(f) < 0.0) entropy_rc(f) = 0.0;
+            if (temp_rc(f) <= 0.0 || temp_rc(f) < eos_3p->rgtemp.min)
+              temp_rc(f) = std::max(eos_3p->rgtemp.min, t_atmo);
+          }
         }
       }
       // End lower-order
@@ -378,6 +391,22 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           press_rc(1) = press(p.I);
           Ye_rc(1) = Ye(p.I);
           entropy_rc(1) = entropy(p.I);
+
+          // Clamp unphysical raw cell states (e.g., extrapolated outer ghosts)
+          for (int f = 0; f < 2; ++f) {
+            if (rho_rc(f) < rho_atm(f)) rho_rc(f) = rho_atm(f);
+            if (Ye_rc(f) < eos_3p->rgye.min) Ye_rc(f) = eos_3p->rgye.min;
+            if (Ye_rc(f) > eos_3p->rgye.max) Ye_rc(f) = eos_3p->rgye.max;
+            if (entropy_rc(f) < 0.0) entropy_rc(f) = 0.0;
+            if (press_rc(f) <= 0.0) {
+              CCTK_REAL eps_fl = std::max(
+                  eos_3p->range_eps_from_rho_ye(rho_rc(f), Ye_rc(f)).min,
+                  eps_atmo);
+              press_rc(f) = std::max(
+                  eos_3p->press_from_rho_eps_ye(rho_rc(f), eps_fl, Ye_rc(f)),
+                  CCTK_REAL(0.0));
+            }
+          }
         }
       }
       // End lower-order
@@ -399,12 +428,12 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     // Use staggered dB for i == dir_i
     vec<vec<CCTK_REAL, 2>, 3> Bs_rc;
 
-    // Assign the value for the primary direction
-    CCTK_REAL dBstagL;
-    if (flag && shock_Bstag_fallback)
-      dBstagL = gf_dBstag_fas(dir_i)(p.I); // use avg. dBstag if LO flag is used to ensure div(B) = 0 in flux stencil.
-    else
-      dBstagL = gf_dBstags(dir_i)(p.I);
+    // Assign the value for the primary direction. Where the shock detector
+    // falls back to low order, use the face average so that div(B) = 0 holds
+    // in the flux stencil.
+    const CCTK_REAL dBstagL = (flag && Bstag_fallback)
+                                  ? gf_dBstag_fas(dir_i)(p.I)
+                                  : gf_dBstags(dir_i)(p.I);
     const CCTK_REAL val = dBstagL / sqrtg;
     Bs_rc(dir_i)(0) = val;
     Bs_rc(dir_i)(1) = val;
@@ -757,12 +786,12 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
       // Use staggered dB for i == dir_i
       vec<vec<CCTK_REAL, 2>, 3> Bs_ppl;
 
-      // Assign the value for the primary direction
-      CCTK_REAL dBstagL;
-      if (flag && shock_Bstag_fallback)
-        dBstagL = gf_dBstag_fas(dir_i)(p.I); // use avg. dBstag if LO flag is used to ensure div(B) = 0 in flux stencil.
-      else
-        dBstagL = gf_dBstags(dir_i)(p.I);
+      // Assign the value for the primary direction. Where the shock detector
+      // falls back to low order, use the face average so that div(B) = 0 holds
+      // in the flux stencil.
+      const CCTK_REAL dBstagL = (flag && Bstag_fallback)
+                                    ? gf_dBstag_fas(dir_i)(p.I)
+                                    : gf_dBstags(dir_i)(p.I);
       const CCTK_REAL val = dBstagL / sqrtg;
       Bs_ppl(dir_i)(0) = val;
       Bs_ppl(dir_i)(1) = val;
@@ -1298,10 +1327,11 @@ extern "C" void AsterX_Fluxes(CCTK_ARGUMENTS) {
   }
 }
 
-template <int i, bool use_uct>
+template <int i, bool use_uct_flag>
 void CalcE_impl(CCTK_ARGUMENTS, const reconstruction_t reconstruction,
                 const reconstruct_params_t reconstruct_params) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_CalcAuxTermsForAvecPsiRHS;
+  DECLARE_CCTK_PARAMETERS;
 
   // the other two directions
   constexpr int j = (i == 0) ? 1 : ((i == 1) ? 2 : 0);
@@ -1329,7 +1359,18 @@ void CalcE_impl(CCTK_ARGUMENTS, const reconstruction_t reconstruction,
   const vec<GF3D2<CCTK_REAL>, dim> gf_E{Ex, Ey, Ez};
 
   // edge centered loop
-  if constexpr (use_uct) { // upwind-CT
+  if constexpr (use_uct_flag) { // upwind-CT
+    if (use_ho_fv && use_subcycling) {
+      // Under subcycling, AsterX_SyncE uses same-level ghost exchange only
+      // (preserving UCT's stage-local longitudinal refinement ghosts instead
+      // of prolongating stale parent E). Zero unused transverse ghosts first
+      // so CarpetX poison checks never see NaN in transverse coarse-fine halos
+      // that laplace_1d<i> never reads.
+      grid.loop_all_device<i == 0, i == 1, i == 2>(
+          grid.nghostzones,
+          [=] CCTK_DEVICE(const PointDesc &p)
+              CCTK_ATTRIBUTE_ALWAYS_INLINE { gf_E(i)(p.I) = 0.0; });
+    }
     grid.loop_mix_device<i == 0, i == 1, i == 2>(
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -1507,7 +1548,9 @@ extern "C" void AsterX_CalcAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
 
   const int minghosts =
       min(cctk_nghostzones[0], min(cctk_nghostzones[1], cctk_nghostzones[2]));
-  const int g_order = use_ho_fv ? 4 : mag_correction_order;
+  // Under HOFV, CalcRHSofAvec_impl uses the 2-point edge-averaged gradient
+  // (G_{i+1} - G_i)/h so curl(grad G) vanishes identically.
+  const int g_order = use_ho_fv ? 2 : mag_correction_order;
   const int offset = minghosts + 1 - (g_order / 2);
   grid.loop_allmn_device<0, 0, 0>(
       grid.nghostzones, offset,

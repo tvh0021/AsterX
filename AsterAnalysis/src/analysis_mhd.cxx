@@ -181,10 +181,17 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         lambda_MRI(bs(2), bs_low(2), lambda_MRI_z(p.I));
 
         /* ---- divB (CT, densitized faces) ---- */
+        /* A curl of order n is divergence-free only under the divergence
+           of the same order, so divB_order should match
+           AsterX::mag_correction_order. */
         const CCTK_REAL divB_val =
-            idx * (dBx_stag(p.I + p.DI[0]) - dBx_stag(p.I)) +
-            idy * (dBy_stag(p.I + p.DI[1]) - dBy_stag(p.I)) +
-            idz * (dBz_stag(p.I + p.DI[2]) - dBz_stag(p.I));
+            divB_order > 2
+                ? calc_fd_forward_midpoint<0>(dBx_stag, p, divB_order) +
+                      calc_fd_forward_midpoint<1>(dBy_stag, p, divB_order) +
+                      calc_fd_forward_midpoint<2>(dBz_stag, p, divB_order)
+                : idx * (dBx_stag(p.I + p.DI[0]) - dBx_stag(p.I)) +
+                      idy * (dBy_stag(p.I + p.DI[1]) - dBy_stag(p.I)) +
+                      idz * (dBz_stag(p.I + p.DI[2]) - dBz_stag(p.I));
         divB(p.I) = divB_val / sqrt_detg;
 
         /* ---- divA (flat divergence of edge-centered A) ---- */
@@ -265,7 +272,11 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
 
         bool thetac = (!LOflag(p.I) || !shock_pv_fallback);
         const CCTK_REAL tau_reavg = tau_pv(p.I) + thetac * one_over_24*laplace_3d(tau_pv,p);
-        tau_avg_err(p.I) = abs(tau(p.I) - tau_reavg) / tau(p.I);
+        const CCTK_REAL tau_diff = abs(tau(p.I) - tau_reavg);
+        tau_avg_err(p.I) =
+            (tau_diff == 0.0)
+                ? 0.0
+                : tau_diff / max(abs(tau(p.I)), CCTK_REAL(1e-30));
 
         flag_weight(p.I) = (!LOflag(p.I)) * dens(p.I);
 

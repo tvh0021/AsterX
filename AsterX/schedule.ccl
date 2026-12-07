@@ -8,6 +8,7 @@ STORAGE: Psi[timelevels]
 
 STORAGE: rhs_vector Avec_x_rhs Avec_y_rhs Avec_z_rhs Psi_rhs
 STORAGE: Tt_i_pv
+STORAGE: Tmunu_src_pv
 STORAGE: flux_x flux_y flux_z
 
 # Nodal gauge register. Storage is unconditional: ODESolvers dereferences
@@ -44,6 +45,15 @@ if(restrict_fluxes && !use_subcycling && !freeze_evolution)
     LANG: C
     OPTIONS: global
   } "Warn that CarpetX::do_reflux is redundant with restrict_fluxes without subcycling"
+}
+
+if (use_ho_fv)
+{
+  SCHEDULE AsterX_CheckHOFVParams AT CCTK_PARAMCHECK
+  {
+    LANG: C
+    OPTIONS: global
+  } "Check HOFV parameter combinations (use_uct, use_pplim, subcycling)"
 }
 
 if(unit_test)
@@ -98,7 +108,7 @@ if (!use_ho_fv) {
   {
     LANG: C
     # a_i GFs only used as a temporary helper
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+    WRITES: amin_xface(everywhere) amin_yface(everywhere) amin_zface(everywhere)
   } "Mark which ghosts are interprocess boundaries"
 
   SCHEDULE AsterX_CommIndicator IN AsterX_InitialGroup AFTER AsterX_SetStagIndicator BEFORE AsterX_dBstagPVSolve
@@ -125,7 +135,7 @@ if (!use_ho_fv) {
     READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
     READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
     # a_i GFs only used as a temporary helper
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+    WRITES: amax_xface(everywhere) amax_yface(everywhere) amax_zface(everywhere)
   } "Set previous dBstag"
 
   SCHEDULE AsterX_ComputedBstagIter IN AsterX_dBstagPVSolve AFTER AsterX_SetdBstagnMinus1 
@@ -134,7 +144,8 @@ if (!use_ho_fv) {
     READS: dBstag_pv_iter(everywhere)
     READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
     # a_i GFs only used as a temporary helper
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+    READS: amin_xface(everywhere) amin_yface(everywhere) amin_zface(everywhere)
+    READS: amax_xface(everywhere) amax_yface(everywhere) amax_zface(everywhere)
     WRITES: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
   } "Iterate dBstag"
 
@@ -142,6 +153,7 @@ if (!use_ho_fv) {
   {
     LANG: C
     OPTIONS: global
+    READS: dBstag_pv_iter(everywhere)
     WRITES: dBstag_pv_iter(everywhere)
   } "Decrement counter for dBstag iterative calculation"
 }
@@ -160,7 +172,7 @@ SCHEDULE AsterX_ComputedBFromdBstag IN AsterX_InitialGroup AFTER (AsterX_Compute
   LANG: C
   READS: LOflag(everywhere)
   READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-  WRITES: dB(interior)
+  WRITES: dB(everywhere)
   SYNC: dB
 } "Calculate centered dB from dBstag"
 
@@ -206,7 +218,7 @@ if (use_deriv_shock_detector)
   {
   } "Detect shocks, flag for low-order recon fallback"
 
-  SCHEDULE GROUP AsterX_LOFlagGroup IN CCTK_EVOL BEFORE ODESolvers_Solve
+  SCHEDULE GROUP AsterX_LOFlagGroup IN CCTK_EVOL BEFORE (ODESolvers_Solve ODESolvers_Solve_Subcycling)
   {
   } "Detect shocks, flag for low-order recon fallback"
 
@@ -217,14 +229,14 @@ if (use_deriv_shock_detector)
   SCHEDULE AsterX_SetLOeta IN AsterX_LOFlagGroup
   {
     LANG: C
-    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::temperature(interior) HydroBaseX::Ye(interior) #HydroBaseX::Bvec(interior)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere) HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere) #HydroBaseX::Bvec(interior)
     WRITES: etac(everywhere)
   } "Evaluate smoothness measure eta"
 
   SCHEDULE AsterX_SetLOFlag IN AsterX_LOFlagGroup
   {
     LANG: C
-    READS: etac(interior)
+    READS: etac(everywhere)
     READS: HydroBaseX::rho(interior)
     WRITES: LOflag(interior)
     SYNC: LOflag
@@ -253,7 +265,7 @@ if (use_deriv_shock_detector)
 
   if (use_ho_fv && shock_pv_fallback)
   {
-    SCHEDULE GROUP AsterX_AdjustConsPostStepGroup IN CCTK_EVOL AFTER AsterX_LOFlagGroup BEFORE ODESolvers_Solve
+    SCHEDULE GROUP AsterX_AdjustConsPostStepGroup IN CCTK_EVOL AFTER AsterX_LOFlagGroup BEFORE (ODESolvers_Solve ODESolvers_Solve_Subcycling)
     {
     } "Recalculate PV cons and prims"
 
@@ -265,11 +277,12 @@ if (use_deriv_shock_detector)
     {
       LANG: C
       READS: cons_vector(everywhere) LOflag(everywhere) LOflag_p(everywhere)
+      READS: cons_vector_pv(interior)
       WRITES: cons_vector_pv(interior)
       SYNC: cons_vector_pv
     } "Adjust point values after flag update"
 
-    SCHEDULE AsterX_Con2Prim IN AsterX_AdjustConsPostStepGroup AFTER AsterX_PVConsSolve
+    SCHEDULE AsterX_Con2Prim IN AsterX_AdjustConsPostStepGroup AFTER AsterX_AdjustPV
     {
       LANG: C
       READS: AsterMasks::aster_mask_vc(everywhere)
@@ -294,12 +307,12 @@ if (use_deriv_shock_detector)
     SCHEDULE AsterX_SetCellAverage IN AsterX_AdjustConsPostStepGroup AFTER AsterX_Con2Prim
     {
       LANG: C
-      READS: cons_vector_pv(everywhere) 
+      READS: cons_vector(everywhere) cons_vector_pv(everywhere)
       READS: LOflag(everywhere) con2prim_flag(everywhere)
       WRITES: cons_vector(everywhere)
     } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
 
-    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN AsterX_AdjustConsPostStepGroup AFTER AsterX_AdjustPrimsPostStep
+    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN AsterX_AdjustConsPostStepGroup AFTER AsterX_Con2Prim
     {
     } "Recompute Tmunu"
   }
@@ -332,8 +345,8 @@ if (use_ho_fv) {
   SCHEDULE AsterX_LineAvgAvec_Initial IN AsterX_InitialGroup BEFORE AsterX_CopyLineAvgAvec_Initial 
   {
     LANG: C
-    READS: Avec_x(interior) Avec_y(interior) Avec_z(interior) 
-    WRITES: Ex(interior) Ey(interior) Ez(interior) 
+    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere)
+    WRITES: Ex(interior) Ey(interior) Ez(interior)
   } "Compute line-averages of vector potential, temporarily store them in E gridfunctions"
 
   SCHEDULE AsterX_CopyLineAvgAvec_Initial IN AsterX_InitialGroup BEFORE AsterX_ComputeAvgdBstagFromAvgA 
@@ -344,15 +357,15 @@ if (use_ho_fv) {
     SYNC: Avec_x Avec_y Avec_z
   } "Copy line-averages of vector potential from E gridfunctions"
 
-  SCHEDULE AsterX_SetCellAverage IN AsterX_InitialGroup AFTER (AsterX_Prim2Con_Initial AsterX_SetLOFlag)
+  SCHEDULE AsterX_SetCellAverage_Initial IN AsterX_InitialGroup AFTER (AsterX_Prim2Con_Initial AsterX_SetLOFlag)
   {
     LANG: C
-    READS: cons_vector_pv(everywhere) 
-    READS: LOflag(everywhere) con2prim_flag(everywhere)
+    READS: cons_vector_pv(everywhere)
+    READS: LOflag(everywhere)
     WRITES: cons_vector(everywhere)
-  } "Compute cell-averages of conserved variables"
+  } "Compute initial cell-averages of conserved variables unconditionally"
 
-  SCHEDULE AsterX_CommConsCA IN AsterX_InitialGroup AFTER AsterX_SetCellAverage
+  SCHEDULE AsterX_CommConsCA IN AsterX_InitialGroup AFTER AsterX_SetCellAverage_Initial
   {
     LANG: C
     OPTIONS: global
@@ -489,7 +502,7 @@ if (!use_ho_fv) {
   {
     LANG: C
     # a_i GFs only used as a temporary helper
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+    WRITES: amin_xface(everywhere) amin_yface(everywhere) amin_zface(everywhere)
   } "Mark which ghosts are interprocess boundaries"
 
   SCHEDULE AsterX_CommIndicator IN AsterX_Con2PrimGroup AFTER AsterX_SetStagIndicator BEFORE AsterX_dBstagPVSolve
@@ -517,7 +530,7 @@ SCHEDULE AsterX_ComputedBFromdBstag IN AsterX_Con2PrimGroup AFTER AsterX_Compute
   LANG: C
   READS: LOflag(everywhere)
   READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-  WRITES: dB(interior)
+  WRITES: dB(everywhere)
   SYNC: dB
 } "Calculate centered dB from dBstag"
 
@@ -641,17 +654,18 @@ if (use_ho_fv) {
     WRITES: cons_vector_pv(everywhere)
   } "Iterate cons"
 
-  SCHEDULE AsterX_DecConsIter IN AsterX_PVConsSolve AFTER AsterX_ComputeConsIter 
+  SCHEDULE AsterX_DecConsIter IN AsterX_PVConsSolve AFTER AsterX_SetPointValues 
   {
     LANG: C
     OPTIONS: global
+    READS: cons_pv_iter(everywhere)
     WRITES: cons_pv_iter(everywhere)
   } "Decrement counter for cons iterative calculation"
 
   SCHEDULE AsterX_SetCellAverage IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   {
     LANG: C
-    READS: cons_vector_pv(everywhere) 
+    READS: cons_vector(everywhere) cons_vector_pv(everywhere)
     READS: LOflag(everywhere) con2prim_flag(everywhere)
     WRITES: cons_vector(everywhere)
   } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
@@ -683,28 +697,52 @@ else
   } "Set face avg. dBstag to zero so they are marked as valid"
 }
 
-SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
-{
-  LANG: C
-  READS: ADMBaseX::metric(everywhere)
-  READS: ADMBaseX::lapse(everywhere)
-  READS: ADMBaseX::shift(everywhere)
-  READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
-  READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
-  READS: HydroBaseX::Bvec(everywhere)
-  READS: HydroBaseX::entropy(everywhere)
-  READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-  READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
-  READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
-  READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
-  READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
-  READS: cons_vector(everywhere)
-  READS: LOflag(everywhere)
-  WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-  # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-  WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
-  WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
-} "Calculate the hydro fluxes"
+if (use_ho_fv) {
+  SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+    READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
+    READS: HydroBaseX::Bvec(everywhere)
+    READS: HydroBaseX::entropy(everywhere)
+    READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+    READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
+    READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
+    READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
+    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
+    READS: cons_vector(everywhere)
+    READS: LOflag(everywhere)
+    WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+    WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
+    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+  } "Calculate the hydro fluxes"
+} else {
+  SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+    READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
+    READS: HydroBaseX::Bvec(everywhere)
+    READS: HydroBaseX::entropy(everywhere)
+    READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+    READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
+    READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
+    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
+    READS: cons_vector(everywhere)
+    READS: LOflag(everywhere)
+    WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+    WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
+    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+  } "Calculate the hydro fluxes"
+}
 
 # Fine-to-coarse restriction of the fluxes and of G replaces the coarse
 # values on fine-covered faces and vertices by the fine ones before the coarse
@@ -749,6 +787,61 @@ SCHEDULE AsterX_RestrictAuxTermsForAvecPsiRHS IN AsterX_FluxGroup AFTER AsterX_C
 } "Restrict the auxiliary gauge term G for the rhs of Avec"
 }
 
+# HO FV converts the edge point values of E to line averages with a stencil
+# that reaches one point into the ghost zones (AsterX_RHS)
+if (use_ho_fv) {
+  SCHEDULE AsterX_SyncE IN AsterX_FluxGroup AFTER (AsterX_CalcAuxTermsForAvecPsiRHS AsterX_RestrictAuxTermsForAvecPsiRHS)
+  {
+    LANG: C
+    OPTIONS: global
+  } "Synchronize E for the line-average correction"
+}
+
+if (use_ho_fv) {
+  SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    READS: rhs_vector(interior)
+    READS: Psi(everywhere)
+    READS: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+    READS: G(everywhere)
+    READS: Fbeta(everywhere)
+    READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
+    # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+    READS: LOflag(everywhere) 
+    WRITES: rhs_vector(interior)
+    # WRITES: theta_tot(interior)
+    WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+    WRITES: IG_rhs(interior)
+    # E is per-stage scratch. AsterX_SyncE makes its ghosts valid for the
+    # line-average correction; drop that validity after this last reader, so
+    # the next AsterX_CalcAuxTermsForAvecPsiRHS, whose Upwind-CT loop also
+    # writes ghost points, does not overwrite ghosts marked valid
+    INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+  } "Update the RHS of the hydro equations with the flux contributions"
+} else {
+  SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    READS: rhs_vector(interior)
+    READS: Psi(everywhere)
+    READS: Ex(interior) Ey(interior) Ez(interior)
+    READS: G(everywhere)
+    READS: Fbeta(everywhere)
+    READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
+    # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+    READS: LOflag(everywhere) 
+    WRITES: rhs_vector(interior)
+    # WRITES: theta_tot(interior)
+    WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+    WRITES: IG_rhs(interior)
+  } "Update the RHS of the hydro equations with the flux contributions"
+}
+
 SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
 {
   LANG: C
@@ -760,8 +853,7 @@ SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
   READS: zvec_x(everywhere), zvec_y(everywhere), zvec_z(everywhere)
   READS: svec_x(everywhere), svec_y(everywhere), svec_z(everywhere)
   READS: HydroBaseX::Bvec(everywhere)
-  WRITES: Tt_i_pv(everywhere) #Tmunu_pv(everywhere) 
-  WRITES: TmunuBaseX::eTtt(everywhere) TmunuBaseX::eTti(everywhere) TmunuBaseX::eTij(everywhere)
+  WRITES: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
 } "Calculate the source terms and compute the RHS of the hydro equations"
 
 SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
@@ -772,29 +864,9 @@ SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
   READS: ADMBaseX::shift(everywhere)
   READS: ADMBaseX::curv(everywhere)
   READS: LOflag(everywhere)
-  READS: Tt_i_pv(everywhere) #Tmunu_pv(everywhere) 
-  READS: TmunuBaseX::eTtt(everywhere) TmunuBaseX::eTti(everywhere) TmunuBaseX::eTij(everywhere)
-  WRITES: rhs_vector(everywhere)
-} "Calculate the source terms and compute the RHS of the hydro equations"
-
-SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms
-{
-  LANG: C
-  READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-  READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-  READS: rhs_vector(interior)
-  READS: Psi(everywhere)
-  READS: Ex(interior) Ey(interior) Ez(interior)
-  READS: G(everywhere)
-  READS: Fbeta(everywhere)
-  READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
-  # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-  READS: LOflag(everywhere) 
+  READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
   WRITES: rhs_vector(interior)
-  # WRITES: theta_tot(interior)
-  WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
-  WRITES: IG_rhs(interior)
-} "Update the RHS of the hydro equations with the flux contributions"
+} "Calculate the source terms and compute the RHS of the hydro equations"
 
 if(update_tmunu){
   SCHEDULE AsterX_Tmunu IN TmunuBaseX_AddToTmunu

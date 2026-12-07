@@ -42,9 +42,13 @@ void CalcRHSofAvec_impl(CCTK_ARGUMENTS, const int order, const bool hofv) {
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           if (hofv) {
-            // Eq. (40) in https://arxiv.org/pdf/2310.11831
-            gf_Avec_rhs(i)(p.I) = -(gf_E(i)(p.I) + one_over_24 * laplace_1d<i>(gf_E(i), p))
-                - calc_fd_forward_midpoint<i>(G, p, 4);
+            // Eq. (40) in https://arxiv.org/pdf/2310.11831.
+            // Use the exact 2-point edge-averaged gradient (G_{i+1} - G_i)/h
+            // so the 2-point Stokes curl in ComputeStaggeredFaceAvgB annihilates
+            // the gauge term identically to round-off.
+            gf_Avec_rhs(i)(p.I) =
+                -(gf_E(i)(p.I) + one_over_24 * laplace_1d<i>(gf_E(i), p)) -
+                calc_fd_forward_midpoint<i>(G, p, 2);
           } else {
             gf_Avec_rhs(i)(p.I) =
                 -gf_E(i)(p.I) - calc_fd_forward_midpoint<i>(G, p, order);

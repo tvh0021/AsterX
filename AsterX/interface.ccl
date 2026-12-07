@@ -38,7 +38,7 @@ CCTK_REAL cons_vector TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1    -1 +1 
 } "Conserved density, momenta, internal energy, electron fraction and entropy"
 
 # Cell-centered point values of the conservatives used only for HO FV
-CCTK_REAL cons_vector_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='checkpoint="yes" evolve="no" prolongation_type="minmod" prolongation_order=1' "Cell-centered point values of the conservatives"
+CCTK_REAL cons_vector_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='parities={+1 +1 +1    -1 +1 +1    +1 -1 +1    +1 +1 -1    +1 +1 +1    +1 +1 +1    +1 +1 +1} checkpoint="yes" evolve="no" prolongation_type="minmod" prolongation_order=1' "Cell-centered point values of the conservatives"
 {
   dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv
 } "Conserved density, momenta, internal energy, electron fraction and entropy"
@@ -50,10 +50,15 @@ CCTK_REAL rhs_vector TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "RHSs of con
   densrhs, momxrhs, momyrhs, momzrhs, taurhs, DYe_rhs, DEntrhs
 } "Conserved density, momenta, internal energy, electron fraction and entropy RHS"
 
-# CCTK_REAL Tmunu_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
-# {
-#   Ttt_pv, Ttx_pv, Tty_pv, Ttz_pv, Txx_pv, Txy_pv, Txz_pv, Tyy_pv, Tyz_pv, Tzz_pv 
-# } "Point values of T^munu used for source term"
+# Cell-centered scratch for T^munu, written by AsterX_TmunuSource and read by
+# AsterX_SourceTerms. Kept separate from the vertex-centered TmunuBaseX::eT*
+# so the upper vertex face is not left poisoned and the covariant TmunuBaseX
+# is not clobbered when update_tmunu = yes. (prolongation_type is not set:
+# the group is recomputed every RHS evaluation and never prolongated.)
+CCTK_REAL Tmunu_src_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no" restrict="no"'
+{
+  Ttt_pv, Ttx_pv, Tty_pv, Ttz_pv, Txx_pv, Txy_pv, Txz_pv, Tyy_pv, Tyz_pv, Tzz_pv
+} "Point values of T^munu used for source term"
 
 CCTK_REAL Tt_i_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
 {
@@ -144,9 +149,9 @@ CCTK_REAL dBz_stag TYPE=gf CENTERING={ccv} TAGS='parities={-1 -1 +1} checkpoint=
 # ----- staggered face-averaged magnetic field used only for HO FV. dBi_stag above is then promoted to 4th order
 # point values. Note that these are the primary representations of the magnetic field, and will be divergence free to roundoff
 
-CCTK_REAL dBx_stag_fa TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "x-component of staggered densitized magnetic field"
-CCTK_REAL dBy_stag_fa TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "y-component of staggered densitized magnetic field"
-CCTK_REAL dBz_stag_fa TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "z-component of staggered densitized magnetic field"
+CCTK_REAL dBx_stag_fa TYPE=gf CENTERING={vcc} TAGS='parities={+1 -1 -1} checkpoint="no"' "x-component of staggered densitized magnetic field"
+CCTK_REAL dBy_stag_fa TYPE=gf CENTERING={cvc} TAGS='parities={-1 +1 -1} checkpoint="no"' "y-component of staggered densitized magnetic field"
+CCTK_REAL dBz_stag_fa TYPE=gf CENTERING={ccv} TAGS='parities={-1 -1 +1} checkpoint="no"' "z-component of staggered densitized magnetic field"
 
 CCTK_INT dBstag_pv_iter type=SCALAR tags='checkpoint="no"' "counter for iterative PV dBstag solve"
 
@@ -189,9 +194,9 @@ CCTK_REAL Fz_stag TYPE=gf CENTERING={vvc} TAGS='checkpoint="no"' "z-component of
 
 # ----- staggered electric fields (edges)
 
-CCTK_REAL Ex TYPE=gf CENTERING={cvv} TAGS='checkpoint="no"' "x-component of E"
-CCTK_REAL Ey TYPE=gf CENTERING={vcv} TAGS='checkpoint="no"' "y-component of E"
-CCTK_REAL Ez TYPE=gf CENTERING={vvc} TAGS='checkpoint="no"' "z-component of E"
+CCTK_REAL Ex TYPE=gf CENTERING={cvv} TAGS='parities={-1 +1 +1} checkpoint="no"' "x-component of E"
+CCTK_REAL Ey TYPE=gf CENTERING={vcv} TAGS='parities={+1 -1 +1} checkpoint="no"' "y-component of E"
+CCTK_REAL Ez TYPE=gf CENTERING={vvc} TAGS='parities={+1 +1 -1} checkpoint="no"' "z-component of E"
 
 # ----- auxiliary variables
 

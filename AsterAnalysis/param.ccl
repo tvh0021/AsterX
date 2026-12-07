@@ -12,6 +12,11 @@ BOOLEAN verbose "Do we want verbose output?" STEERABLE=always
 {
 } "no"
 
+CCTK_INT divB_order "Order of the divB finite difference; match AsterX::mag_correction_order to see divB at round-off" STEERABLE=always
+{
+  2:4:2 :: "2 (face difference) or 4 (midpoint stencil)"
+} 2
+
 SHARES: AsterX
 USES KEYWORD recon_type
 USES BOOLEAN use_ho_fv

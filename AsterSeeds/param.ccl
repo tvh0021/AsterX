@@ -399,3 +399,6 @@ USES CCTK_REAL rho_abs_min
 USES CCTK_REAL atmo_tol
 USES CCTK_REAL r_atmo
 USES CCTK_REAL n_rho_atmo
+
+SHARES: AsterX
+USES BOOLEAN use_ho_fv
