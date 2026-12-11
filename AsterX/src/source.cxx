@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "aster_utils.hxx"
+#include "resistive/resistive_em.hxx"
 
 namespace AsterX {
 using namespace std;
@@ -17,7 +18,12 @@ using namespace Loop;
 using namespace Arith;
 using namespace AsterUtils;
 
-extern "C" void AsterX_TmunuSource(CCTK_ARGUMENTS) {
+namespace {
+// The former AsterX_TmunuSource loop, with the resistive lambda chosen by
+// if constexpr; the shared metric and velocity part is source_body.inc.
+// Forced inline so the body stays in AsterX_TmunuSource.
+template <bool resistive = false>
+CCTK_ATTRIBUTE_ALWAYS_INLINE inline void TmunuSource_impl(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_TmunuSource;
   DECLARE_CCTK_PARAMETERS;
 
@@ -26,42 +32,12 @@ extern "C" void AsterX_TmunuSource(CCTK_ARGUMENTS) {
 
   const bool use_v_vec = CCTK_EQUALS(recon_type, "v_vec");
 
+  if constexpr (!resistive) {
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
 
-        const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
-        const vec<CCTK_REAL, 3> beta_avg(
-            [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
-        /* Determinant of spatial metric */
-        const CCTK_REAL detg = calc_det(g_avg);
-        const CCTK_REAL sqrt_detg = sqrt(detg);
-        /* Upper metric */
-        const smat<CCTK_REAL, 3> ug_avg = calc_inv(g_avg, detg);
-
-        /* Computing v_j */
-        vec<CCTK_REAL, 3> v_up;
-        vec<CCTK_REAL, 3> v_low;
-        CCTK_REAL w_lorentz;
-        if (use_v_vec) {
-
-          v_up(0) = velx(p.I);
-          v_up(1) = vely(p.I);
-          v_up(2) = velz(p.I);
-          v_low = calc_contraction(g_avg, v_up);
-          w_lorentz = calc_wlorentz(v_low, v_up);
-
-        } else {
-
-          const vec<CCTK_REAL, 3> z_up{zvec_x(p.I), zvec_y(p.I), zvec_z(p.I)};
-          const vec<CCTK_REAL, 3> z_low = calc_contraction(g_avg, z_up);
-          w_lorentz = calc_wlorentz_zvec(z_low, z_up);
-          v_up = z_up / w_lorentz;
-          v_low = z_low / w_lorentz;
-        }
+#include "source_body.inc"
 
         /* Computing [ \rho(1+\epsilon) + Pgas ]*W^2 = \rho * h * W^2 */
         const CCTK_REAL rhoenthalpyW2 =
@@ -128,7 +104,41 @@ extern "C" void AsterX_TmunuSource(CCTK_ARGUMENTS) {
         Tt_y_pv(p.I) = t0low(1);
         Tt_z_pv(p.I) = t0low(2);
   });
+  } else {
+    // Total (fluid + EM) contravariant T^{mu nu} and mixed T^0_i (a7, a10) for the
+    // unchanged AsterX_SourceTerms.
+    grid.loop_all_device<1, 1, 1>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+#include "source_body.inc"
+          using namespace Resistive;
+          const metric3 m{alp_avg, beta_avg, g_avg, ug_avg, sqrt_detg};
+          const vec<CCTK_REAL, 3> B_up{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
+          const tmunu_up_mixed T = total_tmunu_up_mixed(
+              m, prim_vars(rho(p.I), eps(p.I), 0, press(p.I), 0, 0, v_up, w_lorentz, B_up),
+              em_state{{Evecx(p.I), Evecy(p.I), Evecz(p.I)}, B_up});
+          Ttt_pv(p.I) = T.T_up(0, 0);
+          Ttx_pv(p.I) = T.T_up(0, 1);
+          Tty_pv(p.I) = T.T_up(0, 2);
+          Ttz_pv(p.I) = T.T_up(0, 3);
+          Txx_pv(p.I) = T.T_up(1, 1);
+          Txy_pv(p.I) = T.T_up(1, 2);
+          Txz_pv(p.I) = T.T_up(1, 3);
+          Tyy_pv(p.I) = T.T_up(2, 2);
+          Tyz_pv(p.I) = T.T_up(2, 3);
+          Tzz_pv(p.I) = T.T_up(3, 3);
+          Tt_x_pv(p.I) = T.Tt_lo(0);
+          Tt_y_pv(p.I) = T.Tt_lo(1);
+          Tt_z_pv(p.I) = T.Tt_lo(2);
+        });
+  }
+}
+} // namespace
 
+extern "C" void AsterX_TmunuSource(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  use_resistive ? TmunuSource_impl<true>(CCTK_PASS_CTOC)
+                : TmunuSource_impl(CCTK_PASS_CTOC);
 }
 
 template <int FDORDER> void SourceTerms(CCTK_ARGUMENTS) {

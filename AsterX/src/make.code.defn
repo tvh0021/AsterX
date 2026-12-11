@@ -19,4 +19,4 @@ SRCS = \
   test.cxx
 
 # Subdirectories containing source files
-SUBDIRS = unit_tests
+SUBDIRS = unit_tests resistive

@@ -271,8 +271,16 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
       min(cctk_nghostzones[0], min(cctk_nghostzones[1], cctk_nghostzones[2]));
   if (*cons_pv_iter == 0 ||
       ((n_conspv_iters - *cons_pv_iter) % minghosts == 0)) {
-    static const std::vector<int> groups = {
-        CCTK_GroupIndex("AsterX::cons_vector_pv")};
+    // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
+    static const std::vector<int> groups = [&] {
+      std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
+      if (use_resistive)
+        g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
+      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+        for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
+          g.push_back(CCTK_GroupIndex(n));
+      return g;
+    }();
 
     // Under subcycling, exchange same-level and physical-boundary ghosts only
     // so stage-accurate coarse-fine refinement ghosts deconvolved from

@@ -9,6 +9,7 @@
 #include <loop_device.hxx>
 
 #include "aster_utils.hxx"
+#include "resistive/resistive_em.hxx"
 
 namespace AsterX {
 using namespace std;
@@ -16,7 +17,8 @@ using namespace Loop;
 using namespace Arith;
 using namespace AsterUtils;
 
-template <int interp_order> void Tmunu(CCTK_ARGUMENTS) {
+template <int interp_order, bool resistive = false>
+void Tmunu(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Tmunu;
   DECLARE_CCTK_PARAMETERS;
 
@@ -41,58 +43,13 @@ template <int interp_order> void Tmunu(CCTK_ARGUMENTS) {
 
   /* Loop over vertex-centers for the entire grid (0 to n-1 cells in each
    * direction) */
+  // The interpolation is tmunu_body.inc, shared with the resistive lambda,
+  // so the ideal lambda names nothing resistive.
+  if constexpr (!resistive) {
   grid.loop_int_device<0, 0, 0>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        /* Interpolating mhd quantities to vertices */
-
-        const CCTK_REAL rho_avg = calc_avg_c2v<interp_order>(rho, p);
-        const CCTK_REAL eps_avg = calc_avg_c2v<interp_order>(eps, p);
-        const CCTK_REAL press_avg = calc_avg_c2v<interp_order>(press, p);
-
-        const vec<CCTK_REAL, 3> Bup_avg([&](int i) ARITH_INLINE {
-          return calc_avg_c2v<interp_order>(gf_Bvecs(i), p);
-        });
-
-        const smat<CCTK_REAL, 3> g_low{gxx(p.I), gxy(p.I), gxz(p.I),
-                                       gyy(p.I), gyz(p.I), gzz(p.I)};
-        const vec<CCTK_REAL, 3> beta_up{betax(p.I), betay(p.I), betaz(p.I)};
-
-        /* Computing betalow */
-        const vec<CCTK_REAL, 3> beta_low = calc_contraction(g_low, beta_up);
-
-        /* Computing beta_sq */
-        const CCTK_REAL beta_sq = calc_contraction(beta_low, beta_up);
-
-        /* Compute velocity */
-        vec<CCTK_REAL, 3> vup_avg;
-        vec<CCTK_REAL, 3> vlow_avg;
-        CCTK_REAL w_lor;
-        if (use_v_vec) {
-
-          vup_avg(0) = calc_avg_c2v<interp_order>(gf_vels(0), p);
-          vup_avg(1) = calc_avg_c2v<interp_order>(gf_vels(1), p);
-          vup_avg(2) = calc_avg_c2v<interp_order>(gf_vels(2), p);
-
-          /* Computing vlow */
-          vlow_avg = calc_contraction(g_low, vup_avg);
-
-          /* Computing Lorentz factor */
-          w_lor = calc_wlorentz(vup_avg, vlow_avg);
-
-        } else {
-
-          const vec<CCTK_REAL, 3> zup_avg([&](int i) ARITH_INLINE {
-            return calc_avg_c2v<interp_order>(gf_zvecs(i), p);
-          });
-
-          /* Computing zlow */
-          const vec<CCTK_REAL, 3> zlow_avg = calc_contraction(g_low, zup_avg);
-
-          w_lor = calc_wlorentz_zvec(zup_avg, zlow_avg);
-          vup_avg = zup_avg / w_lor;
-          vlow_avg = zlow_avg / w_lor;
-        }
+#include "tmunu_body.inc"
 
         /* Computing [ \rho(1+\epsilon) + Pgas ]*W^2 = \rho * h * W^2 */
         const CCTK_REAL rhoenthalpyW2 =
@@ -157,6 +114,35 @@ template <int interp_order> void Tmunu(CCTK_ARGUMENTS) {
         eTyz(p.I) = eTyz(p.I) + t(1, 2);
         eTzz(p.I) = eTzz(p.I) + t(2, 2);
       }); // end of loop over grid
+  } else {
+    // Row 275 (a7, a10): total (fluid + EM) covariant T_{mu nu} with Evec
+    // interpolated cell-to-vertex as Bvec.
+    const vec<GF3D2<const CCTK_REAL>, dim> gf_Evecs{Evecx, Evecy, Evecz};
+    grid.loop_int_device<0, 0, 0>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+#include "tmunu_body.inc"
+          using namespace Resistive;
+          const vec<CCTK_REAL, 3> E_avg([&](int i) ARITH_INLINE {
+            return calc_avg_c2v<interp_order>(gf_Evecs(i), p);
+          });
+          const CCTK_REAL detg = calc_det(g_low);
+          const metric3 m{alp(p.I), beta_up, g_low, calc_inv(g_low, detg), sqrt(detg)};
+          const smat<CCTK_REAL, 4> T = total_tmunu_lo(
+              m, prim_vars(rho_avg, eps_avg, 0, press_avg, 0, 0, vup_avg, w_lor, Bup_avg),
+              em_state{E_avg, Bup_avg});
+          eTtt(p.I) += T(0, 0);
+          eTtx(p.I) += T(0, 1);
+          eTty(p.I) += T(0, 2);
+          eTtz(p.I) += T(0, 3);
+          eTxx(p.I) += T(1, 1);
+          eTxy(p.I) += T(1, 2);
+          eTxz(p.I) += T(1, 3);
+          eTyy(p.I) += T(2, 2);
+          eTyz(p.I) += T(2, 3);
+          eTzz(p.I) += T(3, 3);
+        });
+  }
 }
 
 extern "C" void AsterX_Tmunu(CCTK_ARGUMENTS) {
@@ -165,10 +151,10 @@ extern "C" void AsterX_Tmunu(CCTK_ARGUMENTS) {
 
   switch (tmunu_interp_order) {
   case 2:
-    Tmunu<2>(cctkGH);
+    use_resistive ? Tmunu<2, true>(cctkGH) : Tmunu<2>(cctkGH);
     break;
   case 4:
-    Tmunu<4>(cctkGH);
+    use_resistive ? Tmunu<4, true>(cctkGH) : Tmunu<4>(cctkGH);
     break;
   default:
     CCTK_VERROR("intep_tmunu_order must be set to 2 or 4.");

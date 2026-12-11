@@ -139,7 +139,112 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
   0:* :: "Must be no smaller than 0"
 } 1
 
+# ----- resistive GRMHD (v1).
+# use_resistive, initial_E_type and resistive_charge_mode are restricted (below) so that
+# AsterSeeds and the suite thorns can share them.
+
+CCTK_REAL conductivity_sigma "Constant electrical conductivity sigma (non-finite refused, > 1e8 warns)" STEERABLE=recover
+{
+  0:* :: "non-negative"
+} 0.0
+
+CCTK_REAL resistive_glm_kappa "GLM damping kappa_E of Psi_E (0 allowed for the undamped arm; the bound on alpha (K + kappa_E) dt is checked on the mesh)" STEERABLE=recover
+{
+  0:* :: "non-negative"
+} 1.0
+
+CCTK_REAL resistive_imp_tol "Relative tolerance of the implicit stage solve" STEERABLE=recover
+{
+  (0:* :: "positive"
+} 1e-12
+
+CCTK_INT resistive_imp_max_iter "Maximum iterations of the implicit stage solve" STEERABLE=recover
+{
+  1:* :: "at least 1"
+} 30
+
+KEYWORD resistive_imp_fallback "Terminal action after the full recovery chain fails (both settings run the chain)" STEERABLE=recover
+{
+  "abort" :: "stop with RESISTIVE-RECOVERY-FAILED"
+  "backup_chain" :: "reset the cell and continue"
+} "backup_chain"
+
+BOOLEAN resistive_stiffness_continuation "Use stiffness continuation in the implicit solve" STEERABLE=recover
+{
+} "yes"
+
+BOOLEAN resistive_use_speed_switch "Blend E flux speeds with the stiffness switch" STEERABLE=recover
+{
+} "no"
+
+CCTK_REAL resistive_speed_switch_pi0 "Speed switch scale Pi_0 (<= 0 refused)" STEERABLE=recover
+{
+  *:* :: "any value; AsterX_CheckResistiveParams refuses <= 0 with RESISTIVE-REFUSE-SPEEDSWITCH"
+} 1.0
+
+CCTK_REAL resistive_speed_switch_p "Speed switch exponent p (<= 0 refused)" STEERABLE=recover
+{
+  *:* :: "any value; AsterX_CheckResistiveParams refuses <= 0 with RESISTIVE-REFUSE-SPEEDSWITCH"
+} 2.0
+
+KEYWORD resistive_E_flux_speeds "Wave speeds of the E flux" STEERABLE=recover
+{
+  "light_cone" :: "light-cone speeds"
+  "shared_fan" :: "fluid fan shared with the hydro flux (test only)"
+} "light_cone"
+
+KEYWORD resistive_repair_mode "When the end-of-step repair resets cells" STEERABLE=recover
+{
+  "final" :: "only cells still failing after the last stage"
+  "all" :: "every flagged stage (test only, for comparison with the final mode)"
+} "final"
+
+BOOLEAN resistive_charge_ejump_trigger "Switch the charge face value to low order on large E jumps" STEERABLE=recover
+{
+} "no"
+
+CCTK_REAL resistive_charge_ejump_threshold "E-jump trigger threshold (strict J_f > threshold)" STEERABLE=recover
+{
+  (0:* :: "positive"
+} 0.25
+
+BOOLEAN resistive_charge_diag_arrays "Allocate the Ediag_fluxdiv and Ediag_glm charge-diagnostic arrays" STEERABLE=never
+{
+} "no"
+
+CCTK_INT resistive_fail_streak_limit "Consecutive failing steps of one cell that trigger resistive_fail_streak_action" STEERABLE=recover
+{
+  1:* :: "at least 1"
+} 8
+
+KEYWORD resistive_fail_streak_action "Action at resistive_fail_streak_limit" STEERABLE=recover
+{
+  "abort" :: "stop with RESISTIVE-FAIL-STREAK"
+  "relax_E_to_ohm" :: "relax E to the Ohm value and warn"
+} "abort"
+
+BOOLEAN resistive_output_projection "Write the projected velocity and electric-field diagnostics vel_proj, Evec_proj, prims_proj" STEERABLE=never
+{
+} no
+
 restricted:
+
+BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never
+{
+} no
+
+KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
+{
+  "ideal" :: "E = -v x B (ideal MHD value)"
+  "zero" :: "E = 0"
+  "test_specific" :: "leave Evec as written by the initial data thorn"
+} "ideal"
+
+KEYWORD resistive_charge_mode "How the charge density enters Ohm's law" STEERABLE=never
+{
+  "derived" :: "Q = D_k E^k at every evaluation"
+  "evolved" :: "evolve Q and the GLM scalar Psi_E"
+} "derived"
 
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
 {

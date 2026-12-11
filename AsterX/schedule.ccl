@@ -35,6 +35,427 @@ if(use_ho_fv) {
   STORAGE: dBstag_pv_iter
 }
 
+# ----- Resistive GRMHD (v1): storage only when switched on, so an ideal run
+# allocates nothing.
+#
+# NOTE: an evolved group with storage needs an initialization routine
+# and a SYNC once it is switched on (CycleTimelevels demands valid data
+# everywhere).
+# The routines scheduled below provide both.
+if (use_resistive)
+{
+  STORAGE: dEvec[timelevels] dEvec_rhs Evec
+  STORAGE: Eflux_x Eflux_y Eflux_z
+  STORAGE: resistive_c2p_outcome resistive_step_flagged resistive_fail_streak
+  STORAGE: resistive_nflag_stage resistive_nflag_after_repair
+  STORAGE: resistive_imex_stage
+  STORAGE: Ediag QJoule Jbar_cond
+
+  # Shared blocks may READS these groups, so they have storage in every
+  # resistive run; non-HOFV runs keep them zero (AsterX_Resistive_InitPointValues).
+  STORAGE: dEvec_pv[2] dEvec_imp_tmp Qface_low_x Qface_low_y Qface_low_z Qcons_pv[2] psi_E_pv[2]
+  if (use_ho_fv)
+  {
+    STORAGE: cons_imp_tmp
+  }
+
+  if (CCTK_Equals(resistive_charge_mode, "evolved"))
+  {
+    STORAGE: Qcons[timelevels] Qcons_rhs psi_E[timelevels] psi_E_rhs
+    STORAGE: Qflux_x Qflux_y Qflux_z
+    STORAGE: PsiEflux_x PsiEflux_y PsiEflux_z
+    STORAGE: Jflux_x Jflux_y Jflux_z Jvec_cc
+  }
+
+  if (resistive_charge_diag_arrays)
+  {
+    STORAGE: Ediag_fluxdiv Ediag_glm
+  }
+
+  if (resistive_output_projection)
+  {
+    STORAGE: vel_proj Evec_proj prims_proj resistive_proj_nfail
+  }
+
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_PARAMCHECK
+  {
+    LANG: C
+    OPTIONS: global
+  } "Validate resistive parameters; refuse the parts later waves implement"
+
+  SCHEDULE AsterX_CheckResistiveEOS AT CCTK_WRAGH BEFORE EOSX_Setup_EOSID
+  {
+    LANG: C
+    OPTIONS: global
+  } "Refuse a non-IdealGas evolution EOS before EOSX opens a table"
+
+  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
+  {
+    LANG: C
+    OPTIONS: global
+  } "Re-check steerable resistive parameters"
+  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POSTREGRID BEFORE AsterX_LOFlagGroup
+  {
+    LANG: C
+    OPTIONS: global
+  } "Re-check steerable resistive parameters"
+  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POST_RECOVER_VARIABLES BEFORE AsterX_LOFlagGroup
+  {
+    LANG: C
+    OPTIONS: global
+  } "Re-check steerable resistive parameters"
+
+  SCHEDULE AsterX_Resistive_CheckMeshBounds AT CCTK_POSTSTEP
+  {
+    LANG: C
+    OPTIONS: global
+  } "Report the resistive CFL bound per level (startup)"
+  SCHEDULE AsterX_Resistive_CheckMeshBounds AT CCTK_POSTREGRID AFTER ODESolvers_PostStep
+  {
+    LANG: C
+    OPTIONS: global
+  } "Report the resistive CFL bound per level (regrid)"
+
+  SCHEDULE AsterX_Resistive_InitPointValues IN AsterX_InitialGroup BEFORE AsterX_InitElectricField
+  {
+    LANG: C
+    WRITES: dEvec_pv(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+    WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+  } "Zero the HOFV point values and charge mask initially"
+
+  # Evec is an input only for test_specific initial data (writes are poisoned).
+  if (CCTK_Equals(initial_E_type, "test_specific"))
+  {
+    SCHEDULE AsterX_InitElectricField IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior) Evec(interior)
+      WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
+      WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      SYNC: dEvec Evec dEvec_pv
+    } "Set the initial electric field from the initial data"
+  }
+  else
+  {
+    SCHEDULE AsterX_InitElectricField IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
+      WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
+      WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      SYNC: dEvec Evec dEvec_pv
+    } "Set the initial electric field (ideal or zero)"
+  }
+  if (use_ho_fv)
+  {
+    SCHEDULE AsterX_Resistive_SetCellAverage_Initial IN AsterX_InitialGroup AFTER AsterX_SetCellAverage_Initial
+    {
+      LANG: C
+      READS: dEvec_pv(everywhere) LOflag(everywhere)
+      WRITES: dEvec(interior)
+      SYNC: dEvec
+    } "Initial cell averages of the electric field from its point values (a2, e1)"
+  }
+
+  SCHEDULE AsterX_Resistive_PreStep AT CCTK_PRESTEP
+  {
+    LANG: C
+    WRITES: Jbar_cond(everywhere) resistive_step_flagged(everywhere)
+  } "Restart the conduction accumulator and the per-step flags"
+  SCHEDULE AsterX_Resistive_ResetStage AT CCTK_PRESTEP AFTER AsterX_Resistive_PreStep
+  {
+    LANG: C
+    OPTIONS: global
+    WRITES: resistive_imex_stage(everywhere)
+  } "Restart the implicit-stage index"
+
+  if (!freeze_evolution)
+  {
+    SCHEDULE GROUP AsterX_Resistive_ImplicitRHSGroup IN ODESolvers_ImplicitRHS
+    {
+    } "Resistive implicit RHS (IMEX42L stage 0)"
+
+    SCHEDULE AsterX_Resistive_ImplicitRHS_Eval IN AsterX_Resistive_ImplicitRHSGroup
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::vel(everywhere) w_lorentz(everywhere) dEvec(interior) dB(everywhere)
+      READS: resistive_imex_stage(everywhere) Jbar_cond(interior) dEvec_pv(everywhere) LOflag(everywhere)
+      WRITES: dEvec_rhs(interior) Jbar_cond(interior)
+    } "Stiff source of the electric field at the stage state (c8)"
+
+    SCHEDULE GROUP AsterX_Resistive_ImplicitStepGroup IN ODESolvers_ImplicitStep
+    {
+    } "Resistive implicit stage solve"
+
+    # Evolved charge: the solve also stores the stage current Jvec_cc.
+    if (CCTK_Equals(resistive_charge_mode, "evolved"))
+    {
+      SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
+      {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+        READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
+        READS: cons_vector_pv(interior) dEvec_pv(interior)
+        READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
+        READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
+        READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
+        WRITES: dEvec(interior) Jbar_cond(interior) resistive_step_flagged(interior)
+        WRITES: Jvec_cc(interior) dEvec_imp_tmp(interior)
+        SYNC: Jvec_cc dEvec_imp_tmp
+      } "Solve the implicit stage for E (c5), flag failed cells, store and sync the stage current"
+    }
+    else
+    {
+      SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
+      {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+        READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
+        READS: cons_vector_pv(interior) dEvec_pv(interior)
+        READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
+        READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
+        READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
+        WRITES: dEvec(interior) Jbar_cond(interior) resistive_step_flagged(interior)
+        WRITES: dEvec_imp_tmp(interior)
+        SYNC: dEvec_imp_tmp
+      } "Solve the implicit stage for E (c5), flag failed cells"
+    }
+    if (use_ho_fv)
+    {
+      SCHEDULE AsterX_Resistive_RefillImpTmpGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_ImplicitStep_Write {
+        LANG: C
+        OPTIONS: global
+      } "Refill periodic dEvec_imp_tmp ghosts when outer faces lack a symmetry or BC"
+      if (CCTK_Equals(resistive_charge_mode, "evolved"))
+      {
+        SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE (AsterX_Resistive_AdvanceStage AsterX_Resistive_BuildImplicitJFlux)
+        {
+          LANG: C
+          READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
+          WRITES: dEvec(interior) Jvec_cc(interior)
+          SYNC: Jvec_cc
+        } "Apply A_d of the stage increment to E and the stage current (e5)"
+      }
+      else
+      {
+        SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_AdvanceStage
+        {
+          LANG: C
+          READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
+          WRITES: dEvec(interior)
+        } "Apply A_d of the stage increment to E (e5)"
+      }
+    }
+
+    # Evolved charge: the charge leaves through the current that
+    # the stiff E update removes, as D_k of the D^c faces of the synced, outer-copied
+    # stage-0 RHS or stage current, restricted fine-to-coarse like the explicit fluxes.
+    if (CCTK_Equals(resistive_charge_mode, "evolved"))
+    {
+      SCHEDULE AsterX_Resistive_SyncStage0RE IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
+      {
+        LANG: C
+        OPTIONS: global
+        SYNC: dEvec_rhs
+      } "Synchronize the stage-0 stiff E RHS"
+      SCHEDULE AsterX_Resistive_RefillStage0REGhosts IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_SyncStage0RE BEFORE AsterX_Resistive_BuildStage0RFlux
+      {
+        LANG: C
+        OPTIONS: global
+      } "Refill periodic dEvec_rhs ghosts when outer faces lack a symmetry or BC"
+      SCHEDULE AsterX_Resistive_BuildStage0RFlux IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_SyncStage0RE
+      {
+        LANG: C
+        READS: dEvec_rhs(interior) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+        WRITES: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
+      } "Face fluxes of the stage-0 stiff E RHS"
+      SCHEDULE AsterX_Resistive_RestrictStage0RFlux IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_BuildStage0RFlux
+      {
+        LANG: C
+        OPTIONS: global
+      } "Restrict the stage-0 current fluxes fine-to-coarse"
+      SCHEDULE AsterX_Resistive_WriteStage0RQ IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_RestrictStage0RFlux BEFORE AsterX_Resistive_AdvanceStage
+      {
+        LANG: C
+        READS: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
+        WRITES: Qcons_rhs(interior) psi_E_rhs(interior)
+      } "Stage-0 stiff RHS of the charge; Psi_E has none"
+
+      SCHEDULE AsterX_Resistive_RefillImplicitJGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER (AsterX_Resistive_ImplicitStep_Solve AsterX_Resistive_ImplicitStep_Write) BEFORE AsterX_Resistive_BuildImplicitJFlux
+      {
+        LANG: C
+        OPTIONS: global
+      } "Refill periodic Jvec_cc ghosts when outer faces lack a symmetry or BC"
+      SCHEDULE AsterX_Resistive_BuildImplicitJFlux IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve
+      {
+        LANG: C
+        READS: Jvec_cc(interior) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+        WRITES: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
+      } "Face fluxes of the stage current"
+      SCHEDULE AsterX_Resistive_RestrictImplicitJFlux IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_BuildImplicitJFlux
+      {
+        LANG: C
+        OPTIONS: global
+      } "Restrict the stage current fluxes fine-to-coarse"
+      SCHEDULE AsterX_Resistive_UpdateQconsImplicit IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_RestrictImplicitJFlux BEFORE AsterX_Resistive_AdvanceStage
+      {
+        LANG: C
+        READS: Qcons(interior) Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
+        WRITES: Qcons(interior)
+      } "Implicit-stage charge update, Qcons -= h D_k Jflux"
+    }
+
+    SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
+    {
+      LANG: C
+      OPTIONS: global
+      READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere)
+    } "Reduce and print the stage counters, advance the stage index"
+    SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve
+    {
+      LANG: C
+      OPTIONS: global
+      READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere)
+    } "Reduce and print the stage counters, advance the stage index"
+  }
+
+  # Repair, diagnostics and output projection.
+  # One group holds the repair, scheduled at the end of step, regrid and restrict (and after every PostStep for
+  # resistive_repair_mode = "all"). SetRepairMode runs in each bin first: a routine inside a group only sees the group name.
+  SCHEDULE AsterX_Resistive_RepairCells IN AsterX_Resistive_EndOfStepRepair
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
+    READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
+    READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+    READS: Evec(interior) zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
+    READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior) resistive_fail_streak(interior)
+    WRITES: cons_vector(interior) dEvec(interior) saved_prims(interior) Evec(interior) cons_vector_pv(interior)
+    WRITES: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
+    WRITES: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+    WRITES: zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
+    WRITES: resistive_c2p_outcome(interior) resistive_fail_streak(interior)
+    SYNC: cons_vector dEvec saved_prims diagnostics cons_vector_pv
+  } "Repair of flagged cells"
+  if (use_ho_fv)
+  {
+    SCHEDULE AsterX_Resistive_RepairApplyHO IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairCells BEFORE AsterX_Resistive_RepairReport
+    {
+      LANG: C
+      READS: cons_vector_pv(everywhere) rhs_vector(everywhere) LOflag(everywhere) cons_vector(interior)
+      WRITES: cons_vector(interior)
+      SYNC: cons_vector
+    } "Carry the repaired point values to the cell averages (e13)"
+  }
+  SCHEDULE AsterX_Resistive_RepairReport IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairCells
+  {
+    LANG: C
+    OPTIONS: global
+    READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    WRITES: resistive_nflag_after_repair(everywhere)
+  } "Reduce and print the repair totals and counters; act on the fail streak"
+  SCHEDULE AsterX_ApplyOuterBCOnPrim AS AsterX_Resistive_RepairOuterBC IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairReport
+  {
+    LANG: C
+    OPTIONS: global
+  } "Synchronize and apply outer boundaries to the repaired primitives"
+  if (update_tmunu)
+  {
+    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairOuterBC
+    {
+    } "Refresh Tmunu after the repair"
+  }
+
+  if (!freeze_evolution)
+  {
+    SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve)
+    {
+    } "Repair, report, boundary and Tmunu refresh"
+    SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve) BEFORE AsterX_Resistive_EndOfStepRepair
+    {
+      LANG: C
+      OPTIONS: global
+    } "End-of-step repair"
+  }
+  # CarpetX does not prolongate the per-step flags onto a new level; restart them as PRESTEP does.
+  SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RegridResetFlags AT CCTK_POSTREGRID BEFORE ODESolvers_PostStep
+  {
+    LANG: C
+    WRITES: Jbar_cond(everywhere) resistive_step_flagged(everywhere)
+  } "Restart the conduction accumulator and the per-step flags after regrid"
+  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTREGRID AFTER ODESolvers_PostStep BEFORE AsterX_Resistive_EndOfStepRepair
+  {
+    LANG: C
+    OPTIONS: global
+  } "Repair after regrid"
+  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTREGRID AFTER ODESolvers_PostStep BEFORE AsterX_LOFlagGroup
+  {
+  } "Repair, report, boundary and Tmunu refresh"
+  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep BEFORE AsterX_Resistive_EndOfStepRepair
+  {
+    LANG: C
+    OPTIONS: global
+  } "Repair after restrict"
+  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep
+  {
+  } "Repair, report, boundary and Tmunu refresh"
+  if (CCTK_Equals(resistive_repair_mode, "all"))
+  {
+    SCHEDULE AsterX_Resistive_SetRepairMode IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim BEFORE AsterX_Resistive_EndOfStepRepair
+    {
+      LANG: C
+      OPTIONS: global
+    } "Repair after every PostStep (test only)"
+    SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim BEFORE AsterX_Resistive_ApplyOuterBC
+    {
+    } "Repair, report, boundary and Tmunu refresh"
+  }
+
+  SCHEDULE AsterX_Resistive_ResetStage AT CCTK_POST_RECOVER_VARIABLES
+  {
+    LANG: C
+    OPTIONS: global
+    WRITES: resistive_imex_stage(everywhere)
+  } "Define the stage index after a restart"
+
+  SCHEDULE AsterX_Resistive_Diagnostics IN ODESolvers_Analysis
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior) diagnostics(interior) Evec(interior) Jbar_cond(interior)
+    READS: resistive_imex_stage(everywhere)
+    WRITES: Ediag(interior) QJoule(interior)
+  } "Diagnostic E and Joule heating from the accumulated conduction current (b8); stage assertion (B16)"
+
+  if (resistive_output_projection)
+  {
+    SCHEDULE AsterX_Resistive_OutputProjection IN ODESolvers_Analysis AFTER AsterX_Resistive_Diagnostics
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::rho(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
+      READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+      READS: diagnostics(interior) Evec(interior) Jbar_cond(interior) cons_vector(interior) cons_vector_pv(interior) resistive_c2p_outcome(interior)
+      READS: resistive_imex_stage(everywhere)
+      WRITES: vel_proj(interior) Evec_proj(interior) prims_proj(interior)
+    } "Project the output state off the stiff ODE manifold"
+    SCHEDULE AsterX_Resistive_ProjectionReport IN ODESolvers_Analysis AFTER AsterX_Resistive_OutputProjection
+    {
+      LANG: C
+      OPTIONS: global
+      WRITES: resistive_proj_nfail(everywhere)
+    } "Reduce the projection fallback count; warn once if weakly stiff"
+  }
+}
+
 # Without subcycling, AsterX_RestrictFluxes hands the coarse RHS the fine
 # fluxes on every fine-covered face, so the driver's flux register (which
 # ODESolvers also feeds without subcycling) only accumulates round-off.
@@ -273,6 +694,8 @@ if (use_deriv_shock_detector)
     {
     } "Recalculate PV cons and prims"
 
+    if (!use_resistive)
+    {
     SCHEDULE AsterX_AdjustPV IN AsterX_AdjustConsPostStepGroup BEFORE AsterX_Con2Prim
     {
       LANG: C
@@ -311,8 +734,16 @@ if (use_deriv_shock_detector)
       READS: LOflag(everywhere) con2prim_flag(everywhere)
       WRITES: cons_vector(everywhere)
     } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
+    }
+    else
+    {
+      # Sync, PV solve, mask, read-only Con2Prim, outer boundaries.
+      SCHEDULE GROUP AsterX_Resistive_PostStepGroup IN AsterX_AdjustConsPostStepGroup
+      {
+      } "Recalculate the resistive point values and prims"
+    }
 
-    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN AsterX_AdjustConsPostStepGroup AFTER AsterX_Con2Prim
+    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN AsterX_AdjustConsPostStepGroup AFTER (AsterX_Con2Prim AsterX_Resistive_PostStepGroup)
     {
     } "Recompute Tmunu"
   }
@@ -330,6 +761,7 @@ if (use_deriv_shock_detector)
   } "Init this flag to 0"
 }
 
+if (!use_resistive) {
 SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
 {
   LANG: C
@@ -340,6 +772,19 @@ SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   WRITES: cons_vector_pv(interior)
   SYNC: cons_vector cons_vector_pv dB 
 } "Compute conserved variables from primitive variables at initial"
+} else {
+  SCHEDULE AsterX_Prim2Con_Initial AS AsterX_Resistive_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
+  {
+    LANG: C
+    READS: ADMBaseX::metric(interior)
+    READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
+    READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+    READS: Evec(interior)
+    WRITES: cons_vector(interior) dB(interior)
+    WRITES: cons_vector_pv(interior)
+    SYNC: cons_vector cons_vector_pv dB
+  } "Compute conserved variables, with the electromagnetic part, from primitive variables at initial"
+}
 
 if (use_ho_fv) {
   SCHEDULE AsterX_LineAvgAvec_Initial IN AsterX_InitialGroup BEFORE AsterX_CopyLineAvgAvec_Initial 
@@ -357,7 +802,7 @@ if (use_ho_fv) {
     SYNC: Avec_x Avec_y Avec_z
   } "Copy line-averages of vector potential from E gridfunctions"
 
-  SCHEDULE AsterX_SetCellAverage_Initial IN AsterX_InitialGroup AFTER (AsterX_Prim2Con_Initial AsterX_SetLOFlag)
+  SCHEDULE AsterX_SetCellAverage_Initial IN AsterX_InitialGroup AFTER (AsterX_Prim2Con_Initial AsterX_Resistive_Prim2Con_Initial AsterX_SetLOFlag)
   {
     LANG: C
     READS: cons_vector_pv(everywhere)
@@ -373,7 +818,7 @@ if (use_ho_fv) {
 }
 
 if (zero_psi) {
-  SCHEDULE AsterX_PsiZero_Initial IN AsterX_InitialGroup AFTER AsterX_Prim2Con_Initial
+  SCHEDULE AsterX_PsiZero_Initial IN AsterX_InitialGroup AFTER (AsterX_Prim2Con_Initial AsterX_Resistive_Prim2Con_Initial)
   {
     LANG: C
     WRITES: Psi(everywhere)
@@ -549,6 +994,7 @@ if (mag_correction_order > 2) {
   } "Communicate cell centered dB between processes"
 }
 
+if (!use_resistive) {
 SCHEDULE AsterX_Con2Prim IN AsterX_Con2PrimGroup AFTER AsterX_ComputedBFromdBstag
 {
   LANG: C
@@ -576,8 +1022,159 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   LANG: C
   OPTIONS: global
 } "Apply CarpetX boundary conditions on primitive variables"
+} else {
+  # The group follows the whole AsterX_Con2PrimGroup, so
+  # the B-from-A chain (and AsterX_CommdB, AsterX_InitPointValues, which run BEFORE
+  # AsterX_Con2Prim there) completes before the resistive recovery reads dB.
+  SCHEDULE GROUP AsterX_Resistive_PostStepGroup IN ODESolvers_PostStep AFTER AsterX_Con2PrimGroup BEFORE TmunuBaseX_SetTmunuVars
+  {
+  } "Resistive PostStep: sync the electric field, recover primitives, outer boundaries"
+
+  SCHEDULE AsterX_Sync AS AsterX_Resistive_Sync IN AsterX_Resistive_PostStepGroup
+  {
+    LANG: C
+    OPTIONS: global
+    SYNC: dEvec
+  } "Synchronize the electric field"
+
+  SCHEDULE AsterX_Con2Prim AS AsterX_Resistive_Con2Prim IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: cons_vector(everywhere) dB(everywhere) dEvec(everywhere)
+    READS: saved_prims(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
+    WRITES: con2prim_flag(everywhere)
+    WRITES: diagnostics(everywhere)
+    WRITES: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere) HydroBaseX::Bvec(everywhere)
+    WRITES: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere)
+    WRITES: saved_prims(everywhere) zvec(everywhere) svec(everywhere)
+    WRITES: Evec(everywhere) resistive_c2p_outcome(everywhere)
+  } "Recover primitives at fixed E (c2p_fixedE); conserved variables are not written"
+
+  if (use_ho_fv)
+  {
+    # The ideal WHILE group a second time; the resistive fields join it.
+    SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PostStepGroup AFTER (AsterX_Resistive_Sync AsterX_Resistive_SyncCharge) BEFORE AsterX_Resistive_Con2Prim
+    {
+    } "Deconvolve the cell averages to point values"
+    SCHEDULE AsterX_SetConsIter IN AsterX_Resistive_PVSolve
+    {
+      LANG: C
+      OPTIONS: global
+      WRITES: cons_pv_iter(everywhere)
+    } "Start counter for PV cons iterative calculation"
+    SCHEDULE GROUP AsterX_PVConsSolve IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter WHILE AsterX::cons_pv_iter
+    {
+    } "Iteratively calculate point valued cons"
+    # (e13): keep the point values before the repair in rhs_vector (cons_pv_iter is 0 here).
+    SCHEDULE AsterX_SetPVConsnMinus1 AS AsterX_Resistive_RepairSnapshot IN AsterX_Resistive_EndOfStepRepair BEFORE AsterX_Resistive_RepairCells
+    {
+      LANG: C
+      READS: cons_vector(everywhere) cons_vector_pv(everywhere) cons_pv_iter(everywhere)
+      WRITES: rhs_vector(everywhere)
+    } "Keep the point values before the repair"
+    if (CCTK_Equals(resistive_charge_mode, "evolved"))
+    {
+      SCHEDULE AsterX_Resistive_SetPVnMinus1 IN AsterX_PVConsSolve BEFORE AsterX_Resistive_SetPointValues
+      {
+        LANG: C
+        READS: dEvec(everywhere) dEvec_pv(everywhere) Qcons(everywhere) Qcons_pv(everywhere) psi_E(everywhere) psi_E_pv(everywhere) cons_pv_iter(everywhere)
+        WRITES: dEvec_rhs(everywhere) Qcons_rhs(everywhere) psi_E_rhs(everywhere)
+      } "Copy previous PV iterate of E, Q and Psi_E into scratch"
+      SCHEDULE AsterX_Resistive_SetPointValues IN AsterX_PVConsSolve AFTER (AsterX_SetPointValues AsterX_Resistive_SetPVnMinus1) BEFORE AsterX_DecConsIter
+      {
+        LANG: C
+        READS: dEvec(everywhere) dEvec_rhs(everywhere) Qcons(everywhere) Qcons_rhs(everywhere) psi_E(everywhere) psi_E_rhs(everywhere) LOflag(everywhere)
+        WRITES: dEvec_pv(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+      } "Iterate the point values of E, Q and Psi_E (e2)"
+    }
+    else
+    {
+      SCHEDULE AsterX_Resistive_SetPVnMinus1 IN AsterX_PVConsSolve BEFORE AsterX_Resistive_SetPointValues
+      {
+        LANG: C
+        READS: dEvec(everywhere) dEvec_pv(everywhere) cons_pv_iter(everywhere)
+        WRITES: dEvec_rhs(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+      } "Copy previous PV iterate of E into scratch"
+      SCHEDULE AsterX_Resistive_SetPointValues IN AsterX_PVConsSolve AFTER (AsterX_SetPointValues AsterX_Resistive_SetPVnMinus1) BEFORE AsterX_DecConsIter
+      {
+        LANG: C
+        READS: dEvec(everywhere) dEvec_rhs(everywhere) LOflag(everywhere)
+        WRITES: dEvec_pv(everywhere)
+      } "Iterate the point values of E (e2)"
+    }
+    SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_PVSolve BEFORE AsterX_Resistive_Con2Prim
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: dEvec_pv(everywhere) LOflag(everywhere)
+      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+    } "E-jump charge mask on the faces (a16-e)"
+  }
+  else
+  {
+    SCHEDULE AsterX_Resistive_InitPointValues IN AsterX_Resistive_PostStepGroup BEFORE AsterX_Resistive_Con2Prim
+    {
+      LANG: C
+      WRITES: dEvec_pv(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+    } "Zero the HOFV point values and charge mask so shared blocks can read them"
+  }
+
+  SCHEDULE AsterX_ApplyOuterBCOnPrim AS AsterX_Resistive_ApplyOuterBC IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim
+  {
+    LANG: C
+    OPTIONS: global
+  } "Apply CarpetX boundary conditions on primitive variables and Evec"
+
+  SCHEDULE AsterX_Sync AS AsterX_Resistive_Sync AT postregrid BEFORE ODESolvers_PostStep
+  {
+    LANG: C
+    OPTIONS: global
+    SYNC: dEvec resistive_fail_streak
+  } "Synchronize persistent resistive groups"
+
+  SCHEDULE AsterX_Sync AS AsterX_Resistive_Sync AT post_recover_variables BEFORE ODESolvers_PostStep
+  {
+    LANG: C
+    OPTIONS: global
+    SYNC: dEvec dEvec_pv Qcons_pv psi_E_pv resistive_fail_streak
+  } "Synchronize persistent resistive groups"
+
+  # Evolved charge: Qcons = D^c(dEvec) with the outer copy of
+  # dEvec and psi_E = 0 at t = 0; Qcons and psi_E are synced next to AsterX_Resistive_Sync.
+  if (CCTK_Equals(resistive_charge_mode, "evolved"))
+  {
+    SCHEDULE AsterX_Resistive_InitChargeGLM IN AsterX_InitialGroup AFTER (AsterX_InitElectricField AsterX_Resistive_Prim2Con_Initial AsterX_Resistive_SetCellAverage_Initial)
+    {
+      LANG: C
+      READS: dEvec(interior)
+      WRITES: Qcons(interior) psi_E(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+      SYNC: Qcons
+    } "Set the evolved charge to the discrete divergence of E and Psi_E to zero"
+    SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncCharge IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync BEFORE AsterX_Resistive_Con2Prim
+    {
+      LANG: C
+      OPTIONS: global
+      SYNC: Qcons psi_E
+    } "Synchronize the charge and the GLM scalar"
+    SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncCharge AT postregrid AFTER AsterX_Resistive_Sync BEFORE ODESolvers_PostStep
+    {
+      LANG: C
+      OPTIONS: global
+      SYNC: Qcons psi_E
+    } "Synchronize the charge and the GLM scalar after regridding"
+    SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncCharge AT post_recover_variables AFTER AsterX_Resistive_Sync BEFORE ODESolvers_PostStep
+    {
+      LANG: C
+      OPTIONS: global
+      SYNC: Qcons psi_E
+    } "Synchronize the charge and the GLM scalar after recovery"
+  }
+}
 
 if(freeze_evolution) {
+if (!use_resistive) {
 SCHEDULE AsterX_FreezeEvolutionRHS IN ODESolvers_RHS
 {
   LANG: C
@@ -585,6 +1182,30 @@ SCHEDULE AsterX_FreezeEvolutionRHS IN ODESolvers_RHS
   WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
   WRITES: IG_rhs(interior)
 } "Set AsterX RHS to zero when freeze_evolution is enabled"
+} else {
+  if (CCTK_Equals(resistive_charge_mode, "evolved"))
+  {
+    SCHEDULE AsterX_FreezeEvolutionRHS IN ODESolvers_RHS
+    {
+      LANG: C
+      WRITES: rhs_vector(interior)
+      WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+      WRITES: IG_rhs(interior)
+      WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior)
+    } "Set AsterX RHS, with the E, Q and Psi_E RHS, to zero when freeze_evolution is enabled"
+  }
+  else
+  {
+    SCHEDULE AsterX_FreezeEvolutionRHS IN ODESolvers_RHS
+    {
+      LANG: C
+      WRITES: rhs_vector(interior)
+      WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+      WRITES: IG_rhs(interior)
+      WRITES: dEvec_rhs(interior)
+    } "Set AsterX RHS, with the electric field RHS, to zero when freeze_evolution is enabled"
+  }
+}
 }
 
 if(!freeze_evolution) {
@@ -627,6 +1248,7 @@ if (use_ho_fv) {
   # HO FV: HD subsystem - Convert 4th order CA to PV Cons, then perform C2P 
 
   # Convert cell-averages to point values at 4th order
+  if (!use_resistive) {
   SCHEDULE AsterX_SetConsIter IN AsterX_Con2PrimGroup BEFORE AsterX_PVConsSolve
   {
     LANG: C
@@ -637,6 +1259,21 @@ if (use_ho_fv) {
   SCHEDULE GROUP AsterX_PVConsSolve IN AsterX_Con2PrimGroup BEFORE AsterX_Con2Prim WHILE AsterX::cons_pv_iter
   {
   } "Iteratively calculate point valued cons"
+
+  SCHEDULE AsterX_SetCellAverage IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
+  {
+    LANG: C
+    READS: cons_vector(everywhere) cons_vector_pv(everywhere)
+    READS: LOflag(everywhere) con2prim_flag(everywhere)
+    WRITES: cons_vector(everywhere)
+  } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
+
+  SCHEDULE AsterX_CommConsCA IN AsterX_Con2PrimGroup AFTER AsterX_SetCellAverage
+  {
+    LANG: C
+    OPTIONS: global
+  } "Communicate cell-averaged conservatives between processes"
+  }
 
   SCHEDULE AsterX_SetPVConsnMinus1 IN AsterX_PVConsSolve 
   {
@@ -661,20 +1298,6 @@ if (use_ho_fv) {
     READS: cons_pv_iter(everywhere)
     WRITES: cons_pv_iter(everywhere)
   } "Decrement counter for cons iterative calculation"
-
-  SCHEDULE AsterX_SetCellAverage IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
-  {
-    LANG: C
-    READS: cons_vector(everywhere) cons_vector_pv(everywhere)
-    READS: LOflag(everywhere) con2prim_flag(everywhere)
-    WRITES: cons_vector(everywhere)
-  } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
-
-  SCHEDULE AsterX_CommConsCA IN AsterX_Con2PrimGroup AFTER AsterX_SetCellAverage
-  {
-    LANG: C
-    OPTIONS: global
-  } "Communicate cell-averaged conservatives between processes"
 }
 else
 {
@@ -690,13 +1313,14 @@ else
     WRITES: cons_vector_pv(everywhere)
   } "Set point value cons to zero so they are marked as valid"
 
-  SCHEDULE AsterX_InitFaceAvgB IN AsterX_FluxGroup BEFORE AsterX_Fluxes
+  SCHEDULE AsterX_InitFaceAvgB IN AsterX_FluxGroup BEFORE (AsterX_Fluxes AsterX_Resistive_Fluxes)
   {
     LANG: C
     WRITES: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
   } "Set face avg. dBstag to zero so they are marked as valid"
 }
 
+if (!use_resistive) {
 if (use_ho_fv) {
   SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
   {
@@ -743,6 +1367,67 @@ if (use_ho_fv) {
     WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
   } "Calculate the hydro fluxes"
 }
+} else {
+  # Evolved charge: Jvec_cc holds cell q and psi_E filled everywhere before fluxes so that no flux stencil reads a neighbouring tile's unwritten values,
+  # Jflux holds the GLM face value (scratch).
+  if (CCTK_Equals(resistive_charge_mode, "evolved"))
+  {
+    SCHEDULE AsterX_Resistive_PrepareChargeFlux IN AsterX_FluxGroup BEFORE AsterX_Resistive_Fluxes
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: Qcons(everywhere) psi_E(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
+      WRITES: Jvec_cc(everywhere)
+    } "Fill cell q and psi_E everywhere before directional flux stencils"
+    SCHEDULE AsterX_Fluxes AS AsterX_Resistive_Fluxes IN AsterX_FluxGroup
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+      READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere) HydroBaseX::Bvec(everywhere) HydroBaseX::entropy(everywhere)
+      READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+      READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
+      READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
+      READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
+      READS: cons_vector(everywhere)
+      READS: Evec(everywhere) Jvec_cc(everywhere) LOflag(everywhere)
+      READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
+      WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+      WRITES: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+      WRITES: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere)
+      WRITES: PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
+      WRITES: Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
+      WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
+      WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+    } "Calculate the light-cone HLLE fluxes of the fluid, B, E, Q and Psi_E (a11, a14-e, a16-e)"
+  }
+  else
+  {
+  SCHEDULE AsterX_Fluxes AS AsterX_Resistive_Fluxes IN AsterX_FluxGroup
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+    READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
+    READS: HydroBaseX::Bvec(everywhere)
+    READS: HydroBaseX::entropy(everywhere)
+    READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+    READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
+    READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
+    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
+    READS: cons_vector(everywhere)
+    READS: Evec(everywhere)
+    READS: LOflag(everywhere)
+    READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
+    WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    WRITES: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+    WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
+    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+  } "Calculate the light-cone HLLE fluxes of the fluid, B and E (a11)"
+  }
+}
 
 # Fine-to-coarse restriction of the fluxes and of G replaces the coarse
 # values on fine-covered faces and vertices by the fine ones before the coarse
@@ -754,14 +1439,22 @@ if (use_ho_fv) {
 # is scheduled and conservation across the refinement boundary is left to the
 # driver.
 if(restrict_fluxes && !use_subcycling) {
+if (!use_resistive) {
 SCHEDULE AsterX_RestrictFluxes IN AsterX_FluxGroup AFTER AsterX_Fluxes
 {
   LANG: C
   OPTIONS: global
 } "Restrict the hydro fluxes fine-to-coarse"
+} else {
+  SCHEDULE AsterX_RestrictFluxes AS AsterX_Resistive_RestrictFluxes IN AsterX_FluxGroup AFTER AsterX_Resistive_Fluxes
+  {
+    LANG: C
+    OPTIONS: global
+  } "Restrict the hydro and electric fluxes fine-to-coarse"
+}
 }
 
-SCHEDULE AsterX_CalcAuxTermsForAvecPsiRHS IN AsterX_FluxGroup AFTER AsterX_Fluxes
+SCHEDULE AsterX_CalcAuxTermsForAvecPsiRHS IN AsterX_FluxGroup AFTER (AsterX_Fluxes AsterX_Resistive_Fluxes)
 {
   LANG: C
   READS: ADMBaseX::metric(everywhere)
@@ -787,6 +1480,20 @@ SCHEDULE AsterX_RestrictAuxTermsForAvecPsiRHS IN AsterX_FluxGroup AFTER AsterX_C
 } "Restrict the auxiliary gauge term G for the rhs of Avec"
 }
 
+# Resistive HOFV (a12): the Cheong eq. 85 edge EMF replaces the flux-CT
+# values that AsterX_CalcAuxTermsForAvecPsiRHS writes in resistive runs.
+if (use_resistive && use_ho_fv) {
+SCHEDULE AsterX_Resistive_CalcEdgeEMF IN AsterX_FluxGroup AFTER (AsterX_CalcAuxTermsForAvecPsiRHS AsterX_RestrictAuxTermsForAvecPsiRHS) BEFORE AsterX_SyncE
+{
+  LANG: C
+  READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+  READS: Evec(everywhere) LOflag(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere)
+  READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+  READS: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+  WRITES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+} "Upwind-CT edge EMF of resistive GRMHD (Cheong 2022 eq. 85)"
+}
+
 # HO FV converts the edge point values of E to line averages with a stencil
 # that reaches one point into the ghost zones (AsterX_RHS)
 if (use_ho_fv) {
@@ -797,7 +1504,7 @@ if (use_ho_fv) {
   } "Synchronize E for the line-average correction"
 }
 
-if (use_ho_fv) {
+if (use_ho_fv && !use_resistive) {
   SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms
   {
     LANG: C
@@ -822,6 +1529,7 @@ if (use_ho_fv) {
     INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
   } "Update the RHS of the hydro equations with the flux contributions"
 } else {
+if (!use_resistive) {
   SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms
   {
     LANG: C
@@ -840,8 +1548,112 @@ if (use_ho_fv) {
     WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
     WRITES: IG_rhs(interior)
   } "Update the RHS of the hydro equations with the flux contributions"
+} else {
+  # Evolved charge adds the Q and Psi_E updates and the GLM source (a14-e, a16-e); the
+  # diagnostic arrays take the split of the E update into flux divergence and GLM parts. Only HOFV reads Ex/Ey/Ez ghosts.
+  if (use_ho_fv) {
+    if (CCTK_Equals(resistive_charge_mode, "evolved")) {
+      if (resistive_charge_diag_arrays) {
+        SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+          LANG: C
+          READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
+          READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+          READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere) Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
+          READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+          READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+          READS: Qcons(interior) psi_E(interior) Qcons_pv(everywhere) psi_E_pv(everywhere)
+          WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+          WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior) Ediag_fluxdiv(interior) Ediag_glm(interior)
+          INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+        } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
+      } else {
+        SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+          LANG: C
+          READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
+          READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+          READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
+          READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+          READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+          READS: Qcons(interior) psi_E(interior) Qcons_pv(everywhere) psi_E_pv(everywhere)
+          WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+          WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior)
+          INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+        } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
+      }
+    } else if (resistive_charge_diag_arrays) {
+      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+        READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+        WRITES: dEvec_rhs(interior) Ediag_fluxdiv(interior) Ediag_glm(interior)
+        INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+      } "Update the RHS of the hydro and electric field equations with the flux contributions"
+    } else {
+      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+        READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+        WRITES: dEvec_rhs(interior)
+        INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+      } "Update the RHS of the hydro and electric field equations with the flux contributions"
+    }
+  } else if (CCTK_Equals(resistive_charge_mode, "evolved")) {
+    if (resistive_charge_diag_arrays) {
+      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
+        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+        READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere) Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
+        READS: Ex(interior) Ey(interior) Ez(interior) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+        READS: Qcons(interior) psi_E(interior) Qcons_pv(everywhere) psi_E_pv(everywhere)
+        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+        WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior) Ediag_fluxdiv(interior) Ediag_glm(interior)
+      } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
+    } else {
+      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+        LANG: C
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
+        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+        READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
+        READS: Ex(interior) Ey(interior) Ez(interior) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+        READS: Qcons(interior) psi_E(interior) Qcons_pv(everywhere) psi_E_pv(everywhere)
+        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+        WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior)
+      } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
+    }
+  } else if (resistive_charge_diag_arrays) {
+    SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+      READS: Ex(interior) Ey(interior) Ez(interior) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+      READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+      WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+      WRITES: dEvec_rhs(interior) Ediag_fluxdiv(interior) Ediag_glm(interior)
+    } "Update the RHS of the hydro and electric field equations with the flux contributions"
+  } else {
+    SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
+      READS: Ex(interior) Ey(interior) Ez(interior) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+      READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
+      WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
+      WRITES: dEvec_rhs(interior)
+    } "Update the RHS of the hydro and electric field equations with the flux contributions"
+  }
+}
 }
 
+if (!use_resistive) {
 SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
 {
   LANG: C
@@ -855,8 +1667,24 @@ SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
   READS: HydroBaseX::Bvec(everywhere)
   WRITES: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
 } "Calculate the source terms and compute the RHS of the hydro equations"
+} else {
+  SCHEDULE AsterX_TmunuSource AS AsterX_Resistive_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+    READS: HydroBaseX::vel(everywhere)
+    READS: zvec_x(everywhere), zvec_y(everywhere), zvec_z(everywhere)
+    READS: svec_x(everywhere), svec_y(everywhere), svec_z(everywhere)
+    READS: HydroBaseX::Bvec(everywhere)
+    READS: Evec(everywhere)
+    WRITES: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
+  } "Calculate the total (fluid and electromagnetic) stress-energy for the source terms"
+}
 
-SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
+SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
 {
   LANG: C
   READS: ADMBaseX::metric(everywhere)
@@ -868,7 +1696,7 @@ SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
   WRITES: rhs_vector(interior)
 } "Calculate the source terms and compute the RHS of the hydro equations"
 
-if(update_tmunu){
+if(update_tmunu && !use_resistive){
   SCHEDULE AsterX_Tmunu IN TmunuBaseX_AddToTmunu
   {
     LANG: C
@@ -882,6 +1710,21 @@ if(update_tmunu){
     WRITES: TmunuBaseX::eTtt(interior) TmunuBaseX::eTti(interior) TmunuBaseX::eTij(interior)
     #SYNC: TmunuBaseX::eTtt TmunuBaseX::eTti TmunuBaseX::eTij
   } "Compute the energy-momentum tensor"
+}
+if(update_tmunu && use_resistive){
+  SCHEDULE AsterX_Tmunu AS AsterX_Resistive_Tmunu IN TmunuBaseX_AddToTmunu
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: HydroBaseX::rho(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+    READS: HydroBaseX::vel(everywhere)
+    READS: zvec_x(everywhere), zvec_y(everywhere), zvec_z(everywhere)
+    READS: svec_x(everywhere), svec_y(everywhere), svec_z(everywhere)
+    READS: HydroBaseX::Bvec(everywhere)
+    READS: Evec(everywhere)
+    READS: TmunuBaseX::eTtt(interior) TmunuBaseX::eTti(interior) TmunuBaseX::eTij(interior)
+    WRITES: TmunuBaseX::eTtt(interior) TmunuBaseX::eTti(interior) TmunuBaseX::eTij(interior)
+  } "Compute the total (fluid and electromagnetic) energy-momentum tensor"
 }
 
 if(add_dissipation)

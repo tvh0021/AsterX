@@ -1,0 +1,103 @@
+#ifndef ASTERX_RESISTIVE_GRID_HXX
+#define ASTERX_RESISTIVE_GRID_HXX
+
+// Grid-side helpers of the schedule routines: the cell-centred metric3, the graded
+// atmosphere of the ideal con2prim (con2prim.cxx:84-140, IdealGas branch set) and the
+// stage counters reported in the RESISTIVE-COUNTERS line.
+
+#include <loop_device.hxx>
+
+#include <AMReX_GpuAtomic.H>
+
+#include <cmath>
+
+#include "aster_utils.hxx"
+#include "resistive_flux.hxx"
+#include "resistive_types.hxx"
+
+namespace AsterX {
+namespace Resistive {
+
+// metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
+// ideal con2prim and prim2con).
+template <typename T>
+CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
+cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
+            const smat<Loop::GF3D2<T>, 3> &g, const Loop::PointDesc &p) {
+  using AsterUtils::calc_avg_v2c;
+  metric3 m;
+  m.alp = calc_avg_v2c(alp, p);
+  m.betaup = vec<CCTK_REAL, 3>([&](int i) { return calc_avg_v2c(beta(i), p); });
+  m.glo = smat<CCTK_REAL, 3>([&](int i, int j) { return calc_avg_v2c(g(i, j), p); });
+  const CCTK_REAL detg = Arith::calc_det(m.glo);
+  m.gup = Arith::calc_inv(m.glo, detg);
+  m.sqrtg = std::sqrt(detg);
+  return m;
+}
+
+// Graded atmosphere of the ideal con2prim at radius r (con2prim.cxx:84-140).
+template <typename EOS1, typename EOS3>
+CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline atmosphere
+graded_atmosphere(const EOS1 *eos_1p, const EOS3 *eos_3p, CCTK_REAL r,
+                  CCTK_REAL r_atmo, CCTK_REAL rho_abs_min, CCTK_REAL n_rho_atmo,
+                  bool thermal_eos_atmo, bool use_press_atmo, CCTK_REAL p_atmo,
+                  CCTK_REAL n_press_atmo, CCTK_REAL t_atmo, CCTK_REAL n_temp_atmo,
+                  CCTK_REAL Ye_atmo, CCTK_REAL atmo_tol) {
+  const CCTK_REAL fall = r > r_atmo ? r_atmo / r : 1;
+  const CCTK_REAL rho = std::max(eos_3p->rgrho.min,
+                                 rho_abs_min * (r > r_atmo ? std::pow(fall, n_rho_atmo) : 1));
+  CCTK_REAL press, eps, temp;
+  if (thermal_eos_atmo && use_press_atmo) {
+    press = std::max(eos_3p->press_from_rho_temp_ye(rho, eos_3p->rgtemp.min, Ye_atmo),
+                     p_atmo * (r > r_atmo ? std::pow(fall, n_press_atmo) : 1));
+    eps = eos_3p->eps_from_rho_press_ye(rho, press, Ye_atmo);
+    temp = eos_3p->temp_from_rho_eps_ye(rho, eps, Ye_atmo);
+  } else {
+    temp = thermal_eos_atmo
+               ? t_atmo * (r > r_atmo ? std::pow(fall, n_temp_atmo) : 1)
+               : eos_1p->temp_from_gm1(eos_1p->gm1_from_rho(rho));
+    temp = std::max(eos_3p->rgtemp.min, temp);
+    eps = eos_3p->eps_from_rho_temp_ye(rho, temp, Ye_atmo);
+    press = thermal_eos_atmo ? eos_3p->press_from_rho_temp_ye(rho, temp, Ye_atmo)
+                             : eos_3p->press_from_rho_eps_ye(rho, eps, Ye_atmo);
+  }
+  return atmosphere(rho, eps, Ye_atmo, press, temp,
+                    eos_3p->kappa_from_rho_eps_ye(rho, eps, Ye_atmo),
+                    rho * (1 + atmo_tol));
+}
+
+// Densitized conserved state of (pv, E, B) (a7), (a8): D = s rho W, tau = s u - D,
+// S_i = s S_i, B = s B, E = s E; Q = Psi_E = 0 on the derived path.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
+cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {
+  const em_split sp = total_stress_energy(m, pv, em);
+  const CCTK_REAL D = m.sqrtg * pv.rho * pv.w_lor;
+  return face_state{D, m.sqrtg * sp.u - D, m.sqrtg * sp.S_lo, m.sqrtg * em.B,
+                    m.sqrtg * em.E, 0, 0};
+}
+
+// Stage counters, process-local, in device-accessible memory: [0] cells flagged by the
+// stage solve, [1] adjusted con2prim outcomes, [2] cap hits (a stage solve whose last
+// Newton attempt used resistive_imp_max_iter iterations). Kernels add with atomics::Add;
+// AsterX_Resistive_AdvanceStage reduces, prints and resets.
+enum counter : int { cnt_flagged = 0, cnt_adjusted = 1, cnt_cap_hits = 2, n_counters = 3 };
+CCTK_INT *stage_counters();
+
+// GPU: amrex::Gpu::Atomic. CPU: this AMReX has no AMREX_USE_OMP, so its host Add/Min/Max are
+// plain updates, but CarpetX loops run on OpenMP threads, so the host atomics are needed. Same signatures and return.
+#ifdef AMREX_USE_GPU
+namespace atomics = amrex::Gpu::Atomic;
+#else
+namespace atomics { template <class T> inline T Add(T *p, T v) { T o; _Pragma("omp atomic capture") { o = *p; *p += v; } return o; }
+template <class T> inline T Min(T *p, T v) { T o; _Pragma("omp critical(resistive_atomics)") { o = *p; *p = o < v ? o : v; } return o; }
+template <class T> inline T Max(T *p, T v) { T o; _Pragma("omp critical(resistive_atomics)") { o = *p; *p = o > v ? o : v; } return o; } }
+#endif
+
+// Read-only view, so written and read-only groups can share one vec.
+template <typename T>
+CCTK_DEVICE CCTK_HOST inline Loop::GF3D2<const T> cgf(const Loop::GF3D2<T> &g) { return {g.layout, g.ptr}; }
+
+} // namespace Resistive
+} // namespace AsterX
+
+#endif // ASTERX_RESISTIVE_GRID_HXX

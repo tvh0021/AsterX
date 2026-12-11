@@ -1,6 +1,7 @@
 #include <cctk.h>
 #include <cctk_Arguments.h>
 #include <cctk_Parameters.h>
+#include <cctk_Schedule.h>
 
 #include "../../../CarpetX/CarpetX/src/fillpatch.hxx"
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
@@ -49,8 +50,55 @@ void SyncGhostsOnly(const cGH *const cctkGH, const std::vector<int> &groups) {
 
 ////////////////////////////////////////////////////////////////////////////////
 
+// Under resistive HOFV, reconciles the duplicated nodal copies of the vector
+// potential, Psi and IG before this entry's SYNC fills the ghosts: AMReX
+// OverrideSync gives every shared node of Avec_x/y/z, Psi and IG one value. It
+// acts only on the nodal groups that this invocation lists in its SYNC: any
+// scheduled entry whose SYNC list names these groups triggers the reconcile
+// (the ODESolvers_PostStep and postregrid entries, and an alias such as the
+// suite's recovery sync). Aliases that sync other groups after PerA_Add leave
+// the seam jump alone. Otherwise a no-op.
+// A user whose gauge part is not periodic must wrap this routine as the suite
+// does with PerA_Sub (BEFORE) and PerA_Add (AFTER): subtract the jump before the
+// reconcile and add it back after, or the reconcile erases the jump across the
+// seam.
 extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
-  // do nothing
+  DECLARE_CCTK_PARAMETERS;
+  if (!(use_resistive && use_ho_fv))
+    return;
+
+  static const std::vector<int> candidates = {
+      CCTK_GroupIndex("AsterX::Avec_x"), CCTK_GroupIndex("AsterX::Avec_y"),
+      CCTK_GroupIndex("AsterX::Avec_z"), CCTK_GroupIndex("AsterX::Psi"),
+      CCTK_GroupIndex("AsterX::IG")};
+
+  const cFunctionData *const fd = CCTK_ScheduleQueryCurrentFunction(cctkGH);
+  if (!fd)
+    return;
+  std::vector<int> selected;
+  for (const int gi : candidates)
+    for (int i = 0; i < fd->n_SyncGroups; ++i)
+      if (fd->SyncGroups[i] == gi) {
+        selected.push_back(gi);
+        break;
+      }
+  if (selected.empty())
+    return;
+
+  assert(active_levels);
+  active_levels->loop_serially([&](auto &leveldata) {
+    const auto &geom =
+        ghext->patchdata.at(leveldata.patch).amrcore->Geom(leveldata.level);
+    for (const int gi : selected) {
+      auto &gd = *leveldata.groupdata.at(gi);
+      gd.mfab.at(0)->OverrideSync(geom.periodicity());
+      for (auto &valid : gd.valid.at(0))
+        valid.set_ghosts(false, []() {
+          return "AsterX_Sync: nodal copies reconciled, request ghost exchange";
+        });
+    }
+  });
+  synchronize();
 }
 
 void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups) {
@@ -102,6 +150,11 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::dBz_stag")};
 
   ApplyOuterBC(CCTK_PASS_CTOC, groups);
+  DECLARE_CCTK_PARAMETERS;
+  if (use_resistive) { // AsterX_Resistive_ApplyOuterBC
+    static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
+    ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
+  }
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an
@@ -157,6 +210,27 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
   if (use_ho_fv || hydro_correction_order > 2)
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
+  if (use_resistive) { // AsterX_Resistive_RestrictFluxes
+    static const std::vector<int> resistive_groups = {
+        CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
+        CCTK_GroupIndex("AsterX::Eflux_z")};
+    RestrictFromAlignedChildren(cctkGH, resistive_groups);
+    if (use_ho_fv || hydro_correction_order > 2)
+      FillGhostsFromNeighbours(cctkGH, resistive_groups);
+    // Evolved charge (a14-e): the Q and GLM fluxes, and Jflux, which carries the
+    // GLM face value psi_E-hat to the Ediag split here.
+    if (CCTK_EQUALS(resistive_charge_mode, "evolved")) {
+      const std::vector<int> evolved_groups = {
+          CCTK_GroupIndex("AsterX::Qflux_x"),    CCTK_GroupIndex("AsterX::Qflux_y"),
+          CCTK_GroupIndex("AsterX::Qflux_z"),    CCTK_GroupIndex("AsterX::PsiEflux_x"),
+          CCTK_GroupIndex("AsterX::PsiEflux_y"), CCTK_GroupIndex("AsterX::PsiEflux_z"),
+          CCTK_GroupIndex("AsterX::Jflux_x"),    CCTK_GroupIndex("AsterX::Jflux_y"),
+          CCTK_GroupIndex("AsterX::Jflux_z")};
+      RestrictFromAlignedChildren(cctkGH, evolved_groups);
+      if (use_ho_fv || hydro_correction_order > 2)
+        FillGhostsFromNeighbours(cctkGH, evolved_groups);
+    }
+  }
 }
 
 extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
@@ -253,10 +327,25 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
                                           CCTK_GroupIndex("AsterX::Ey"),
                                           CCTK_GroupIndex("AsterX::Ez")};
 
+  bool uncovered = false;
+  if (use_resistive) {
+    assert(active_levels);
+    active_levels->loop_serially([&](const auto &leveldata) {
+      for (const int gi : groups) {
+        const auto &gd = *leveldata.groupdata.at(gi);
+        if (!gd.mfab.empty() && !gd.all_faces_have_symmetries_or_boundaries())
+          uncovered = true;
+      }
+    });
+  }
+
   // Under subcycling, exchange same-level and physical-boundary ghosts only so
   // UCT's stage-local longitudinal refinement ghosts are not overwritten by
-  // stale/invalidated parent electric fields.
-  if (use_subcycling) {
+  // stale/invalidated parent electric fields. Under resistive HOFV
+  // when any outer face has boundary = "none", do the same so SyncGroupsByDirI
+  // neither poisons periodic faces nor leaves valid_outer false over the
+  // longitudinal edge ghosts already computed by CalcEdgeEMF.
+  if (use_subcycling || uncovered) {
     SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
     assert(active_levels);
     for (const int gi : groups) {
@@ -267,7 +356,7 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
           groupdata.valid.at(0).at(vi).set_ghosts(true, []() {
             return "AsterX_SyncE: Mark ghost zones as valid";
           });
-          if (groupdata.all_faces_have_symmetries_or_boundaries())
+          if (groupdata.all_faces_have_symmetries_or_boundaries() || uncovered)
             groupdata.valid.at(0).at(vi).set_outer(true, []() {
               return "AsterX_SyncE: Mark outer boundaries as valid";
             });
@@ -275,6 +364,13 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
       });
     }
   } else {
+    // The local EMF writes all locations. Force the full driver sync even in presync-only mode.
+    if (use_resistive)
+      active_levels->loop_serially([&](auto &leveldata) {
+        for (const int gi : groups)
+          for (auto &valid : leveldata.groupdata.at(gi)->valid.at(0))
+            valid.set_ghosts(false, []() { return "AsterX_SyncE: Request driver ghost exchange"; });
+      });
     SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
   }
 }

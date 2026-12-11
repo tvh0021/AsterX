@@ -6,6 +6,10 @@
 
 #include "aster_utils.hxx"
 #include "gauge_register.hxx"
+#include "resistive/resistive_charge.hxx"
+#include "resistive/resistive_fd.hxx"
+#include "resistive/resistive_grid.hxx"
+#include "resistive/resistive_sources.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -204,6 +208,135 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
 #endif
       });
 
+  if (use_resistive) {
+    // Derived charge (a3): dEvec_rhs = -D_k F_E^k - alpha v^i Q
+    // - calE^k d_k beta^i, with Q = D^c(dEvec) from dc_face_2nd faces and d_k beta^i
+    // from calc_fd_v2c<2>. The stiff term is implicit (c8). Evolved charge (a14-e,
+    // a16-e): Q = Qcons, plus the GLM source S_{E,glm} = psi_E D_k M_f with M_f =
+    // alpha_f s_f gamma_f^{k.} on CalcFlux's face metric, -D_k Qflux and the Psi_E equation.
+    // Ediag split: -Ediag_fluxdiv + Ediag_glm = -D_k F_E + S_{E,glm}.
+    using namespace Resistive;
+    const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
+    const bool diag = resistive_charge_diag_arrays;
+    const CCTK_REAL kappa_E = resistive_glm_kappa;
+    const vec<GF3D2<const CCTK_REAL>, dim> gf_fQ{fxQ, fyQ, fzQ};
+    const vec<GF3D2<const CCTK_REAL>, dim> gf_fPsiE{fxPsiE, fyPsiE, fzPsiE};
+    const vec<GF3D2<const CCTK_REAL>, dim> gf_psihat{fxJ, fyJ, fzJ};
+    const smat<GF3D2<const CCTK_REAL>, dim> gf_K{kxx, kxy, kxz, kyy, kyz, kzz};
+    const vec<GF3D2<CCTK_REAL>, dim> gf_Efd{Ediag_fluxdivx, Ediag_fluxdivy, Ediag_fluxdivz};
+    const vec<GF3D2<CCTK_REAL>, dim> gf_Eglm{Ediag_glmx, Ediag_glmy, Ediag_glmz};
+    const vec<vec<GF3D2<const CCTK_REAL>, dim>, dim> gf_fE{
+        {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
+    // HOFV (e1, e11): the explicit sources at the point values of the
+    // cell and its six neighbours (derived Q from the masked faces of dEvec_pv, evolved Q and
+    // Psi_E from Qcons_pv, psi_E_pv; calc_fd4_v2c_3d), then A_d; S_glm uses the masked face
+    // metric and the point psi_E with no A_d.
+    const bool ho = use_ho_fv, fb = shock_pv_fallback;
+    using GFc = GF3D2<const CCTK_REAL>;
+    const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
+                                      : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
+    const vec<GFc, dim> gf_L{Qface_low_x, Qface_low_y, Qface_low_z};
+    const GFc gf_Q = ho ? cgf(Qcons_pv) : cgf(Qcons), gf_psi = ho ? cgf(psiE_pv) : cgf(psiE);
+    const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
+    const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+    const vec<GF3D2<CCTK_REAL>, dim> gf_dErhs{dExrhs, dEyrhs, dEzrhs};
+    grid.loop_int_device<1, 1, 1>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+          // S_E (and S_Psi_E when evolved) at the cell J.
+          const auto point_src = [&](const vect<int, dim> &J, CCTK_REAL &Spsi) {
+            PointDesc q = p;
+            q.I = J;
+            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q);
+            const vec<CCTK_REAL, 3> E([&](int i) ARITH_INLINE { return gf_dE(i)(J); });
+            CCTK_REAL Q = 0;
+            if (evolved)
+              Q = gf_Q(J);
+            else
+              for (int k = 0; k < dim; ++k) {
+                const auto X = [&](int r) { return gf_dE(k)(J + r * p.DI[k]); };
+                Q += (ho ? dc_face_masked(X(-1), X(0), X(1), X(2), gf_L(k)(J + p.DI[k]) != 0) -
+                               dc_face_masked(X(-2), X(-1), X(0), X(1), gf_L(k)(J) != 0)
+                         : dc_face_2nd(X(0), X(1)) - dc_face_2nd(X(-1), X(0))) /
+                     p.DX[k];
+              }
+            const auto fd = [&](const GFc &gf, int k) {
+              return ho ? calc_fd4_v2c_3d(gf, q, k) : calc_fd_v2c<2>(gf, q, k);
+            };
+            const vec<vec<CCTK_REAL, 3>, 3> dbeta([&](int k) ARITH_INLINE {
+              return vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE { return fd(gf_beta(i), k); });
+            });
+            if (evolved) {
+              const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
+              const smat<CCTK_REAL, 3> K_lo(
+                  [&](int a, int b) ARITH_INLINE { return calc_avg_v2c(gf_K(a, b), q); });
+              Spsi = explicit_source_psiE(mq, E, Q, gf_psi(J), dalp, K_lo, kappa_E);
+            }
+            return explicit_source_E(mq, {velx(J), vely(J), velz(J)}, E, Q, dbeta);
+          };
+          CCTK_REAL Spsi = 0, Sn_psi = 0, lpsi = 0;
+          vec<CCTK_REAL, 3> S = point_src(p.I, Spsi);
+          if (ho && (LOflag(p.I) == 0 || !fb)) {
+            vec<CCTK_REAL, 3> lap{0, 0, 0};
+            for (int n = 0; n < 6; ++n) {
+              lap += point_src(p.I + (n % 2 ? 1 : -1) * p.DI[n / 2], Sn_psi) - S;
+              lpsi += Sn_psi - Spsi;
+            }
+            S += lap / CCTK_REAL(24); // (e1)
+            Spsi += lpsi / 24;
+          }
+          vec<CCTK_REAL, 3> Sglm{0, 0, 0}, divglm{0, 0, 0};
+          if (evolved) {
+            // M_f on the face with base index J, summed as calc_avg_v2f<k> in CalcFlux.
+            const auto face_M = [&](int k, const vect<int, dim> &J) {
+              const int j = (k + 1) % 3, l = (k + 2) % 3;
+              const auto avg = [&](const GF3D2<const CCTK_REAL> &gf) {
+                CCTK_REAL a = 0;
+                for (int dl = 0; dl < 2; ++dl)
+                  for (int dj = 0; dj < 2; ++dj)
+                    a += gf(J + p.DI[j] * dj + p.DI[l] * dl);
+                return a * CCTK_REAL(0.25);
+              };
+              const smat<CCTK_REAL, 3> g(
+                  [&](int a, int b) ARITH_INLINE { return avg(gf_g(a, b)); });
+              const CCTK_REAL det = calc_det(g);
+              return glm_face_metric(
+                  k, metric3{avg(alp), {0, 0, 0}, g, calc_inv(g, det), sqrt(det)});
+            };
+            // HOFV: Mtilde with the calc_FV_flux flag of the face J - e_k | J.
+            const auto face_Mt = [&](int k, const vect<int, dim> &J) {
+              const int j = (k + 1) % 3, l = (k + 2) % 3;
+              return ho ? glm_face_metric_ho(face_M(k, J), face_M(k, J - p.DI[j]),
+                                             face_M(k, J + p.DI[j]), face_M(k, J - p.DI[l]),
+                                             face_M(k, J + p.DI[l]),
+                                             !(LOflag(J - p.DI[k]) || LOflag(J)))
+                        : face_M(k, J);
+            };
+            const vec<vec<CCTK_REAL, 3>, 3> Mm(
+                [&](int k) ARITH_INLINE { return face_Mt(k, p.I); });
+            const vec<vec<CCTK_REAL, 3>, 3> Mp(
+                [&](int k) ARITH_INLINE { return face_Mt(k, p.I + p.DI[k]); });
+            const vec<CCTK_REAL, 3> dx{p.DX[0], p.DX[1], p.DX[2]};
+            Sglm = glm_geom_source_E(gf_psi(p.I) / m.sqrtg, Mm, Mp, dx);
+            if (diag)
+              for (int k = 0; k < dim; ++k)
+                divglm += (gf_psihat(k)(p.I + p.DI[k]) * Mp(k) -
+                           gf_psihat(k)(p.I) * Mm(k)) / p.DX[k];
+            Qcons_rhs(p.I) = calcupdate_hydro(gf_fQ, p);
+            psiE_rhs(p.I) = Spsi + calcupdate_hydro(gf_fPsiE, p);
+          }
+          for (int i = 0; i < dim; ++i) {
+            const CCTK_REAL divF = calcupdate_hydro(gf_fE(i), p);
+            gf_dErhs(i)(p.I) = evolved ? S(i) + Sglm(i) + divF : S(i) + divF;
+            if (diag) {
+              gf_Efd(i)(p.I) = -divF - divglm(i);
+              gf_Eglm(i)(p.I) = Sglm(i) - divglm(i);
+            }
+          }
+        });
+  }
+
   CalcRHSofAvec<0>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
   CalcRHSofAvec<1>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
   CalcRHSofAvec<2>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
@@ -213,6 +346,22 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
 
 extern "C" void AsterX_FreezeEvolutionRHS(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_FreezeEvolutionRHS;
+  DECLARE_CCTK_PARAMETERS;
+
+  if (use_resistive) {
+    const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
+    grid.loop_int_device<1, 1, 1>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          dExrhs(p.I) = 0.0;
+          dEyrhs(p.I) = 0.0;
+          dEzrhs(p.I) = 0.0;
+          if (evolved) {
+            Qcons_rhs(p.I) = 0.0;
+            psiE_rhs(p.I) = 0.0;
+          }
+        });
+  }
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,

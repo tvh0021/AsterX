@@ -1,0 +1,8 @@
+# make.code.defn file for the resistive GRMHD adapters of thorn AsterX
+
+# Source files in this directory
+SRCS = resistive_params.cxx resistive_init.cxx resistive_implicit.cxx resistive_repair.cxx resistive_diagnostics.cxx \
+       resistive_charge_evolved.cxx resistive_edge_emf.cxx
+
+# Subdirectories containing source files
+SUBDIRS =
