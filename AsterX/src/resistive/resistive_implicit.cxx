@@ -67,6 +67,13 @@ extern "C" void AsterX_Resistive_ResetStage(CCTK_ARGUMENTS) {
   *resistive_imex_stage = 0;
 }
 
+// The counters are checkpoint="no" scalars set in INITIAL, which a recovery skips.
+extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ResetCounters;
+  *resistive_nflag_stage = 0;
+  *resistive_nflag_after_repair = 0;
+}
+
 // Row 272, (c8): the IMEX42L stage-0 source dEvec_rhs = -alpha s sigma W r at the stage
 // state, and Jbar_cond += b_imp[0] W sigma r (b8).
 extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {

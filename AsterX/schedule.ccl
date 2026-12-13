@@ -425,6 +425,12 @@ if (use_resistive)
     OPTIONS: global
     WRITES: resistive_imex_stage(everywhere)
   } "Define the stage index after a restart"
+  SCHEDULE AsterX_Resistive_ResetCounters AT CCTK_POST_RECOVER_VARIABLES
+  {
+    LANG: C
+    OPTIONS: global
+    WRITES: resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+  } "Define the stage and repair counters after a restart"
 
   SCHEDULE AsterX_Resistive_Diagnostics IN ODESolvers_Analysis
   {
