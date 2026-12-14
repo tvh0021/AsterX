@@ -223,6 +223,16 @@ KEYWORD resistive_fail_streak_action "Action at resistive_fail_streak_limit" STE
   "relax_E_to_ohm" :: "relax E to the Ohm value and warn"
 } "abort"
 
+CCTK_REAL resistive_sigma_max "Ceiling on b^2/rho applied by the resistive end-of-step repair; 1e100 = off" STEERABLE=recover
+{
+  (0:* :: "must be positive"
+} 1.0e100
+
+CCTK_REAL resistive_inv_beta_max "Ceiling on b^2/(2 press) applied by the resistive end-of-step repair; 1e100 = off" STEERABLE=recover
+{
+  (0:* :: "must be positive"
+} 1.0e100
+
 BOOLEAN resistive_output_projection "Write the projected velocity and electric-field diagnostics vel_proj, Evec_proj, prims_proj" STEERABLE=never
 {
 } no

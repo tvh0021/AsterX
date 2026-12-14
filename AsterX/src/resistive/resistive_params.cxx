@@ -114,6 +114,29 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-SPEEDSWITCH pi0: resistive_speed_switch_pi0 = "
                 "%.17g must be > 0",
                 double(resistive_speed_switch_pi0));
+  // The magnetization cap of the end-of-step repair.
+  const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
+  if (cap_on) {
+    if (use_ho_fv)
+      CCTK_VERROR("RESISTIVE-REFUSE-CAP-HOFV: resistive_sigma_max = %.17g, "
+                  "resistive_inv_beta_max = %.17g with use_ho_fv = yes (the HOFV carry "
+                  "of the repair is untested with the cap)",
+                  double(resistive_sigma_max), double(resistive_inv_beta_max));
+    // Both keywords schedule the repair kernel at the end of the step (schedule.ccl,
+    // AsterX_Resistive_EndOfStepRepair AT CCTK_EVOL); any other value is refused.
+    if (!CCTK_EQUALS(resistive_repair_mode, "final") &&
+        !CCTK_EQUALS(resistive_repair_mode, "all"))
+      CCTK_VERROR("RESISTIVE-REFUSE-CAP-REPAIR-MODE: resistive_repair_mode = \"%s\" does "
+                  "not run the repair at the end of the step; the cap needs it",
+                  resistive_repair_mode);
+  }
+  if (startup && use_resistive && (sigma_max < 1e100 || inv_beta_max < 1e100))
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "RESISTIVE-WARN-C2P-CEILINGS: Con2PrimFactory::sigma_max = %.17g, "
+               "Con2PrimFactory::inv_beta_max = %.17g do nothing in the resistive path "
+               "(the fixed-E recovery runs with the ceilings off); use "
+               "AsterX::resistive_sigma_max and AsterX::resistive_inv_beta_max",
+               double(sigma_max), double(inv_beta_max));
 }
 
 } // namespace

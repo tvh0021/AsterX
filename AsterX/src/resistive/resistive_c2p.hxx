@@ -7,6 +7,7 @@
 // This header is resistive_c2p.hxx (an earlier draft called it resistive_c2p_fixedE.hxx);
 // the function and type names keep the c2p_fixedE form.
 
+#include <algorithm>
 #include <cmath>
 
 #include "c2p_1DPalenzuela.hxx"
@@ -151,6 +152,117 @@ atmosphere_reset_totals(const EOS &, const metric3 &m,
   cv.tau = cv.dens * pv.eps + 0.5 * s * (dot3(m, B, B) + dot3(m, Ephys, Ephys));
   cv.mom = levi_civita(s * Ephys, s * B);
   pv.E = Ephys;
+}
+
+// Magnetization cap of a recovered cell: sigma = b^2/rho <= sigma_max and
+// b^2/(2 p) <= inv_beta_max, with the drift-frame update of the velocity along B. A
+// transcription of the "Floors for jet/magnetized regions" block of
+// Con2PrimFactory::c2p::prims_floors_and_ceilings, Con2PrimFactory/src/c2p.hxx lines 228-320
+// at Con2PrimFactory commit d00e4a45 (the use_temp = false branch, as in ideal_solver_call),
+// and nothing else of that function. rho_h_fluid_old is c2p.hxx:104, taken before any
+// change; w_lim and v_lim are c2p_1DPalenzuela.hxx:83-84. Single pass, no iteration.
+// b^2 is the ideal-MHD formula. pv.E and pv.Bvec are inputs only.
+// Returns true if pv was changed.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+magnetization_cap(const EOS &eos, const metric3 &m, CCTK_REAL sigma_max,
+                  CCTK_REAL inv_beta_max, CCTK_REAL vw_lim, prim_vars &pv) {
+  using AsterUtils::calc_contraction;
+  const CCTK_REAL alp = m.alp;
+  const vec<CCTK_REAL, 3> &beta = m.betaup;
+  const smat<CCTK_REAL, 3> &glo = m.glo;
+  const CCTK_REAL w_lim = std::sqrt(1.0 + vw_lim * vw_lim);
+  const CCTK_REAL v_lim = vw_lim / w_lim;
+  const CCTK_REAL rho_h_fluid_old = pv.rho + pv.rho * pv.eps + pv.press;
+
+  vec<CCTK_REAL, 3> v_low = calc_contraction(glo, pv.vel);
+  const vec<CCTK_REAL, 3> B_low = calc_contraction(glo, pv.Bvec);
+
+  const CCTK_REAL Bdotv = calc_contraction(pv.Bvec, v_low);
+  const CCTK_REAL alp_b0 = pv.w_lor * Bdotv;
+
+  const CCTK_REAL B2 = calc_contraction(pv.Bvec, B_low);
+  const CCTK_REAL bsq = (B2 + alp_b0 * alp_b0) / (pv.w_lor * pv.w_lor);
+
+  bool mag_ceiling = false;
+  if (bsq > sigma_max * pv.rho) {
+    pv.rho = bsq / sigma_max;
+    mag_ceiling = true;
+  }
+  if (bsq > 2.0 * inv_beta_max * pv.press) {
+    pv.press = 0.5 * bsq / inv_beta_max;
+    mag_ceiling = true;
+  }
+  if (!mag_ceiling)
+    return false;
+
+  pv.eps = eos.eps_from_rho_press_ye(pv.rho, pv.press, pv.Ye);
+  pv.temperature = eos.temp_from_rho_eps_ye(pv.rho, pv.eps, pv.Ye);
+  pv.entropy = eos.kappa_from_rho_eps_ye(pv.rho, pv.eps, pv.Ye);
+
+  // Drift floors from https://arxiv.org/pdf/1611.09365 (c2p.hxx:271-319).
+  const CCTK_REAL B = std::max(std::sqrt(B2), CCTK_REAL(1e-64));
+  const CCTK_REAL ut = pv.w_lor / alp;
+  const CCTK_REAL u1 = pv.w_lor * (pv.vel(0) - beta(0) / alp);
+  const CCTK_REAL u2 = pv.w_lor * (pv.vel(1) - beta(1) / alp);
+  const CCTK_REAL u3 = pv.w_lor * (pv.vel(2) - beta(2) / alp);
+  const CCTK_REAL v_par_old = pv.w_lor * Bdotv / B / ut;
+  const CCTK_REAL ut_perp = 1.0 / std::sqrt(1.0 / (ut * ut) + v_par_old * v_par_old);
+  const CCTK_REAL u1_perp = ut_perp * (u1 / ut - v_par_old * pv.Bvec(0) / B);
+  const CCTK_REAL u2_perp = ut_perp * (u2 / ut - v_par_old * pv.Bvec(1) / B);
+  const CCTK_REAL u3_perp = ut_perp * (u3 / ut - v_par_old * pv.Bvec(2) / B);
+  const CCTK_REAL BdotQ = pv.w_lor * rho_h_fluid_old * Bdotv * ut;
+  const CCTK_REAL rho_h_fluid_new = pv.rho + pv.rho * pv.eps + pv.press;
+  const CCTK_REAL xx = 2.0 * BdotQ / (B * rho_h_fluid_new * ut_perp);
+  const CCTK_REAL v_par_new = xx / (1.0 + std::sqrt(1.0 + xx * xx)) / ut_perp;
+  const CCTK_REAL v1_new = v_par_new * pv.Bvec(0) / B + u1_perp / ut_perp;
+  const CCTK_REAL v2_new = v_par_new * pv.Bvec(1) / B + u2_perp / ut_perp;
+  const CCTK_REAL v3_new = v_par_new * pv.Bvec(2) / B + u3_perp / ut_perp;
+
+  pv.vel(0) = (v1_new + beta(0)) / alp;
+  pv.vel(1) = (v2_new + beta(1)) / alp;
+  pv.vel(2) = (v3_new + beta(2)) / alp;
+
+  v_low = calc_contraction(glo, pv.vel);
+  const CCTK_REAL vsq_Sol = calc_contraction(v_low, pv.vel);
+  const CCTK_REAL sol_v = std::sqrt(vsq_Sol);
+  if (sol_v > v_lim) {
+    pv.vel *= v_lim / sol_v;
+    pv.w_lor = w_lim;
+  } else {
+    pv.w_lor = 1. / std::sqrt(1. - vsq_Sol);
+  }
+  return true;
+}
+
+// Capped drift state of a reset cell above the cap (an exception to the atmosphere reset above, for these
+// cells only). pv enters as the rest atmosphere with pv.Bvec = B and leaves
+// with v = E x B / B^2 (speed limited to W |v| = vw_lim), rho = max(rho_atm, b^2/sigma_max),
+// p = max(p_atm, b^2/(2 inv_beta_max)), Ye = Ye_atm and eps, T, entropy from the EOS.
+// pv.E and pv.Bvec are not written. Called only when B^2 > 0. The caller builds the
+// totals with cons_state at unchanged E and B.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+capped_reset_state(const EOS &eos, const metric3 &m, const vec<CCTK_REAL, 3> &Ephys,
+                   CCTK_REAL sigma_max, CCTK_REAL inv_beta_max, CCTK_REAL vw_lim,
+                   const atmosphere &atmo, prim_vars &pv) {
+  const vec<CCTK_REAL, 3> B = pv.Bvec;
+  const CCTK_REAL B2 = dot3(m, B, B);
+  vec<CCTK_REAL, 3> v = cross_up(m, Ephys, B) / B2;
+  const CCTK_REAL vsq = dot3(m, v, v);
+  if (vsq >= 1 || vsq / (1 - vsq) > vw_lim * vw_lim)
+    v *= (vw_lim / std::sqrt(1 + vw_lim * vw_lim)) / std::sqrt(vsq);
+  const CCTK_REAL W = 1 / std::sqrt(1 - dot3(m, v, v));
+  const CCTK_REAL WBv = W * dot3(m, B, v);
+  const CCTK_REAL bsq = (B2 + WBv * WBv) / (W * W);
+  pv.rho = std::max(atmo.rho_atmo, bsq / sigma_max);
+  pv.press = std::max(atmo.press_atmo, 0.5 * bsq / inv_beta_max);
+  pv.Ye = atmo.ye_atmo;
+  pv.eps = eos.eps_from_rho_press_ye(pv.rho, pv.press, pv.Ye);
+  pv.temperature = eos.temp_from_rho_eps_ye(pv.rho, pv.eps, pv.Ye);
+  pv.entropy = eos.kappa_from_rho_eps_ye(pv.rho, pv.eps, pv.Ye);
+  pv.vel = v;
+  pv.w_lor = W;
 }
 
 } // namespace Resistive
