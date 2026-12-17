@@ -58,10 +58,15 @@ void SyncGhostsOnly(const cGH *const cctkGH, const std::vector<int> &groups) {
 // (the ODESolvers_PostStep and postregrid entries, and an alias such as the
 // suite's recovery sync). Aliases that sync other groups after PerA_Add leave
 // the seam jump alone. Otherwise a no-op.
-// A user whose gauge part is not periodic must wrap this routine as the suite
-// does with PerA_Sub (BEFORE) and PerA_Add (AFTER): subtract the jump before the
-// reconcile and add it back after, or the reconcile erases the jump across the
-// seam.
+// CarpetX's SYNC and prolongation also give shared nodal points one value,
+// with the same owner rule, so the SYNC that follows repeats this reconcile and
+// leaves its result unchanged.
+// Across a periodic boundary the owner of a shared point is the copy at the
+// lower end of the domain. A user whose vector potential is not periodic (for
+// example a linear part) must therefore wrap every SYNC, prolongation and
+// regrid of Avec_x/y/z, not only this routine, as the suite does with PerA_Sub
+// (BEFORE) and PerA_Add (AFTER): subtract the jump before and add it back
+// after, or the sync erases the jump across the seam.
 extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   if (!(use_resistive && use_ho_fv))
@@ -160,7 +165,9 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
 // Same-level ghost exchange of `groups` on every active level that has an
 // aligned child, i.e. on the levels RestrictFromAlignedChildren has just
 // rewritten; the other levels were not restricted, so their ghost copies still
-// match the neighbouring interiors.
+// match the neighbouring interiors. Like CarpetX's SYNC, the exchange also
+// gives each face or vertex shared by two boxes one value, so both boxes use
+// the same restricted flux there.
 // No outer boundary conditions are applied: ghost points that lie outside the
 // domain or beyond a refinement boundary keep their locally computed values,
 // only the ghost points covered by a neighbouring box are refreshed from its
@@ -185,8 +192,8 @@ static void FillGhostsFromNeighbours(const cGH *const cctkGH,
           ghext->patchdata.at(leveldata.patch).amrcore->Geom(leveldata.level);
       for (int tl = 0; tl < sync_tl; ++tl) {
         auto &mfab = *groupdata.mfab.at(tl);
-        mfab.FillBoundary(0, mfab.nComp(), mfab.nGrowVect(),
-                          geom.periodicity());
+        mfab.FillBoundaryAndSync(0, mfab.nComp(), mfab.nGrowVect(),
+                                 geom.periodicity());
       }
     });
   }
