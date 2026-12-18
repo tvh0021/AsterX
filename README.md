@@ -1,3 +1,5 @@
+> **Resistive mode, version 1.0.1.** This branch, `resistive/v1`, adds resistive mode to AsterX. Read [README-resistive.md](README-resistive.md) first. The changes are in [CHANGELOG-resistive.md](CHANGELOG-resistive.md) and the known limits in [KNOWN-LIMITATIONS-resistive.md](KNOWN-LIMITATIONS-resistive.md). The rest of this file is the AsterX README.
+
 <img align="top" src="Docs/figures/asterx.png" width="140">
 
 **AsterX** is a GPU-accelerated GRMHD code for dynamical spacetimes, written in C++. It is built on the [CarpetX](https://github.com/eschnett/CarpetX) driver, which is designed for use with the [Einstein Toolkit](https://einsteintoolkit.org/). **CarpetX** itself is based on [AMReX](https://amrex-codes.github.io), a software framework for block-structured adaptive mesh refinement (AMR).
