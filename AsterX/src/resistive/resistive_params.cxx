@@ -48,6 +48,13 @@ const void *ext_par_ptr(const char *name, const char *thorn) {
 CCTK_INT ext_int(const char *name, const char *thorn) {
   return *static_cast<const CCTK_INT *>(ext_par_ptr(name, thorn));
 }
+bool ext_bool(const char *name, const char *thorn) {
+  int type;
+  const void *ptr = CCTK_ParameterGet(name, thorn, &type);
+  if (!ptr || type != PARAMETER_BOOLEAN)
+    CCTK_VERROR("cannot read boolean parameter %s::%s", thorn, name);
+  return *static_cast<const CCTK_INT *>(ptr) != 0;
+}
 const char *ext_keyword(const char *name, const char *thorn) {
   return *static_cast<const char *const *>(ext_par_ptr(name, thorn));
 }
@@ -59,11 +66,19 @@ int startup_shock_detector = -1;
 void check_refusals(const bool startup) {
   DECLARE_CCTK_PARAMETERS;
 
-  if (use_subcycling && ext_int("max_num_levels", "CarpetX") > 1)
+  const CCTK_INT max_levels = ext_int("max_num_levels", "CarpetX");
+  if (use_subcycling && max_levels > 1)
     CCTK_VERROR("RESISTIVE-REFUSE-SUBCYCLE-AMR: use_resistive with "
                 "Driver::use_subcycling and CarpetX::max_num_levels = %d > 1 "
                 "(IMEX-SUBCYC-DENSE-001)",
-                int(ext_int("max_num_levels", "CarpetX")));
+                int(max_levels));
+  if (!use_subcycling && max_levels > 1 && ext_bool("do_reflux", "CarpetX"))
+    CCTK_VERROR("RESISTIVE-REFUSE-AMR-REFLUX: CarpetX::do_reflux = yes with "
+                "CarpetX::max_num_levels = %d > 1 and Driver::use_subcycling = no "
+                "aborts in CarpetX::Reflux on invalidated cons_vector fluxes; "
+                "set CarpetX::do_reflux = no explicitly (AsterX::restrict_fluxes = yes "
+                "provides conservative coarse-fine coupling)",
+                int(max_levels));
   const char *method = ext_keyword("method", "ODESolvers");
   if (!CCTK_EQUALS(method, "IMEX32L") && !CCTK_EQUALS(method, "IMEX42L"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "

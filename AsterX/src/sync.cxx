@@ -267,11 +267,11 @@ extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
 }
 
 // Scheduled only with restrict_fluxes, without subcycling and without
-// freeze_evolution; warns only if CarpetX::do_reflux has been switched on
-// (it is off by default). The coarse flux the register accumulates at each
-// stage is then already the restricted fine flux, so the register holds
-// round-off and the end-of-step reflux changes nothing but costs a register
-// update per stage.
+// freeze_evolution; warns if CarpetX::do_reflux is enabled (which defaults to
+// yes in CarpetX). Without subcycling, AsterX_RestrictFluxes restricts fluxes
+// fine-to-coarse at every stage, and CarpetX::Reflux reads fluxes that
+// ODESolvers already invalidated as dependents= of cons_vector, aborting on
+// iteration 1 unless CarpetX::do_reflux = no is set explicitly.
 extern "C" void AsterX_CheckRedundantReflux(CCTK_ARGUMENTS) {
   // CarpetX::do_reflux and CarpetX::max_num_levels are private to the
   // driver; read them by name
@@ -297,11 +297,10 @@ extern "C" void AsterX_CheckRedundantReflux(CCTK_ARGUMENTS) {
     return;
   CCTK_VWARN(CCTK_WARN_ALERT,
              "AsterX::restrict_fluxes = yes and CarpetX::do_reflux = yes "
-             "without subcycling: the fluxes are restricted fine-to-coarse at "
-             "every RK stage, so the flux register only accumulates round-off "
-             "and the reflux of cons_vector has no effect. Leave "
-             "CarpetX::do_reflux at its default (no) to skip the register "
-             "work.");
+             "without subcycling: AsterX restricts fluxes fine-to-coarse at "
+             "every stage, and CarpetX::Reflux reads cons_vector fluxes "
+             "invalidated by ODESolvers and aborts on iteration 1. Set "
+             "CarpetX::do_reflux = no explicitly in the parameter file.");
 }
 
 extern "C" void AsterX_RestrictAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
