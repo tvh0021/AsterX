@@ -692,11 +692,11 @@ Numerical/AEILocalInterp
 # WVUThorns_Diagnostics/VolumeIntegrals_vacuum
 
 
-# CarpetX thorns
+# CarpetX thorns: the CarpetX branch released together with this AsterX branch
 !TARGET   = $ARR
 !TYPE     = git
-!URL      = https://github.com/lwJi/CarpetX.git
-!REPO_BRANCH = dev
+!URL      = https://github.com/tvh0021/CarpetX.git
+!REPO_BRANCH = resistive/v1
 !REPO_PATH= $2
 !CHECKOUT =
 CarpetX/ADMBaseX
@@ -713,6 +713,7 @@ CarpetX/Loop
 CarpetX/ODESolvers
 CarpetX/PDESolvers
 CarpetX/PoissonX
+CarpetX/Subcycling
 CarpetX/TestArrayGroup
 CarpetX/TestInterpolate
 CarpetX/TestNorms
@@ -723,7 +724,7 @@ CarpetX/TestSymmetries
 CarpetX/TmunuBaseX
 CarpetX/WaveToyX
 
-# SpacetimeX thorns
+# SpacetimeX thorns (scripts/download.sh pins the commit)
 !TARGET   = $ARR
 !TYPE     = git
 !URL      = https://github.com/lwJi/SpacetimeX.git

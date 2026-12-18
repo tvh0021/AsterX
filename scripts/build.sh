@@ -40,6 +40,12 @@ if command -v ccache >/dev/null 2>&1; then
         "./simfactory/mdb/optionlists/actions-$ACCELERATOR-$REAL_PRECISION.cfg"
 fi
 
+# The resistive code includes CarpetX headers such as schedule.hxx directly.
+# As in the build instructions of the documentation, put CarpetX's source
+# directory on the include path.
+sed -i -e "s|^CXXFLAGS = |CXXFLAGS = -I$PWD/arrangements/CarpetX/CarpetX/src |" \
+    "./simfactory/mdb/optionlists/actions-$ACCELERATOR-$REAL_PRECISION.cfg"
+
 # For Formaline
 git config --global user.email "asterx@einsteintoolkit.org"
 git config --global user.name "Github Actions"
