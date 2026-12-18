@@ -85,6 +85,14 @@ void check_refusals(const bool startup) {
                 "(dEvec, Qcons, and psi_E have no flux registers); set "
                 "AsterX::restrict_fluxes = yes",
                 int(max_levels));
+  if (startup && max_levels > 1 && !ext_bool("restrict_during_sync", "CarpetX") &&
+      CCTK_MyProc(nullptr) == 0)
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "RESISTIVE-WARN-AMR-NO-RESTRICT-SYNC: CarpetX::restrict_during_sync = no "
+               "with CarpetX::max_num_levels = %d > 1 skips inter-stage restriction of "
+               "Avec and degrades magnetic and charge residuals across coarse-fine faces; "
+               "set CarpetX::restrict_during_sync = yes for production AMR runs",
+               int(max_levels));
   const char *method = ext_keyword("method", "ODESolvers");
   if (!CCTK_EQUALS(method, "IMEX32L") && !CCTK_EQUALS(method, "IMEX42L"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
