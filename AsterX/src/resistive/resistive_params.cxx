@@ -216,23 +216,27 @@ extern "C" void AsterX_CheckResistiveRuntimeParams(CCTK_ARGUMENTS) {
 // dt sum_k (|beta^k| + alpha sqrt(gamma^kk)) / dx^k per level,
 // MPI_MAX, reported and never refused. For the evolved charge, refuse
 // max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L) or 2.75 (IMEX42L), warn above 1.70
-// or 1.95. Runs once at CCTK_POSTSTEP (end of Initialise) and at every later
-// CCTK_POSTREGRID.
+// or 1.95. Runs the full check once at CCTK_POSTSTEP (end of Initialise) and at every
+// later CCTK_POSTREGRID; when resistive_charge_mode = "evolved", also logs per-step
+// max and min of alpha (K + kappa_E) dt on every subsequent CCTK_POSTSTEP (observe only).
 extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   static bool did_startup_check = false;
   const cFunctionData *const fd = CCTK_ScheduleQueryCurrentFunction(cctkGH);
   const bool regrid = fd && fd->where && std::strstr(fd->where, "POSTREGRID");
-  if (regrid != did_startup_check)
+  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
+  const bool do_full_check = (regrid == did_startup_check);
+  const bool step_monitor = (!regrid && did_startup_check && evolved);
+  if (!do_full_check && !step_monitor)
     return;
-  did_startup_check = true;
+  if (do_full_check)
+    did_startup_check = true;
 
   const CCTK_REAL dt = cctkGH->cctk_delta_time / cctkGH->cctk_timefac;
   const int gi_alp = CCTK_GroupIndex("ADMBaseX::lapse");
   const int gi_beta = CCTK_GroupIndex("ADMBaseX::shift");
   const int gi_g = CCTK_GroupIndex("ADMBaseX::metric");
   const int gi_k = CCTK_GroupIndex("ADMBaseX::curv");
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   const bool imex42 = CCTK_EQUALS(ext_keyword("method", "ODESolvers"), "IMEX42L");
   const CCTK_REAL kappa = resistive_glm_kappa;
   assert(CarpetX::active_levels);
@@ -246,8 +250,8 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
     const auto dx = CarpetX::ghext->patchdata.at(leveldata.patch)
                         .amrcore->Geom(leveldata.level)
                         .CellSizeArray();
-    amrex::ReduceOps<amrex::ReduceOpMax, amrex::ReduceOpMax> op;
-    amrex::ReduceData<CCTK_REAL, CCTK_REAL> data(op);
+    amrex::ReduceOps<amrex::ReduceOpMax, amrex::ReduceOpMax, amrex::ReduceOpMin> op;
+    amrex::ReduceData<CCTK_REAL, CCTK_REAL, CCTK_REAL> data(op);
     using Tuple = typename decltype(data)::Type;
     for (amrex::MFIter mfi(mf_alp); mfi.isValid(); ++mfi) {
       const auto a = mf_alp.const_array(mfi);
@@ -277,27 +281,38 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
                 CCTK_REAL trK = 0;
                 for (int n = 0; n < 6; ++n)
                   trK += (n == 0 || n == 3 || n == 5 ? 1 : 2) * gup[n] * K(i, j, k, n);
-                return {dt * c, a(i, j, k, 0) * (trK + kappa) * dt};
+                const CCTK_REAL glm = a(i, j, k, 0) * (trK + kappa) * dt;
+                return {dt * c, glm, glm};
               });
     }
     const auto red = data.value(op);
-    const CCTK_REAL local[2] = {amrex::get<0>(red), amrex::get<1>(red)};
-    CCTK_REAL global[2] = {0, 0};
-    MPI_Allreduce(local, global, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    CCTK_VINFO("RESISTIVE-CFL max=%.17g level=%d", double(global[0]),
-               int(leveldata.level));
+    const CCTK_REAL local[3] = {amrex::get<0>(red), amrex::get<1>(red),
+                                -amrex::get<2>(red)};
+    CCTK_REAL global[3] = {0, 0, 0};
+    MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    const CCTK_REAL glm_max = global[1];
+    const CCTK_REAL glm_min = -global[2];
+    if (do_full_check) {
+      CCTK_VINFO("RESISTIVE-CFL max=%.17g level=%d", double(global[0]),
+                 int(leveldata.level));
+    }
     if (evolved) {
+      CCTK_VINFO("RESISTIVE-GLM-BOUND it=%d level=%d max=%.17g min=%.17g",
+                 int(cctkGH->cctk_iteration), int(leveldata.level),
+                 double(glm_max), double(glm_min));
+    }
+    if (do_full_check && evolved) {
       const char *const tab = imex42 ? "IMEX42L" : "IMEX32L";
-      if (global[1] > (imex42 ? 2.75 : 2.50))
+      if (glm_max > (imex42 ? 2.75 : 2.50))
         CCTK_VERROR("RESISTIVE-REFUSE-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
                     "%.17g > %.2f at level %d",
-                    tab, double(global[1]), imex42 ? 2.75 : 2.50,
+                    tab, double(glm_max), imex42 ? 2.75 : 2.50,
                     int(leveldata.level));
-      if (global[1] > (imex42 ? 1.95 : 1.70))
+      if (glm_max > (imex42 ? 1.95 : 1.70))
         CCTK_VWARN(CCTK_WARN_ALERT,
                    "RESISTIVE-WARN-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
                    "%.17g > %.2f at level %d",
-                   tab, double(global[1]), imex42 ? 1.95 : 1.70,
+                   tab, double(glm_max), imex42 ? 1.95 : 1.70,
                    int(leveldata.level));
     }
   });
