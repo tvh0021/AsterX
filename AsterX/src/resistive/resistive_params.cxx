@@ -79,6 +79,12 @@ void check_refusals(const bool startup) {
                 "set CarpetX::do_reflux = no explicitly (AsterX::restrict_fluxes = yes "
                 "provides conservative coarse-fine coupling)",
                 int(max_levels));
+  if (max_levels > 1 && !restrict_fluxes)
+    CCTK_VERROR("RESISTIVE-REFUSE-AMR-NO-RESTRICT-FLUXES: AsterX::restrict_fluxes = no "
+                "with CarpetX::max_num_levels = %d > 1 breaks coarse-fine conservation "
+                "(dEvec, Qcons, and psi_E have no flux registers); set "
+                "AsterX::restrict_fluxes = yes",
+                int(max_levels));
   const char *method = ext_keyword("method", "ODESolvers");
   if (!CCTK_EQUALS(method, "IMEX32L") && !CCTK_EQUALS(method, "IMEX42L"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
