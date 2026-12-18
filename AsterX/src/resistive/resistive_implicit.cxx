@@ -48,6 +48,13 @@ CCTK_REAL b_imp_weight(const int m) {
     CCTK_VERROR("resistive_imex_stage = %d outside the stages of %s", m, method);
   return l42 ? b42[m] : b32[m];
 }
+
+bool method_is_imex42l() {
+  int type;
+  const char *const method =
+      *static_cast<const char *const *>(CCTK_ParameterGet("method", "ODESolvers", &type));
+  return CCTK_EQUALS(method, "IMEX42L");
+}
 } // namespace
 
 // Jbar_cond restarts each step; resistive_step_flagged holds this step's stages.
@@ -134,8 +141,17 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h
   // (0 in a failed cell, which keeps calE_*) for the Qcons update.
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
+  // IMEX42L (Izquierdo et al. 2022, Table 10) has a_imp[0][0] = 0: stage 0 takes the stiff
+  // source explicitly, so every later stage base calE_* carries the kick a_imp[m][0] dt R_0,
+  // of size sigma dt |r| where the step-start E is off the Ohm relation (the final explicit
+  // increment leaves it there; only the implicit part is stiffly accurate). The solved E
+  // depends on E_* only through a = 1/(1 + K W) (c6), so the (d7) pre-check, which judges
+  // admissibility at E_* itself, rejects stages whose solution is admissible, and a rejected
+  // cell keeps the uncancelled kick. Under IMEX42L the pre-check is therefore not final: the
+  // solve chain runs and stage_accept judges the solved state. Other methods keep the
+  // pre-check as it was, bit for bit.
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation)};
+                      bool(resistive_stiffness_continuation), !method_is_imex42l()};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};

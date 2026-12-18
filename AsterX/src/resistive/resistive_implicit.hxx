@@ -233,12 +233,15 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   bool ideal_tried = false;
   bool ideal_ok = false;
   // Pre-check: an inadmissible stage base with no ideal-MHD root goes straight
-  // to the last resort; with an ideal root it runs the full chain.
+  // to the last resort; with an ideal root it runs the full chain. With
+  // ip.precheck_final false (IMEX42L) the chain runs in both cases, because the solved
+  // E weights E_* only by 1/(1 + K W) (c6): admissibility at E_* does not decide
+  // admissibility at the solution, and stage_accept still checks the latter.
   const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
   if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B))) {
     ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);
     ideal_tried = true;
-    if (!ideal_ok)
+    if (!ideal_ok && ip.precheck_final)
       return res;
   }
   const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;

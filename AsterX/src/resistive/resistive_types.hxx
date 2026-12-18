@@ -106,6 +106,11 @@ struct imp_params {
   CCTK_REAL tol = 1e-12;
   int max_iter = 30;
   bool continuation = true;
+  // true: a stage base that fails the (d7) pre-check and has no ideal-MHD root is
+  // final (last resort, no Newton). false: the solve chain still runs; its result is
+  // accepted only through stage_accept at the solved E. IMEX42L sets false; see
+  // AsterX_Resistive_ImplicitStep_Solve.
+  bool precheck_final = true;
 };
 
 enum class stage_status : int { ok = 0, ok_fallback = 1, failed = 2 };
