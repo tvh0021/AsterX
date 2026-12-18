@@ -431,6 +431,11 @@ if (use_resistive)
     OPTIONS: global
     WRITES: resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
   } "Define the stage and repair counters after a restart"
+  SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RecoverResetFlags AT CCTK_POST_RECOVER_VARIABLES BEFORE ODESolvers_PostStep
+  {
+    LANG: C
+    WRITES: Jbar_cond(everywhere) resistive_step_flagged(everywhere)
+  } "Restart the conduction accumulator and the per-step flags after a restart"
 
   SCHEDULE AsterX_Resistive_Diagnostics IN ODESolvers_Analysis
   {
