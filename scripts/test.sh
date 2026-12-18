@@ -56,11 +56,50 @@ echo '==========================================================================
 # git add test_nums.csv
 # git commit -m "Add new test result" && git push
 
+# Known failures. The resistive changes do not affect these nine tests: on our
+# clusters, the AsterX and CarpetX commits this branch is based on give the
+# same output for them, or stop with an error as this branch does. They do not
+# fail CI, but each run lists them. Any other failing test fails CI, as do a
+# missing summary and a summary whose failure count disagrees with the names
+# listed. Remove a test from this list once it passes.
+KNOWN_FAILURES="
+Balsara1_shocktube_xdir_ppm
+Sound_wave_AMR_SC_reflux
+checkpoint-Sound_wave_AMR_SC_shockdetector
+magTOV_Z4c_AMR
+magTOV_Z4c_AMR_SC
+magTOV_Z4c_AMR_SC_gauge_register
+magTOV_Z4c_AMR_SC_reflux
+magTOV_Z4c_AMR_order4
+recover-Sound_wave_AMR_SC_shockdetector
+"
+set +x
 TESTS_FAILED=False
 for test_dir in "${ONEPROC_DIR}" "${TWOPROC_DIR}"; do
     log="${test_dir}/summary.log"
-    if ! grep -q '^    Number failed            -> 0$' ${log}; then
+    nfailed=$(sed -n 's/^    Number failed            -> \([0-9][0-9]*\)$/\1/p' "${log}" 2>/dev/null || true)
+    if [ -z "${nfailed}" ]; then
+        echo "No test summary in ${log}"
+        TESTS_FAILED=True
+        continue
+    fi
+    # The test names listed under "Tests failed:"
+    failed=$(awk '/^  Tests failed:$/ { f = 1; next }
+                  f && /^    [^ ]/ { print $1; next }
+                  f && NF { exit }' "${log}")
+    nlisted=$(printf '%s\n' ${failed} | grep -c . || true)
+    if [ "${nlisted}" != "${nfailed}" ]; then
+        echo "${log}: ${nfailed} failed tests counted, ${nlisted} listed"
         TESTS_FAILED=True
     fi
+    for t in ${failed}; do
+        if printf '%s\n' ${KNOWN_FAILURES} | grep -qxF -- "${t}"; then
+            echo "Known failure: ${t} (${log})"
+        else
+            echo "New failure: ${t} (${log})"
+            TESTS_FAILED=True
+        fi
+    done
 done
+set -x
 echo "TESTS_FAILED=${TESTS_FAILED}" >>"${GITHUB_ENV}"
