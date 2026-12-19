@@ -106,9 +106,10 @@ struct imp_params {
   CCTK_REAL tol = 1e-12;
   int max_iter = 30;
   bool continuation = true;
-  // The method takes the stiff source explicitly at stage 0 (IMEX42L), so every later
-  // stage base E_* carries an uncancelled stage-0 term of size sigma dt |r|. false (every
-  // other method) keeps the solve bit for bit; true changes the pre-check and the last
+  // The method takes the stiff source explicitly at stage 0 (IMEX42L), so the bases E_*
+  // of stages 1 and 2 carry a stage-0 term of size sigma dt |r|, which cancels in the
+  // base of stage 3 only if no earlier stage kept its base. false (every other
+  // method) keeps the solve bit for bit; true changes the pre-check and the last
   // resort of stage_solve. See AsterX_Resistive_ImplicitStep_Solve.
   bool explicit_stiff_stage0 = false;
 };

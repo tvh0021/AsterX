@@ -145,18 +145,27 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   // IMEX42L (Izquierdo et al. 2022, Table 10) has a_imp[0][0] = 0: stage 0 takes the stiff
   // source R_0 explicitly. Where the step-start E is off the Ohm relation (the final
-  // explicit increment leaves it there; only the implicit part is stiffly accurate), every
-  // later stage base calE_* carries a stage-0 term of size sigma dt |r|. Stages 1 and 3
-  // get it as the direct kick a_imp[m][0] dt R_0 (a_imp[1][0] = 1/4, a_imp[3][0] = 1/6).
-  // Stage 2 has a_imp[2][0] = 0 and gets it through a_imp[2][1] dt g_1, the implicit
-  // source of stage 1. At fixed v the solved E (c6) weights the part of E_* perpendicular
-  // to v by a = 1/(1 + K W) and the part along v by b = 1/(1 + K/W). Two consequences,
+  // explicit increment leaves it there; only the implicit part is stiffly accurate),
+  // dt R_0 has size sigma dt |r|, and two stage bases calE_* carry it. With
+  // g_j = (U^(j) - U_*^(j))/(a_imp[j][j] dt) the implicit source of stage j:
+  // - the base of stage 1 holds a_imp[1][0] dt R_0 = +(1/4) dt R_0 directly;
+  // - the base of stage 2 holds -(1/6) dt R_0 through a_imp[2][1] dt g_1, because
+  //   a_imp[2][0] = 0 and a stage 1 that returns an O(1) state has
+  //   dt g_1 = -dt R_0 + O(1);
+  // - in the base of stage 3 the term cancels when stages 1 and 2 return O(1) states
+  //   (solved, or the (c6) field below). Then dt g_2 = +(1/2) dt R_0 + O(1), and the
+  //   base holds (a_imp[3][0] - a_imp[3][1] + a_imp[3][2]/2) dt R_0
+  //   = (1/6 - 1/3 + 1/6) dt R_0 = 0.
+  // At fixed v the solved E (c6) weights the part of E_* perpendicular to v by
+  // a = 1/(1 + K W) and the part along v by b = 1/(1 + K/W). Two consequences,
   // handled in stage_solve under explicit_stiff_stage0:
   // - the (d7) pre-check judged admissibility at E_* and rejected stages whose solution is
   //   admissible (Balsara 1, 50 cells, conductivity 1e6);
   // - a cell whose stage has no admissible solution (cold atmosphere falling onto a star,
-  //   kinetic energy above its total energy) kept calE_* with the kick, and the next stage 0
-  //   multiplied it by about sigma dt per step until the run stopped (TOV star, Z4cow).
+  //   kinetic energy above its total energy) kept calE_*. A stage that keeps its base
+  //   has g_j = 0, so nothing cancelled the stage-0 term: in a cell that failed at every
+  //   stage, (1/6) dt R_0 reached the end of the step, and the next stage 0 multiplied
+  //   it by about sigma dt per step until the run stopped (TOV star, Z4cow).
   //   Such a cell now takes the frozen-velocity (c6) field, written like a solved one, and
   //   is still flagged and counted.
   // Other methods leave explicit_stiff_stage0 false and are unchanged bit for bit.
