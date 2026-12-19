@@ -17,14 +17,14 @@ Changes on the AsterX branch `resistive/next` since 1.0.1. They carry no tag yet
 
 ### Fixed
 
-- `IMEX42L` at high conductivity. `IMEX42L` takes the conduction term explicitly in its first stage, so the starting electric field of each later stage carries a term of size conductivity times time step wherever the field at the start of the step is off Ohm's law. Two parts of the stage solve treated that starting field as if it were the answer.
+- `IMEX42L` at high conductivity. `IMEX42L` takes the conduction term explicitly in stage 0, its first stage, so the starting electric fields of stages 1 and 2 carry a term of size conductivity times time step wherever the field at the start of the step is off Ohm's law; the term cancels in stage 3, the last stage, unless an earlier stage keeps its starting field. Two parts of the stage solve treated that starting field as if it were the answer.
   - The check before the solve rejected a stage whose starting field was not admissible, although the solved field was. The check now also tests the field that the stage would have at the velocity the solve starts from, and the solve runs when either test passes.
   - A cell whose solve failed kept the starting field. The next step then multiplied the extra term by about conductivity times time step. Such a cell now takes the closed-form field at the velocity the solve starts from. `RESISTIVE-COUNTERS` still counts it as flagged.
 
   The published resistive Balsara 1 file with 50 cells and `IMEX42L` (conductivity 1e6) stopped at iteration 4 on 1.0.1 and now runs to the final time with every counter at zero. A magnetized star with Z4cow at conductivity 1e6 stopped at iteration 5 and now runs 800 steps. `IMEX32L` and the ideal integrators do not use the new code.
 - Checkpoint recovery of a refined run with `CarpetX::restrict_during_sync = no`. Recovery stopped in CarpetX on the variable `ASTERX::resistive_step_flagged`, which a checkpoint does not store. Recovery now resets it and the conduction-current accumulator before the first step.
 - The warning from `AsterX_CheckRedundantReflux`, the description of `AsterX::restrict_fluxes` in `param.ccl`, and comments in `interface.ccl` and `schedule.ccl` said that `CarpetX::do_reflux` is off by default or has no effect without subcycling. They now say that it is on by default and that a refined run without subcycling must set it to `no`. This warning also reaches ideal runs. An ideal refined run without subcycling that leaves `do_reflux` at its default still stops at iteration 1 in CarpetX.
-- Comments in the implicit stage solve now state the `IMEX42L` exception for failed cells and describe the third `IMEX42L` stage and the closed-form field as the code computes them. No code changed with them.
+- Comments in the implicit stage solve now state the `IMEX42L` exception for failed cells and describe which `IMEX42L` stage starting fields carry the stage-0 conduction term (stages 1 and 2; it cancels in stage 3) and the closed-form field as the code computes them. No code changed with them.
 
 ### Known limits
 
