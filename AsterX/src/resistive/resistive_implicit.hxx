@@ -210,8 +210,9 @@ stage_continuation(const metric3 &m, stage_problem pb, const vec<CCTK_REAL, 3> &
 
 // Stage solve on the undensitized problem, chain of (d7): pre-check, grid seed,
 // ideal-MHD seed, continuation (ip.continuation), last resort. The last resort is
-// stage_status::failed with E = E_* and pv = seed (d12). E is returned undensitized;
-// the adapter writes calE = calE_* + s (E - E_*).
+// stage_status::failed with E = E_* and pv = seed (d12); with ip.explicit_stiff_stage0
+// its E is the (c6) field at the seed velocity instead (see below). E is returned
+// undensitized; the adapter writes calE = calE_* + s (E - E_*).
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage_result
 stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
@@ -232,16 +233,30 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   const atmosphere no_atmo(0, 0, seed.Ye, 0, 0, 0, 0);
   bool ideal_tried = false;
   bool ideal_ok = false;
+  const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;
+  // With ip.explicit_stiff_stage0 (IMEX42L) E_* carries the stage-0 kick, which the
+  // solved E weights only by 1/(1 + K W) (c6). The pre-check and the last resort then
+  // use the (c6) field at the seed velocity, E_seed, which has the kick removed:
+  // - pre-check: E_* is also tested at E_seed, closer to the solution than E_* is;
+  // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would
+  //   keep the kick, which the next step's stage 0 multiplies by about sigma dt.
+  // The cell is still reported as failed.
+  stage_point pt_seed;
+  if (ip.explicit_stiff_stage0) {
+    pt_seed = stage_eval(m, pb, w_grid);
+    res.E = pt_seed.E;
+  }
   // Pre-check: an inadmissible stage base with no ideal-MHD root goes straight
   // to the last resort; with an ideal root it runs the full chain.
   const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
-  if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B))) {
+  if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B)) &&
+      !(ip.explicit_stiff_stage0 &&
+        fixedE_admissible(m, pb.D, pt_seed.U_f, pb.S - cross_lo(m, pt_seed.E, pb.B)))) {
     ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);
     ideal_tried = true;
     if (!ideal_ok)
       return res;
   }
-  const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;
   newton_attempt at = stage_newton(m, pb, w_grid, ip);
   res.rung = 0;
   if (!at.ok) {
