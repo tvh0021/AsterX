@@ -145,13 +145,19 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   // source explicitly, so every later stage base calE_* carries the kick a_imp[m][0] dt R_0,
   // of size sigma dt |r| where the step-start E is off the Ohm relation (the final explicit
   // increment leaves it there; only the implicit part is stiffly accurate). The solved E
-  // depends on E_* only through a = 1/(1 + K W) (c6), so the (d7) pre-check, which judges
-  // admissibility at E_* itself, rejects stages whose solution is admissible, and a rejected
-  // cell keeps the uncancelled kick. Under IMEX42L the pre-check is therefore not final: the
-  // solve chain runs and stage_accept judges the solved state. Other methods keep the
-  // pre-check as it was, bit for bit.
+  // depends on E_* only through a = 1/(1 + K W) (c6). Two consequences, handled in
+  // stage_solve under explicit_stiff_stage0:
+  // - the (d7) pre-check judged admissibility at E_* and rejected stages whose solution is
+  //   admissible (Balsara 1, 50 cells, conductivity 1e6);
+  // - a cell whose stage has no admissible solution (cold atmosphere falling onto a star,
+  //   kinetic energy above its total energy) kept calE_* with the kick, and the next stage 0
+  //   multiplied it by about sigma dt per step until the run stopped (TOV star, Z4cow).
+  //   Such a cell now takes the frozen-velocity (c6) field, written like a solved one, and
+  //   is still flagged and counted.
+  // Other methods leave explicit_stiff_stage0 false and are unchanged bit for bit.
+  const bool l42 = method_is_imex42l();
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation), !method_is_imex42l()};
+                      bool(resistive_stiffness_continuation), l42};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -190,7 +196,10 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         if (res.status == stage_status::failed) {
           resistive_step_flagged(p.I) += flag_bit;
           atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
-          return keep();
+          if (!l42)
+            return keep();
+          // IMEX42L: res.E is the (c6) field at the seed velocity, res.pv the seed; write
+          // it below exactly as a solved stage (calE, Jvec_cc, Jbar_cond).
         }
         const vec<CCTK_REAL, 3> Es = Ecs / s;
         const vec<CCTK_REAL, 3> dE = Ecs + s * (res.E - Es);
