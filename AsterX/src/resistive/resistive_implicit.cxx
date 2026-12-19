@@ -144,11 +144,14 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   // takes the (c6) field and stores the current of that field.
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   // IMEX42L (Izquierdo et al. 2022, Table 10) has a_imp[0][0] = 0: stage 0 takes the stiff
-  // source explicitly, so every later stage base calE_* carries the kick a_imp[m][0] dt R_0,
-  // of size sigma dt |r| where the step-start E is off the Ohm relation (the final explicit
-  // increment leaves it there; only the implicit part is stiffly accurate). The solved E
-  // depends on E_* only through a = 1/(1 + K W) (c6). Two consequences, handled in
-  // stage_solve under explicit_stiff_stage0:
+  // source R_0 explicitly. Where the step-start E is off the Ohm relation (the final
+  // explicit increment leaves it there; only the implicit part is stiffly accurate), every
+  // later stage base calE_* carries a stage-0 term of size sigma dt |r|. Stages 1 and 3
+  // get it as the direct kick a_imp[m][0] dt R_0 (a_imp[1][0] = 1/4, a_imp[3][0] = 1/6).
+  // Stage 2 has a_imp[2][0] = 0 and gets it through a_imp[2][1] dt g_1, the implicit
+  // source of stage 1. At fixed v the solved E (c6) weights the part of E_* perpendicular
+  // to v by a = 1/(1 + K W) and the part along v by b = 1/(1 + K/W). Two consequences,
+  // handled in stage_solve under explicit_stiff_stage0:
   // - the (d7) pre-check judged admissibility at E_* and rejected stages whose solution is
   //   admissible (Balsara 1, 50 cells, conductivity 1e6);
   // - a cell whose stage has no admissible solution (cold atmosphere falling onto a star,

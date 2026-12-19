@@ -234,9 +234,11 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   bool ideal_tried = false;
   bool ideal_ok = false;
   const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;
-  // With ip.explicit_stiff_stage0 (IMEX42L) E_* carries the stage-0 kick, which the
-  // solved E weights only by 1/(1 + K W) (c6). The pre-check and the last resort then
-  // use the (c6) field at the seed velocity, E_seed, which has the kick removed:
+  // With ip.explicit_stiff_stage0 (IMEX42L) E_* carries the stage-0 term of size
+  // sigma dt |r| (see AsterX_Resistive_ImplicitStep_Solve). The solved E (c6) weights the
+  // part of E_* perpendicular to v by 1/(1 + K W) and the part along v by 1/(1 + K/W).
+  // The pre-check and the last resort then use the (c6) field at the seed velocity,
+  // E_seed, in which the term carries those weights:
   // - pre-check: E_* is also tested at E_seed, closer to the solution than E_* is;
   // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would
   //   keep the kick, which the next step's stage 0 multiplies by about sigma dt.
