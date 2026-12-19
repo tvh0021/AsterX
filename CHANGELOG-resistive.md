@@ -2,6 +2,34 @@
 
 Changes to resistive mode in AsterX, newest first. Version numbers are tags on the `resistive/v1` branch of the AsterX and CarpetX repositories. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
+## Unreleased
+
+Changes on the AsterX branch `resistive/next` since 1.0.1. They carry no tag yet. The CarpetX branch `resistive/next` is the 1.0.1 commit with no changes. The evolving-spacetime runs below use the Z4cow thorn from the SpacetimeX branch `resistive/next`.
+
+### Added
+
+- Checks for runs with more than one refinement level and no subcycling.
+  - `RESISTIVE-REFUSE-AMR-REFLUX` refuses `CarpetX::do_reflux = yes` at start-up. CarpetX sets `do_reflux = yes` by default, so a refined resistive run must now set `CarpetX::do_reflux = no`. Before this check, such a run stopped at iteration 1 inside CarpetX, on fluxes that ODESolvers had already marked invalid.
+  - `RESISTIVE-REFUSE-AMR-NO-RESTRICT-FLUXES` refuses `AsterX::restrict_fluxes = no` at start-up. The electric field, the evolved charge and its cleaning scalar have no flux registers, so only flux restriction keeps them conserved across a refinement boundary. On a refined Balsara 1 run without it, the total rest mass drifted by 3.9e-4 of its value, against 1.1e-12 with it.
+  - `RESISTIVE-WARN-AMR-NO-RESTRICT-SYNC` warns once at start-up when `CarpetX::restrict_during_sync = no`, and the run goes on. On the same Balsara 1 run this setting let `B_x`, which is constant at 0.5, drift by 6.9e-6 on the fine level, against 2.3e-13 with the setting on.
+- A log line after every step in the evolved charge mode, `RESISTIVE-GLM-BOUND it=<iteration> level=<level> max=<value> min=<value>`. It gives the largest and smallest value on each level of lapse times (trace of the extrinsic curvature plus `AsterX::resistive_glm_kappa`) times the time step. The line only reports. The warning and refusal thresholds apply, as before, at the end of initialisation and after each regrid. With an evolving spacetime the extrinsic curvature changes at every step, and the line shows how far the run is from the thresholds.
+- Runs with an evolving spacetime. Resistive mode ran with the spacetime evolved by the Z4cow thorn of SpacetimeX, on a magnetized neutron star with and without a refined box around it. AsterX needed no source change for this except the log line above. The SpacetimeX branch `resistive/next` holds Z4cow as imported from the upstream branch `lwji/dev` (commit `98adaaaa`, author Liwei Ji) and one commit that ports it to this CarpetX and to C++20. The port adds the setting `Z4cow::set_initial_lapse_to_W`. It is on by default, as upstream Z4cow always replaces the initial lapse. A run on neutron-star or linear-wave data must set it to `no`, so that Z4cow keeps the lapse of the initial data.
+
+### Fixed
+
+- `IMEX42L` at high conductivity. `IMEX42L` takes the conduction term explicitly in its first stage, so the starting electric field of each later stage carries a term of size conductivity times time step wherever the field at the start of the step is off Ohm's law. Two parts of the stage solve treated that starting field as if it were the answer.
+  - The check before the solve rejected a stage whose starting field was not admissible, although the solved field was. The check now also tests the field that the stage would have at the velocity the solve starts from, and the solve runs when either test passes.
+  - A cell whose solve failed kept the starting field. The next step then multiplied the extra term by about conductivity times time step. Such a cell now takes the closed-form field at the velocity the solve starts from. `RESISTIVE-COUNTERS` still counts it as flagged.
+
+  The published resistive Balsara 1 file with 50 cells and `IMEX42L` (conductivity 1e6) stopped at iteration 4 on 1.0.1 and now runs to the final time with every counter at zero. A magnetized star with Z4cow at conductivity 1e6 stopped at iteration 5 and now runs 800 steps. `IMEX32L` and the ideal integrators do not use the new code.
+- Checkpoint recovery of a refined run with `CarpetX::restrict_during_sync = no`. Recovery stopped in CarpetX on the variable `ASTERX::resistive_step_flagged`, which a checkpoint does not store. Recovery now resets it and the conduction-current accumulator before the first step.
+- The warning from `AsterX_CheckRedundantReflux`, the description of `AsterX::restrict_fluxes` in `param.ccl`, and comments in `interface.ccl` and `schedule.ccl` said that `CarpetX::do_reflux` is off by default or has no effect without subcycling. They now say that it is on by default and that a refined run without subcycling must set it to `no`. This warning also reaches ideal runs. An ideal refined run without subcycling that leaves `do_reflux` at its default still stops at iteration 1 in CarpetX.
+- Comments in the implicit stage solve now state the `IMEX42L` exception for failed cells and describe the third `IMEX42L` stage and the closed-form field as the code computes them. No code changed with them.
+
+### Known limits
+
+- See KNOWN-LIMITATIONS-resistive.md, section 7 for what these changes address and sections 2 and 3 for limits found since 1.0.1.
+
 ## 1.0.1 (tag `resistive/v1.0.1`), 2026-12-18
 
 The first public release of resistive mode. Pins: AsterX `d3d27309` and CarpetX `80388943`, both on branch `resistive/v1`. The acceptance suite (49 tests, 85 checks in all) passed on CPU and GPU builds at these pins.
