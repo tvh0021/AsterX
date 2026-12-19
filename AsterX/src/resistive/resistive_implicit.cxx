@@ -127,7 +127,8 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 
 // (c5)-(d7): solve the stage with K = h alpha sigma, h = cctk_delta_time
 // (ODESolvers sets it to a_ii dt here), and write calE = calE_* + s (E - E_*). A failed
-// cell keeps calE_*, gets bit 2^m in resistive_step_flagged and is counted.
+// cell gets bit 2^m in resistive_step_flagged and is counted. It keeps calE_*, except
+// under IMEX42L, where it takes the frozen-velocity (c6) field (see l42 below).
 // Jbar_cond += b_imp[m] sigma W [E_* + v x B - b v (E_*.v)] / (1 + lambda), lambda =
 // K W, b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h) (b8).
 extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
@@ -138,8 +139,9 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const int stage = *resistive_imex_stage;
   const CCTK_REAL bw = b_imp_weight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
-  // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h
-  // (0 in a failed cell, which keeps calE_*) for the Qcons update.
+  // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h for the
+  // Qcons update. It is 0 in a failed cell that keeps calE_*; under IMEX42L a failed cell
+  // takes the (c6) field and stores the current of that field.
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   // IMEX42L (Izquierdo et al. 2022, Table 10) has a_imp[0][0] = 0: stage 0 takes the stiff
   // source explicitly, so every later stage base calE_* carries the kick a_imp[m][0] dt R_0,
