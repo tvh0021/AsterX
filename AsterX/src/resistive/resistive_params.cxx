@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cassert>
 #include <cstring>
+#include <limits>
 
 #include <driver.hxx>
 #include <schedule.hxx>
@@ -159,6 +160,17 @@ void check_refusals(const bool startup) {
                   "not run the repair at the end of the step; the cap needs it",
                   resistive_repair_mode);
   }
+  if (excise) {
+    const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
+    const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);
+    if (!std::isfinite(rho_BH) || !std::isfinite(eps_BH) || !std::isfinite(vwlim_BH) ||
+        rho_BH <= 0 || eps_BH < 0 || vwlim_BH < 0 || rho_BH >= 1e90 || eps_BH >= 1e90 ||
+        vwlim_BH > 1e6 || !std::isfinite(wlim_bh) || !(vlim_bh * vlim_bh < CCTK_REAL(1)))
+      CCTK_VERROR("RESISTIVE-REFUSE-EXCISE-PARAMS: AsterX::excise = yes requires "
+                  "Con2PrimFactory::rho_BH in (0, 1e90), eps_BH in [0, 1e90), and "
+                  "vwlim_BH in [0, 1e6] (got rho_BH=%.17g, eps_BH=%.17g, vwlim_BH=%.17g)",
+                  double(rho_BH), double(eps_BH), double(vwlim_BH));
+  }
   if (startup && use_resistive && (sigma_max < 1e100 || inv_beta_max < 1e100))
     CCTK_VWARN(CCTK_WARN_ALERT,
                "RESISTIVE-WARN-C2P-CEILINGS: Con2PrimFactory::sigma_max = %.17g, "
@@ -237,8 +249,13 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
   const int gi_beta = CCTK_GroupIndex("ADMBaseX::shift");
   const int gi_g = CCTK_GroupIndex("ADMBaseX::metric");
   const int gi_k = CCTK_GroupIndex("ADMBaseX::curv");
+  const int gi_mask = CCTK_GroupIndex("AsterMasks::aster_mask_vc");
   const bool imex42 = CCTK_EQUALS(ext_keyword("method", "ODESolvers"), "IMEX42L");
   const CCTK_REAL kappa = resistive_glm_kappa;
+  const bool do_excise = excise;
+  const bool do_use_mask = use_mask;
+  const CCTK_REAL alp_cut = alp_thresh;
+  const CCTK_REAL big = std::numeric_limits<CCTK_REAL>::max();
   assert(CarpetX::active_levels);
   // A named level type, not auto: nvcc refuses a device lambda inside a generic lambda.
   using LevelData = CarpetX::GHExt::PatchData::LevelData;
@@ -247,6 +264,11 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
     const amrex::MultiFab &mf_beta = *leveldata.groupdata.at(gi_beta)->mfab.at(0);
     const amrex::MultiFab &mf_g = *leveldata.groupdata.at(gi_g)->mfab.at(0);
     const amrex::MultiFab &mf_k = *leveldata.groupdata.at(gi_k)->mfab.at(0);
+    const bool has_mask =
+        do_excise && do_use_mask && gi_mask >= 0 &&
+        !leveldata.groupdata.at(gi_mask)->mfab.empty();
+    const amrex::MultiFab *const mf_mask =
+        has_mask ? leveldata.groupdata.at(gi_mask)->mfab.at(0).get() : nullptr;
     const auto dx = CarpetX::ghext->patchdata.at(leveldata.patch)
                         .amrcore->Geom(leveldata.level)
                         .CellSizeArray();
@@ -258,6 +280,8 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
       const auto b = mf_beta.const_array(mfi);
       const auto g = mf_g.const_array(mfi);
       const auto K = mf_k.const_array(mfi);
+      const auto mask = has_mask ? mf_mask->const_array(mfi)
+                                 : amrex::Array4<const CCTK_REAL>{};
       op.eval(mfi.validbox(), data,
               [=] AMREX_GPU_DEVICE(int i, int j, int k) -> Tuple {
                 const CCTK_REAL gxx = g(i, j, k, 0), gxy = g(i, j, k, 1),
@@ -278,6 +302,11 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
                   c += (std::fabs(b(i, j, k, d)) +
                         a(i, j, k, 0) * std::sqrt(gup[d == 0 ? 0 : d == 1 ? 3 : 5])) /
                        dx[d];
+                const bool excised_v =
+                    do_excise && ((has_mask && mask(i, j, k, 0) != CCTK_REAL(1)) ||
+                                  a(i, j, k, 0) < alp_cut);
+                if (excised_v)
+                  return {dt * c, -big, big};
                 CCTK_REAL trK = 0;
                 for (int n = 0; n < 6; ++n)
                   trK += (n == 0 || n == 3 || n == 5 ? 1 : 2) * gup[n] * K(i, j, k, n);
@@ -290,8 +319,12 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
                                 -amrex::get<2>(red)};
     CCTK_REAL global[3] = {0, 0, 0};
     MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    const CCTK_REAL glm_max = global[1];
-    const CCTK_REAL glm_min = -global[2];
+    CCTK_REAL glm_max = global[1];
+    CCTK_REAL glm_min = -global[2];
+    if (glm_max < glm_min) {
+      glm_max = 0;
+      glm_min = 0;
+    }
     if (do_full_check) {
       CCTK_VINFO("RESISTIVE-CFL max=%.17g level=%d", double(global[0]),
                  int(leveldata.level));

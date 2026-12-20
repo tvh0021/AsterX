@@ -123,6 +123,53 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
         const CCTK_REAL s = m.sqrtg, dV = p.dx * p.dy * p.dz;
+        CCTK_REAL mask_local =
+            use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;
+        if (m.alp < alp_thresh)
+          mask_local = 0.0;
+        if (excise && mask_local != 1.0) {
+          const vec<CCTK_REAL, 3> E{gE(0)(p.I) / s, gE(1)(p.I) / s, gE(2)(p.I) / s};
+          const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
+          const vec<CCTK_REAL, 3> cv_mom{U(1)(p.I), U(2)(p.I), U(3)(p.I)};
+          prim_vars pv = bh_interior_state(*eos_3p, m, E, B, cv_mom, rho_BH, eps_BH,
+                                           vwlim_BH, Ye_atmo);
+          const face_state Un = cons_state(m, pv, em_state{E, B});
+          U(0)(p.I) = Un.D;
+          U(4)(p.I) = Un.tau;
+          U(1)(p.I) = Un.S_lo(0);
+          U(2)(p.I) = Un.S_lo(1);
+          U(3)(p.I) = Un.S_lo(2);
+          U(5)(p.I) = Un.D * pv.Ye;
+          U(6)(p.I) = Un.D * pv.entropy;
+          CCTK_REAL Ex, Ey, Ez;
+          pv.scatter(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
+                     entropy(p.I), velx(p.I), vely(p.I), velz(p.I), pv.w_lor,
+                     Bvecx(p.I), Bvecy(p.I), Bvecz(p.I), Ex, Ey, Ez);
+          const CCTK_REAL W = pv.w_lor,
+                          hW2 = (pv.rho * (1 + pv.eps) + pv.press) * W * W;
+          zvec_x(p.I) = W * pv.vel(0);
+          zvec_y(p.I) = W * pv.vel(1);
+          zvec_z(p.I) = W * pv.vel(2);
+          svec_x(p.I) = hW2 * pv.vel(0);
+          svec_y(p.I) = hW2 * pv.vel(1);
+          svec_z(p.I) = hW2 * pv.vel(2);
+          saved_rho(p.I) = pv.rho;
+          saved_eps(p.I) = pv.eps;
+          saved_Ye(p.I) = pv.Ye;
+          saved_velx(p.I) = pv.vel(0);
+          saved_vely(p.I) = pv.vel(1);
+          saved_velz(p.I) = pv.vel(2);
+          w_lorentz(p.I) = W;
+          const CCTK_REAL alp_b0 = W * dot3(m, pv.Bvec, pv.vel);
+          const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
+          B_norm(p.I) = sqrt(B2);
+          b2small(p.I) = (B2 + alp_b0 * alp_b0) / (W * W);
+          con2prim_flag(p.I) = 0;
+          resistive_c2p_outcome(p.I) = CCTK_REAL(int(c2p_fixedE_outcome::adjusted));
+          if (mode == m_final)
+            resistive_fail_streak(p.I) = 0;
+          return;
+        }
         const int out0 = int(resistive_c2p_outcome(p.I));
         const int sflag = int(resistive_step_flagged(p.I));
         const atmosphere atmo = graded_atmosphere(

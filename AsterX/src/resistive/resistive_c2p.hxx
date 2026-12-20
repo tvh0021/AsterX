@@ -154,6 +154,41 @@ atmosphere_reset_totals(const EOS &, const metric3 &m,
   pv.E = Ephys;
 }
 
+// BH-interior primitive state for resistive mode (mirrors Con2PrimFactory::c2p::bh_interior
+// with limiting = false, using the fluid momentum Sf = S - [ijk] calE^j calB^k and keeping
+// E and B untouched). At vwlim_bh <= 0 the velocity is identically zero (W = 1).
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
+bh_interior_state(const EOS &eos, const metric3 &m,
+                  const vec<CCTK_REAL, 3> &Ephys, const vec<CCTK_REAL, 3> &B,
+                  const vec<CCTK_REAL, 3> &cv_mom, CCTK_REAL rho_bh,
+                  CCTK_REAL eps_bh, CCTK_REAL vwlim_bh, CCTK_REAL ye_atmo) {
+  CCTK_REAL rho_loc = rho_bh, eps_loc = eps_bh, ye_loc = ye_atmo;
+  const CCTK_REAL press = eos.press_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
+  const CCTK_REAL temp = eos.temp_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
+  const CCTK_REAL ent = eos.kappa_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
+  vec<CCTK_REAL, 3> v{0, 0, 0};
+  CCTK_REAL W = 1;
+  if (vwlim_bh > 0 && std::isfinite(vwlim_bh)) {
+    const CCTK_REAL wlim = std::sqrt(CCTK_REAL(1) + vwlim_bh * vwlim_bh);
+    const CCTK_REAL vlim = vwlim_bh / wlim;
+    if (std::isfinite(wlim) && vlim * vlim < CCTK_REAL(1)) {
+      const CCTK_REAL s = m.sqrtg;
+      const vec<CCTK_REAL, 3> Sf_lo = cv_mom - levi_civita(s * Ephys, s * B);
+      const vec<CCTK_REAL, 3> Sf_up = mat_vec3(m.gup, Sf_lo);
+      const CCTK_REAL Sf2 =
+          Sf_up(0) * Sf_lo(0) + Sf_up(1) * Sf_lo(1) + Sf_up(2) * Sf_lo(2);
+      if (Sf2 > 0 && std::isfinite(Sf2)) {
+        v = (vlim / std::sqrt(Sf2)) * Sf_up;
+        W = wlim;
+      }
+    }
+  }
+  prim_vars pv(rho_loc, eps_loc, ye_loc, press, temp, ent, v, W, B);
+  pv.E = Ephys;
+  return pv;
+}
+
 // Magnetization cap of a recovered cell: sigma = b^2/rho <= sigma_max and
 // b^2/(2 p) <= inv_beta_max, with the drift-frame update of the velocity along B. A
 // transcription of the "Floors for jet/magnetized regions" block of

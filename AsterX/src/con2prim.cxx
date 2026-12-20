@@ -572,6 +572,11 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+          CCTK_REAL mask_local = use_mask ? calc_avg_v2c(aster_mask_vc, p) : 1.0;
+          if (m.alp < alp_thresh)
+            mask_local = 0.0;
+          aster_mask_cc(p.I) = mask_local;
+          const bool excised = excise && (mask_local != 1.0);
           const atmosphere atmo = graded_atmosphere(
               eos_1p, eos_3p, sqrt(p.x * p.x + p.y * p.y + p.z * p.z), r_atmo,
               rho_abs_min, n_rho_atmo, thermal_eos_atmo, use_press_atmo, p_atmo,
@@ -582,30 +587,36 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
               [&](int i) ARITH_INLINE { return gf_dE(i)(p.I) / m.sqrtg; });
           const vec<CCTK_REAL, 3> B(
               [&](int i) ARITH_INLINE { return cv.dBvec(i) / m.sqrtg; });
-          // Seed as the ideal path: saved velocity, capped at vw_lim if v >= 1.
-          vec<CCTK_REAL, 3> v{saved_velx(p.I), saved_vely(p.I), saved_velz(p.I)};
-          const CCTK_REAL vsq = dot3(m, v, v);
-          const CCTK_REAL zsq = vsq < 1 ? vsq / (1 - vsq) : vw_lim * vw_lim;
-          if (vsq >= 1)
-            v *= vw_lim / sqrt(1 + zsq) / sqrt(vsq);
-          CCTK_REAL rs = saved_rho(p.I), es = saved_eps(p.I), ys = saved_Ye(p.I);
-          prim_vars pv(rs, es, ys, eos_3p->press_from_rho_eps_ye(rs, es, ys),
-                       eos_3p->temp_from_rho_eps_ye(rs, es, ys),
-                       eos_3p->kappa_from_rho_eps_ye(rs, es, ys), v,
-                       sqrt(1 + zsq), B);
+          prim_vars pv;
           c2p_fixedE_outcome out = c2p_fixedE_outcome::adjusted;
-          if (cv.dens <= m.sqrtg * atmo.rho_cut)
-            pv = prim_vars(atmo.rho_atmo, atmo.eps_atmo, atmo.ye_atmo,
-                           atmo.press_atmo, atmo.temp_atmo, atmo.entropy_atmo,
-                           {0, 0, 0}, 1, B);
-          else {
-            // ideal_solver_call runs the temperature floor (use_pressure_atmo = no);
-            // floors are tests only here, so it sees the EOS minimum.
-            atmosphere atmo_solve = atmo;
-            atmo_solve.temp_atmo = eos_3p->rgtemp.min;
-            out = c2p_fixedE(c2p_tol, max_iter, atmo_solve).solve(*eos_3p, pv, cv, m, E);
+          if (excised) {
+            pv = bh_interior_state(*eos_3p, m, E, B, cv.mom, rho_BH, eps_BH,
+                                   vwlim_BH, atmo.ye_atmo);
+          } else {
+            // Seed as the ideal path: saved velocity, capped at vw_lim if v >= 1.
+            vec<CCTK_REAL, 3> v{saved_velx(p.I), saved_vely(p.I), saved_velz(p.I)};
+            const CCTK_REAL vsq = dot3(m, v, v);
+            const CCTK_REAL zsq = vsq < 1 ? vsq / (1 - vsq) : vw_lim * vw_lim;
+            if (vsq >= 1)
+              v *= vw_lim / sqrt(1 + zsq) / sqrt(vsq);
+            CCTK_REAL rs = saved_rho(p.I), es = saved_eps(p.I), ys = saved_Ye(p.I);
+            pv = prim_vars(rs, es, ys, eos_3p->press_from_rho_eps_ye(rs, es, ys),
+                           eos_3p->temp_from_rho_eps_ye(rs, es, ys),
+                           eos_3p->kappa_from_rho_eps_ye(rs, es, ys), v,
+                           sqrt(1 + zsq), B);
+            if (cv.dens <= m.sqrtg * atmo.rho_cut)
+              pv = prim_vars(atmo.rho_atmo, atmo.eps_atmo, atmo.ye_atmo,
+                             atmo.press_atmo, atmo.temp_atmo, atmo.entropy_atmo,
+                             {0, 0, 0}, 1, B);
+            else {
+              // ideal_solver_call runs the temperature floor (use_pressure_atmo = no);
+              // floors are tests only here, so it sees the EOS minimum.
+              atmosphere atmo_solve = atmo;
+              atmo_solve.temp_atmo = eos_3p->rgtemp.min;
+              out = c2p_fixedE(c2p_tol, max_iter, atmo_solve).solve(*eos_3p, pv, cv, m, E);
+            }
           }
-          if (out == c2p_fixedE_outcome::adjusted)
+          if (!excised && out == c2p_fixedE_outcome::adjusted)
             atomics::Add(cnt + cnt_adjusted, CCTK_INT(1));
           con2prim_flag(p.I) =
               out == c2p_fixedE_outcome::failed ? C2P_FAIL : C2P_PRIME;

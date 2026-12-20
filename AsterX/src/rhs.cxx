@@ -244,6 +244,22 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+          // Match CheckMeshBounds' vertex test: a cell is excised for psiE if any
+          // corner is masked or falls below alp_thresh (which also implies mq.alp < alp_thresh).
+          const auto is_excised = [&](const PointDesc &q) {
+            if (!excise)
+              return false;
+            if (use_mask && calc_avg_v2c(aster_mask_vc, q) != CCTK_REAL(1))
+              return true;
+            if (alp_thresh > 0) {
+              for (int dk = 0; dk < 2; ++dk)
+                for (int dj = 0; dj < 2; ++dj)
+                  for (int di = 0; di < 2; ++di)
+                    if (alp(q.I + q.DI[0] * di + q.DI[1] * dj + q.DI[2] * dk) < alp_thresh)
+                      return true;
+            }
+            return false;
+          };
           // S_E (and S_Psi_E when evolved) at the cell J.
           const auto point_src = [&](const vect<int, dim> &J, CCTK_REAL &Spsi) {
             PointDesc q = p;
@@ -268,10 +284,14 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
               return vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE { return fd(gf_beta(i), k); });
             });
             if (evolved) {
-              const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
-              const smat<CCTK_REAL, 3> K_lo(
-                  [&](int a, int b) ARITH_INLINE { return calc_avg_v2c(gf_K(a, b), q); });
-              Spsi = explicit_source_psiE(mq, E, Q, gf_psi(J), dalp, K_lo, kappa_E);
+              if (is_excised(q)) {
+                Spsi = 0;
+              } else {
+                const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
+                const smat<CCTK_REAL, 3> K_lo(
+                    [&](int a, int b) ARITH_INLINE { return calc_avg_v2c(gf_K(a, b), q); });
+                Spsi = explicit_source_psiE(mq, E, Q, gf_psi(J), dalp, K_lo, kappa_E);
+              }
             }
             return explicit_source_E(mq, {velx(J), vely(J), velz(J)}, E, Q, dbeta);
           };
@@ -324,7 +344,8 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 divglm += (gf_psihat(k)(p.I + p.DI[k]) * Mp(k) -
                            gf_psihat(k)(p.I) * Mm(k)) / p.DX[k];
             Qcons_rhs(p.I) = calcupdate_hydro(gf_fQ, p);
-            psiE_rhs(p.I) = Spsi + calcupdate_hydro(gf_fPsiE, p);
+            psiE_rhs(p.I) =
+                is_excised(p) ? CCTK_REAL(0) : (Spsi + calcupdate_hydro(gf_fPsiE, p));
           }
           for (int i = 0; i < dim; ++i) {
             const CCTK_REAL divF = calcupdate_hydro(gf_fE(i), p);

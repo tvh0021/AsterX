@@ -198,6 +198,7 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
       {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
         READS: cons_vector_pv(interior) dEvec_pv(interior)
@@ -214,6 +215,7 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
       {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
         READS: cons_vector_pv(interior) dEvec_pv(interior)
@@ -332,6 +334,7 @@ if (use_resistive)
   SCHEDULE AsterX_Resistive_RepairCells IN AsterX_Resistive_EndOfStepRepair
   {
     LANG: C
+    READS: AsterMasks::aster_mask_vc(everywhere)
     READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
     READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
     READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
@@ -1053,11 +1056,13 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   SCHEDULE AsterX_Con2Prim AS AsterX_Resistive_Con2Prim IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync
   {
     LANG: C
+    READS: AsterMasks::aster_mask_vc(everywhere)
     READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
     READS: cons_vector(everywhere) dB(everywhere) dEvec(everywhere)
     READS: saved_prims(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
     WRITES: con2prim_flag(everywhere)
     WRITES: diagnostics(everywhere)
+    WRITES: AsterMasks::aster_mask_cc(everywhere)
     WRITES: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere) HydroBaseX::Bvec(everywhere)
     WRITES: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere)
     WRITES: saved_prims(everywhere) zvec(everywhere) svec(everywhere)
@@ -1569,6 +1574,7 @@ if (!use_resistive) {
       if (resistive_charge_diag_arrays) {
         SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
           LANG: C
+          READS: AsterMasks::aster_mask_vc(everywhere)
           READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
           READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
           READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere) Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
@@ -1582,6 +1588,7 @@ if (!use_resistive) {
       } else {
         SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
           LANG: C
+          READS: AsterMasks::aster_mask_vc(everywhere)
           READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
           READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
           READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
@@ -1620,6 +1627,7 @@ if (!use_resistive) {
     if (resistive_charge_diag_arrays) {
       SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
         READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
         READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere) Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
@@ -1632,6 +1640,7 @@ if (!use_resistive) {
     } else {
       SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
         READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
         READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere) PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
