@@ -1512,6 +1512,23 @@ SCHEDULE AsterX_Resistive_CalcEdgeEMF IN AsterX_FluxGroup AFTER (AsterX_CalcAuxT
 } "Upwind-CT edge EMF of resistive GRMHD (Cheong 2022 eq. 85)"
 }
 
+# Resistive second order, opt-in (resistive_upwind_ct_2nd): the Cheong eq. 85 edge EMF with
+# second-order quarter states replaces the flux-CT value that AsterX_CalcAuxTermsForAvecPsiRHS
+# wrote, on every interior edge, so that no face mixes flux-CT and upwind-CT edges. Ex/Ey/Ez
+# are read on the interior because an edge with an unset face speed keeps its flux-CT value.
+if (use_resistive && !use_ho_fv && resistive_upwind_ct_2nd) {
+SCHEDULE AsterX_Resistive_CalcEdgeEMF2nd IN AsterX_FluxGroup AFTER (AsterX_CalcAuxTermsForAvecPsiRHS AsterX_RestrictAuxTermsForAvecPsiRHS)
+{
+  LANG: C
+  READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+  READS: Evec(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere)
+  READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+  READS: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+  READS: Ex(interior) Ey(interior) Ez(interior)
+  WRITES: Ex(interior) Ey(interior) Ez(interior)
+} "Upwind-CT edge EMF of second-order resistive GRMHD on every interior edge (Cheong 2022 eq. 85)"
+}
+
 # HO FV converts the edge point values of E to line averages with a stencil
 # that reaches one point into the ghost zones (AsterX_RHS)
 if (use_ho_fv) {
