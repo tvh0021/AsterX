@@ -122,6 +122,25 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-HOFV-NO-UCT: use_ho_fv = yes needs use_uct = yes");
   if (loworder_flux)
     CCTK_VERROR("RESISTIVE-REFUSE-LOWORDER-FLUX: loworder_flux = yes");
+  // The second-order edge EMF reconstructs on a 4x4 cell block (reconstruct_1d_2nd).
+  if (!use_ho_fv && resistive_upwind_ct_2nd) {
+    if (!CCTK_EQUALS(reconstruction_method, "Godunov") &&
+        !CCTK_EQUALS(reconstruction_method, "minmod") &&
+        !CCTK_EQUALS(reconstruction_method, "monocentral"))
+      CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON: resistive_upwind_ct_2nd = yes with "
+                  "reconstruction_method = \"%s\"; it needs Godunov, minmod or monocentral",
+                  reconstruction_method);
+    const CCTK_INT gs = ext_int("ghost_size", "CarpetX");
+    const CCTK_INT g =
+        gs >= 0 ? gs
+                : std::min({ext_int("ghost_size_x", "CarpetX"),
+                            ext_int("ghost_size_y", "CarpetX"),
+                            ext_int("ghost_size_z", "CarpetX")});
+    if (g < 2)
+      CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS: %d ghost zones; "
+                  "resistive_upwind_ct_2nd needs at least 2",
+                  int(g));
+  }
   if (use_ho_fv && CCTK_EQUALS(reconstruction_method, "eppm"))
     CCTK_VERROR("RESISTIVE-REFUSE-RECON-EPPM-HOFV: reconstruction_method = "
                 "\"eppm\" with use_ho_fv");
@@ -208,6 +227,17 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_VINFO("use_ho_fv with local_spatial_order = %d: resistive HOFV uses "
                "fourth-order shift derivatives",
                int(local_spatial_order));
+  if (resistive_upwind_ct_2nd) {
+    if (!use_ho_fv)
+      CCTK_VINFO("RESISTIVE-UPWIND-CT-2ND active recon=%s: every interior edge takes the "
+                 "upwind-CT EMF (Cheong eq. 85, second-order quarter states) in place of "
+                 "flux-CT",
+                 reconstruction_method);
+    else
+      CCTK_VWARN(CCTK_WARN_ALERT,
+                 "RESISTIVE-WARN-UPWIND-CT-2ND-INACTIVE: resistive_upwind_ct_2nd = yes has "
+                 "no effect with use_ho_fv = yes, which already takes the upwind-CT EMF");
+  }
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of
