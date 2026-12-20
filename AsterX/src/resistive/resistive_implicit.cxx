@@ -196,27 +196,46 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         };
         if (ho && sigma == 0)
           return keep();
+        CCTK_REAL mask_local =
+            use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;
+        if (m.alp < alp_thresh)
+          mask_local = 0.0;
+        const bool excised = excise && (mask_local != 1.0);
         const vec<CCTK_REAL, 3> dB{dBx(p.I), dBy(p.I), dBz(p.I)};
-        const stage_base base{gf_U(0)(p.I), gf_U(1)(p.I),
-                              vec<CCTK_REAL, 3>{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)}, dB, Ecs};
-        const prim_vars seed(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
-                             entropy(p.I), vec<CCTK_REAL, 3>{velx(p.I), vely(p.I), velz(p.I)},
-                             w_lorentz(p.I),
-                             vec<CCTK_REAL, 3>{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)});
         const CCTK_REAL K = h * m.alp * sigma;
-        const stage_result res = implicit_stage_solve(m, base, K, ip, seed, *eos);
-        if (res.iters >= ip.max_iter)
-          atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
-        if (res.status == stage_status::failed) {
-          resistive_step_flagged(p.I) += flag_bit;
-          atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
-          if (!l42)
-            return keep();
-          // IMEX42L: res.E is the (c6) field at the seed velocity, res.pv the seed; write
-          // it below exactly as a solved stage (calE, Jvec_cc, Jbar_cond).
-        }
         const vec<CCTK_REAL, 3> Es = Ecs / s;
-        const vec<CCTK_REAL, 3> dE = Ecs + s * (res.E - Es);
+        vec<CCTK_REAL, 3> E_new, v;
+        CCTK_REAL W;
+        if (excised) {
+          const vec<CCTK_REAL, 3> cv_mom{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)};
+          const prim_vars pv_bh = bh_interior_state(
+              *eos, m, Es, dB / s, cv_mom, rho_BH, eps_BH, vwlim_BH, Ye_atmo);
+          v = pv_bh.vel;
+          W = pv_bh.w_lor;
+          E_new = efield_fixed_velocity(m, v, W, dB / s, Es, K * W);
+        } else {
+          const stage_base base{gf_U(0)(p.I), gf_U(1)(p.I),
+                                vec<CCTK_REAL, 3>{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)}, dB, Ecs};
+          const prim_vars seed(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
+                               entropy(p.I), vec<CCTK_REAL, 3>{velx(p.I), vely(p.I), velz(p.I)},
+                               w_lorentz(p.I),
+                               vec<CCTK_REAL, 3>{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)});
+          const stage_result res = implicit_stage_solve(m, base, K, ip, seed, *eos);
+          if (res.iters >= ip.max_iter)
+            atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
+          if (res.status == stage_status::failed) {
+            resistive_step_flagged(p.I) += flag_bit;
+            atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
+            if (!l42)
+              return keep();
+            // IMEX42L: res.E is the (c6) field at the seed velocity, res.pv the seed; write
+            // it below exactly as a solved stage (calE, Jvec_cc, Jbar_cond).
+          }
+          E_new = res.E;
+          v = res.pv.vel;
+          W = res.pv.w_lor;
+        }
+        const vec<CCTK_REAL, 3> dE = Ecs + s * (E_new - Es);
         const vec<CCTK_REAL, 3> dp = dE - Ecs; // delta p; dE keeps its second-order rounding
         dEx_imp_tmp(p.I) = dp(0);
         dEy_imp_tmp(p.I) = dp(1);
@@ -231,8 +250,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           Jccy(p.I) = -(dE(1) - Ecs(1)) / h;
           Jccz(p.I) = -(dE(2) - Ecs(2)) / h;
         }
-        const vec<CCTK_REAL, 3> &v = res.pv.vel;
-        const CCTK_REAL W = res.pv.w_lor;
         const CCTK_REAL lambda = K * W;
         const CCTK_REAL b = 1 / (1 + lambda / (W * W));
         const vec<CCTK_REAL, 3> J =
