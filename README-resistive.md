@@ -29,7 +29,6 @@ The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is
 | Initial electric field | `AsterX::initial_E_type` | Initial electric field |
 | Primitive recovery at fixed electric field, failure handling, end-of-step repair | `AsterX::resistive_imp_fallback`, `AsterX::resistive_fail_streak_limit` | Atmosphere and end-of-step repair |
 | Edge EMF by flux-CT at second order; upwind constrained transport with the fourth-order option | `AsterX::use_ho_fv`, `AsterX::use_uct` | Fourth-order option |
-| Upwind constrained transport on every edge at second order, off by default | `AsterX::resistive_upwind_ct_2nd` | `param.ccl` only (not yet in the documentation) |
 | Speed switch, off by default | `AsterX::resistive_use_speed_switch` | Conductivity and the time step |
 | Projected output, off by default | `AsterX::resistive_output_projection` | Output and diagnostics |
 | Magnetization cap in the end-of-step repair, off by default | `AsterX::resistive_sigma_max`, `AsterX::resistive_inv_beta_max` | Magnetization cap (below); parameter reference |
