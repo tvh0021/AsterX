@@ -169,17 +169,19 @@ bh_interior_state(const EOS &eos, const metric3 &m,
   const CCTK_REAL ent = eos.kappa_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
   vec<CCTK_REAL, 3> v{0, 0, 0};
   CCTK_REAL W = 1;
-  if (vwlim_bh > 0) {
-    const CCTK_REAL wlim = std::sqrt(1 + vwlim_bh * vwlim_bh);
+  if (vwlim_bh > 0 && std::isfinite(vwlim_bh)) {
+    const CCTK_REAL wlim = std::sqrt(CCTK_REAL(1) + vwlim_bh * vwlim_bh);
     const CCTK_REAL vlim = vwlim_bh / wlim;
-    const CCTK_REAL s = m.sqrtg;
-    const vec<CCTK_REAL, 3> Sf_lo = cv_mom - levi_civita(s * Ephys, s * B);
-    const vec<CCTK_REAL, 3> Sf_up = mat_vec3(m.gup, Sf_lo);
-    const CCTK_REAL Sf2 =
-        Sf_up(0) * Sf_lo(0) + Sf_up(1) * Sf_lo(1) + Sf_up(2) * Sf_lo(2);
-    if (Sf2 > 0 && std::isfinite(Sf2)) {
-      v = (vlim / std::sqrt(Sf2)) * Sf_up;
-      W = wlim;
+    if (std::isfinite(wlim) && vlim * vlim < CCTK_REAL(1)) {
+      const CCTK_REAL s = m.sqrtg;
+      const vec<CCTK_REAL, 3> Sf_lo = cv_mom - levi_civita(s * Ephys, s * B);
+      const vec<CCTK_REAL, 3> Sf_up = mat_vec3(m.gup, Sf_lo);
+      const CCTK_REAL Sf2 =
+          Sf_up(0) * Sf_lo(0) + Sf_up(1) * Sf_lo(1) + Sf_up(2) * Sf_lo(2);
+      if (Sf2 > 0 && std::isfinite(Sf2)) {
+        v = (vlim / std::sqrt(Sf2)) * Sf_up;
+        W = wlim;
+      }
     }
   }
   prim_vars pv(rho_loc, eps_loc, ye_loc, press, temp, ent, v, W, B);

@@ -160,6 +160,17 @@ void check_refusals(const bool startup) {
                   "not run the repair at the end of the step; the cap needs it",
                   resistive_repair_mode);
   }
+  if (excise) {
+    const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
+    const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);
+    if (!std::isfinite(rho_BH) || !std::isfinite(eps_BH) || !std::isfinite(vwlim_BH) ||
+        rho_BH <= 0 || eps_BH < 0 || vwlim_BH < 0 || rho_BH >= 1e90 || eps_BH >= 1e90 ||
+        vwlim_BH > 1e6 || !std::isfinite(wlim_bh) || !(vlim_bh * vlim_bh < CCTK_REAL(1)))
+      CCTK_VERROR("RESISTIVE-REFUSE-EXCISE-PARAMS: AsterX::excise = yes requires "
+                  "Con2PrimFactory::rho_BH in (0, 1e90), eps_BH in [0, 1e90), and "
+                  "vwlim_BH in [0, 1e6] (got rho_BH=%.17g, eps_BH=%.17g, vwlim_BH=%.17g)",
+                  double(rho_BH), double(eps_BH), double(vwlim_BH));
+  }
   if (startup && use_resistive && (sigma_max < 1e100 || inv_beta_max < 1e100))
     CCTK_VWARN(CCTK_WARN_ALERT,
                "RESISTIVE-WARN-C2P-CEILINGS: Con2PrimFactory::sigma_max = %.17g, "
