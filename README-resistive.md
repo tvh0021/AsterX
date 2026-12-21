@@ -6,19 +6,20 @@ Resistive mode is an option of the AsterX GRMHD code, which runs on the CarpetX 
 
 The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is not a separate thorn. A resistive run also needs an implicit integrator, `ODESolvers::method` set to `IMEX32L` or `IMEX42L`, and a conductivity you choose on purpose. This README and the documentation are written for Einstein Toolkit users who want a finite conductivity in place of ideal MHD; the "AsterX for Einstein Toolkit users" page maps the names you know onto AsterX.
 
-## Version 1.0.1 at a glance
+## Version 1.1.0 at a glance
 
 | Item | Value |
 |---|---|
-| Version | 1.0.1, tag `resistive/v1.0.1` in both repositories |
-| AsterX commit | `d3d27309`, branch `resistive/v1` |
-| CarpetX commit | `80388943`, branch `resistive/v1` |
+| Version | 1.1.0, tag `resistive/v1.1.0` in AsterX, CarpetX and the SpacetimeX fork |
+| AsterX commit | `fe9d7afc`, branch `resistive/v1` (development continues on `resistive/next`) |
+| CarpetX commit | `9433113c`, branch `resistive/v1` (same code as 1.0.1) |
+| SpacetimeX commit | `00ca4279`, branch `resistive/next` of the fork (Z4cow thorn for evolving-spacetime runs) |
 | Driver | CarpetX, on AMReX |
-| Time integrators | ODESolvers `IMEX32L` and `IMEX42L` (`IMEX42L` is accepted but was not run in the documentation checks, and it can stop at high conductivity: see KNOWN-LIMITATIONS-resistive.md) |
-| Licence | GNU LGPL v3 |
+| Time integrators | ODESolvers `IMEX32L` and `IMEX42L` |
+| Licence | GNU LGPL v3 (the Z4cow thorn of SpacetimeX: GNU GPL v2) |
 | Documentation | https://tvh0021.github.io/asterx-resistive-docs/ |
 
-## What v1.0.1 contains
+## What v1.1.0 contains
 
 | Feature | Setting | Documentation page |
 |---|---|---|
@@ -32,46 +33,54 @@ The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is
 | Speed switch, off by default | `AsterX::resistive_use_speed_switch` | Conductivity and the time step |
 | Projected output, off by default | `AsterX::resistive_output_projection` | Output and diagnostics |
 | Magnetization cap in the end-of-step repair, off by default | `AsterX::resistive_sigma_max`, `AsterX::resistive_inv_beta_max` | Magnetization cap (below); parameter reference |
-| Start-up refusals of unsupported settings | several | Turn it on; Known limits |
+| Start-up and runtime refusals of unsupported settings | several | Turn it on; Known limits |
+| Refined-mesh checks at start-up and during the run (no subcycling) | `CarpetX::do_reflux`, `AsterX::restrict_fluxes`, `CarpetX::restrict_during_sync` | CHANGELOG-resistive.md |
+| Per-step damping-bound log line (evolved charge mode) | `RESISTIVE-GLM-BOUND` | CHANGELOG-resistive.md |
+| Black-hole excision, off by default | `AsterX::excise`, `AsterX::use_mask`, `Con2PrimFactory::alp_thresh`, `rho_BH`, `eps_BH`, `vwlim_BH` | CHANGELOG-resistive.md |
+| Second-order upwind constrained transport, off by default | `AsterX::resistive_upwind_ct_2nd` | CHANGELOG-resistive.md |
+| Evolving spacetime with Z4cow (SpacetimeX fork) | `Z4cow::set_initial_lapse_to_W` | CHANGELOG-resistive.md |
 
 ## Status and evidence
 
 | Check | Result | Evidence |
 |---|---|---|
-| Acceptance suite | All 49 tests passed, 85 checks in all across the CPU and GPU builds, at AsterX `d3d27309` with CarpetX `80388943` | Section "Acceptance suite" below |
-| Suite platforms | CPU: two Linux clusters with 64-bit Arm processors, one with GCC 12.2.0 and Open MPI 4.0.6 built by Cactus, the other with GCC 14.2.0 and MPICH 5.0.2, both from the same thornlist. GPU: a Linux cluster with NVIDIA GPUs of compute capability 10.0, GCC 15.3.0, CUDA 13.3 and Open MPI 5.0.11. Each cluster used its own option list, not the steps under "Build" | Project test records (not public) |
-| Two further acceptance tests | Written separately from the implementation; their contents were not shown to its developers. Both passed on the code before the magnetization cap was added. One passed under the tolerance rule stated in its own README, not the rule its checker coded. | Project test records (not public) |
-| Magnetization cap off | With the cap off, which is the default, the Balsara 1 output is byte-identical to that of the code without the cap, on one and on four ranks | Project test records (not public) |
-| Build and first run | Checked on one Mac (Apple silicon, Homebrew GCC 15.3.0, Open MPI 5.0.9), without a GPU: on 15 and 16 December 2026 for the code before the cap, and on 17 December 2026 at `d3d27309` | "Get the code and build" and "Run a first problem" pages |
-| Ideal runs unchanged | The ideal Balsara 1 run is bit-identical to the same run with an executable built before resistive mode existed | "AsterX for Einstein Toolkit users" page |
-| Balsara 1 at conductivity 1e6 | Differs from the ideal run by up to 0.055 in density and 0.026 in B_y. The cause, found after the release tests, is how the resistive flux is built at cell faces; v1.0.1 does not change it. | "Run a first problem" page, section "Compare with the ideal run" |
-| One and four ranks | The conductivity 1e6 run gave bit-identical output on one and four ranks | "Run a first problem" page |
+| Acceptance suite | All 40 tests pass at AsterX `fe9d7afc` and CarpetX `9433113c`: 33 kept from 1.0.1 and 7 new. 14 tests of the 1.0.1 suite were retired from the active table, with their files kept, and 2 became runs of a kept test. The one test that uses Z4cow ran at SpacetimeX `00ca4279` | Section "Acceptance suite" below |
+| Suite platforms | CPU: a Linux cluster with 64-bit Arm processors, GCC 14.2.0 and MPICH 5.0.2. GPU: a Linux cluster with 64-bit Arm processors and NVIDIA GPUs of compute capability 10.0, GCC 15.3.0, CUDA 13.3 and Open MPI 5.0.11. Mac: Apple silicon, for the CPU evidence of the 4 bit-identity tests. Each cluster used its own option list, not the steps under "Build" | Project test records (not public) |
+| New tests against 1.0.1 | Each of the 7 new tests was written with its outcome on 1.0.1 predicted, and fails on 1.0.1 | Project test records (not public) |
+| Two further acceptance tests | Written separately from the implementation; their contents were not shown to its developers. Both passed on the code before the magnetization cap was added. One passed under the tolerance rule stated in its own README, not the rule its checker coded | Project test records (not public) |
+| Magnetization cap off | Checked for 1.0.1: with the cap off, which is the default, the Balsara 1 output is byte-identical to that of the code without the cap, on one and on four ranks | Project test records (not public) |
+| Build and first run | Checked for 1.0.1 on one Mac (Apple silicon, Homebrew GCC 15.3.0, Open MPI 5.0.9), without a GPU: on 15 and 16 December 2026 for the code before the cap, and on 17 December 2026 at `d3d27309`. The steps were not re-checked for 1.1.0 | "Get the code and build" and "Run a first problem" pages |
+| Ideal runs unchanged | For 1.1.0, the ideal-mode output test compared 2333 files on the Mac CPU run, all byte-identical to the output of a build from before resistive mode existed. On the GPU build the same test compared 2310 files, with a largest difference of 2.2e-15 | "AsterX for Einstein Toolkit users" page; project test records (not public) |
+| Balsara 1 at conductivity 1e6 | Measured for 1.0.1: differs from the ideal run by up to 0.055 in density and 0.026 in B_y. The cause, found after the 1.0.1 release tests, is how the resistive flux is built at cell faces. 1.1.0 does not change it | "Run a first problem" page, section "Compare with the ideal run" |
+| One and four ranks | Checked for 1.0.1: the conductivity 1e6 run gave bit-identical output on one and four ranks | "Run a first problem" page |
 
 ## Acceptance suite
 
-The tests and their pass thresholds were written down before the resistive code was written, and changed afterwards only by recorded decision. A test passes only if its checker exits with success on both a CPU and a GPU build of the same commit, except for the few tests that need only one kind of machine. Each test's CPU runs came from one of the two CPU clusters named under "Suite platforms" above. Every resistive run must also finish with no failed primitive recovery and finite output.
+For 1.1.0 the acceptance suite has 40 active tests: 33 kept from the 1.0.1 suite and 7 new tests, one per claim of this release. 14 tests of the 1.0.1 suite were retired from the active table; their files are kept. 2 more, both start-up refusal tests, became runs of a kept test, which accounts for the 49 tests of 1.0.1. Each new test was written with its outcome on 1.0.1 predicted, and fails on 1.0.1. Thresholds were fixed before any run on the release candidate; the changes made after that are recorded in the project test records. All 40 tests pass. 36 tests pass on a CPU cluster build and, where the test needs one, a GPU cluster build. The other 4 tests have their CPU evidence from a Mac (Apple silicon) run, by the owner's decision: the CPU cluster used for this release is accepted in place of the earlier ones for the 36 tests only. The 4 are the comparisons of ideal-mode output and of the schedule tree with the code from before resistive mode existed, a CarpetX presync validity check on ideal and resistive schedules, and a frozen-evolution test of the implicit integrators. The ideal-mode output comparison also passes on the GPU build. Every resistive run must also finish with finite output and no failed primitive recovery, with four exceptions. Tests of refusals stop by design. The evolving-spacetime test allows a bounded count of flagged implicit stages in the cold atmosphere. The control arm of the Schwarzschild excision test runs without excision and allows flagged cells that the repair resolves. On the GPU build the pointwise recovery test at fixed electric field accepts 2 failed samples of 10,000 at each of the adiabatic indices 4/3 and 5/3, all at Lorentz factor above 5.
 
 | Group | Tests | What passing means |
 |---|---|---|
-| Pointwise formulas | Ohm's-law current; electromagnetic stress-energy; the implicit stage; primitive recovery at fixed electric field; face fluxes; implicit and explicit source terms on curved metrics (7 tests) | Agreement with an independent implementation, to between 1e-10 and 1e-14 relative depending on the test, on random states and random curved metrics |
-| Recovery robustness | A census of 100,000 random admissible states with conductivity times time step from 1e-3 to 1e8; a count of the states that the ideal-MHD first guess alone does not recover | No recovery failure in the census; the count is recorded |
-| Smooth problems with exact or self-similar solutions | Uniform electric field decaying by Ohm's law; telegraph waves, travelling (1D and oblique 2D) and slowly diffusing; the self-similar current sheet; the circularly polarized Alfvén wave on a uniform grid, on two refinement levels and with a constant lapse and shift; resistive damping of an Alfvén wave; a stationary charged vortex; the `IMEX42L` integrator | Agreement with the exact discrete solution to 1e-12, or a measured convergence order of at least 1.9 to 1.95 (lower bounds for a few stiff cases); at least 3.9 in space for the fourth-order option where it applies |
-| Shocks and strong fields | The Balsara 1 shock tube along x, y and z at conductivity 1e2 to 1e8; a magnetic rotor and a cylindrical blast wave in 2D; a magnetized TOV star on a fixed metric with two refinement levels | The run finishes; at conductivity 1e8 the Balsara 1 error, measured against a fine ideal run, stays within 1.5 times the ideal code's own error at the same resolution; div B at most 1e-12; the star's central-density drift within 1.5 times the ideal drift |
-| Charge | Charge carried by the flow in 1D, obliquely, on a curved metric and across a refinement boundary; a charge-budget check on the Balsara 5 shock tube; a charge-bookkeeping test over a range of stiffness | Charge conserved to round-off and charge errors converge; the Balsara 5 budget is recorded but not gated at conductivity 1e6 and above (see KNOWN-LIMITATIONS-resistive.md) |
-| Speed switch and fourth-order option | Two tests of the optional speed switch; four tests of the fourth-order option (a jump detector for the electric field, bit-identity at zero conductivity, residual of the rebuilt state, recoverability after the implicit stage) | Each test's own frozen criterion |
-| Repair, restart and run safety | End-of-step entropy reset and repair totals; checkpoint and restart, bit-identical at constant conductivity and correct across a conductivity change; detection of non-finite values | Bit-identity or agreement to the stated tolerance |
-| Ideal mode unchanged | Ideal-mode output, schedule tree and object code compared with a build from before resistive mode; a CarpetX consistency check; a frozen-evolution test of the implicit integrators | Bit-identical ideal output; differences in schedule and object code only where the test allows them |
-| Refusals | Unsupported combinations (equation of state, integrator, subcycling with refinement, fourth order without upwind constrained transport, and others) | The run stops at start-up with the named `RESISTIVE-REFUSE-` tag |
+| Pointwise formulas | Ohm's-law current; electromagnetic stress-energy; the implicit stage; primitive recovery at fixed electric field; face fluxes; implicit and explicit source terms on curved metrics; the edge-field helpers of second-order upwind constrained transport (8 tests) | Agreement with an independent implementation, to between 1e-10 and 1e-14 relative depending on the test, on random states and random curved metrics; the upwind helpers pass 89 checks ported from their standalone unit tests |
+| Recovery robustness | A census of 100,000 random admissible states with conductivity times time step from 1e-3 to 1e8 | No recovery failure in the census |
+| Smooth problems with exact solutions | Uniform electric field decaying by Ohm's law; telegraph waves, travelling (1D and oblique 2D) and slowly diffusing; the circularly polarized Alfvén wave on a uniform grid and on two refinement levels; resistive damping of an Alfvén wave; the `IMEX42L` integrator on these problems; second-order upwind constrained transport on the oblique 2D telegraph mode | Agreement with the exact discrete solution to 1e-12, or a measured convergence order of at least 1.9 to 1.95 (lower bounds for a few stiff cases, and 0.8 with the `minmod` limiter); at least 3.9 in space for the fourth-order option where it applies |
+| Shocks and strong fields | The Balsara 1 shock tube along x, y and z at conductivity 1e2 to 1e8; Balsara 1 with `IMEX42L` at conductivity 1e6 (50, 100 and 200 cells) and 2e6 (200 cells); a magnetic rotor and a cylindrical blast wave in 2D; a magnetized TOV star on a fixed metric with two refinement levels | The run finishes; at conductivity 1e8 the Balsara 1 error, measured against a fine ideal run, stays within 1.5 times the ideal code's own error at the same resolution; `IMEX42L` matches `IMEX32L` from the same build within fixed thresholds; div B at most 1e-12; the star's central-density drift within 1.5 times the ideal drift |
+| Evolving spacetime | A magnetized TOV star with Z4cow and `IMEX42L` at conductivity 1e6 for 800 steps, to t = 200 M | Agreement with a stored `IMEX32L` reference within fixed thresholds; every `RESISTIVE-GLM-BOUND` maximum stays below 1.95 |
+| Excision | Uniform electric field on a flat metric for 20 steps, with every cell excised by a uniform lapse below `Con2PrimFactory::alp_thresh`, with parameter refusals; a two-level Schwarzschild box for 10 steps with lapse-threshold and mask excision and second-order upwind constrained transport | The electric field in excised cells follows the exact decay; excised cells hold the black-hole interior state; `RESISTIVE-REFUSE-EXCISE-PARAMS` stops the refused settings; div B at most 1e-12 relative. Long-time excision on Kerr-Schild data is not covered |
+| Charge | Charge carried by the flow in 1D, obliquely, on a curved metric and across a refinement boundary | Charge conserved to round-off and charge errors converge |
+| Speed switch | One test of the optional speed switch | The test's own fixed criterion |
+| Refined mesh, repair, restart and run safety | Refined-mesh refusals and the `CarpetX::restrict_during_sync = no` warning; checkpoint recovery of a refined run with `CarpetX::restrict_during_sync = no` and `yes`; checkpoint and restart, bit-identical at constant conductivity and correct across a conductivity change; end-of-step entropy reset and repair totals; detection of non-finite values | `RESISTIVE-REFUSE-AMR-REFLUX`, `RESISTIVE-REFUSE-AMR-NO-RESTRICT-FLUXES` and `RESISTIVE-WARN-AMR-NO-RESTRICT-SYNC` appear as expected; a recovered run equals the uninterrupted run byte for byte; bit-identity or agreement to the stated tolerance |
+| Ideal mode unchanged, and driver checks | Ideal-mode output and schedule tree compared with a build from before resistive mode; a CarpetX presync validity check on ideal and resistive schedules; a frozen-evolution test of the implicit integrators (4 tests) | Byte-identical ideal output on the Mac CPU run; on the GPU build, ideal output within 1e-12 of a build from before resistive mode; no presync validity error; state unchanged from iteration 0 to the last with `freeze_evolution = yes` |
+| Refusals | Unsupported combinations (equation of state, integrator, subcycling with refinement, fourth order without upwind constrained transport, upwind constrained transport at second order through `AsterX::use_uct`, and others); the refusals of second-order upwind constrained transport (`RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON`, `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS`) | The run stops at start-up or at runtime with the named `RESISTIVE-REFUSE-` tag |
 
-Two of the tests, shown below from the run in which the suite passed. The Balsara 1 figure adds one run from outside the suite:
+Two tests of the 1.0.1 suite, shown below from the run in which the 1.0.1 suite passed. The Balsara 1 figure adds one run from outside the suite:
 
 ![Balsara 1 shock tube at t = 0.4: B^y and density for conductivity 0 and for 1e2 to 1e8 at 400 cells, with an ideal run at 1600 cells as reference](Docs/figures/resistive-balsara1.png)
 
-*Balsara 1 shock tube.* B^y (left) and density (right) at t = 0.4 on 400 cells, for conductivity 0 and for 1e2 to 1e8. The dashed line is an ideal-MHD run on 1600 cells. At conductivity 0 no current flows, so the field does not act on the fluid. The B^y jump splits into two fronts that move at the speed of light and stand at x = ±0.4, and the density shows a shock tube without magnetic pressure. Between each light front and the nearest fluid wave the density is off its initial value by up to 0.025. At conductivity 1e2 resistivity broadens the waves; from 1e4 up the curves follow the ideal run, including the density wiggles between the contact and the slow shock. The conductivity-0 run was added for this figure: it uses the suite's Balsara 1 setup and the release code, but it is not an acceptance test, and nothing checks it.
+*Balsara 1 shock tube.* B^y (left) and density (right) at t = 0.4 on 400 cells, for conductivity 0 and for 1e2 to 1e8. The dashed line is an ideal-MHD run on 1600 cells. At conductivity 0 no current flows, so the field does not act on the fluid. The B^y jump splits into two fronts that move at the speed of light and stand at x = ±0.4, and the density shows a shock tube without magnetic pressure. Between each light front and the nearest fluid wave the density is off its initial value by up to 0.025. At conductivity 1e2 resistivity broadens the waves; from 1e4 up the curves follow the ideal run, including the density wiggles between the contact and the slow shock. The conductivity-0 run was added for this figure: it uses the suite's Balsara 1 setup and the 1.0.1 code, but it is not an acceptance test, and nothing checks it.
 
 ![Self-similar current sheet: B^y from the code against the erf solution of the diffusion limit at four times, conductivity 100, 400 cells](Docs/figures/resistive-current-sheet.png)
 
-*Self-similar current sheet.* B^y at conductivity 100 on 400 cells, at t = 1, 3.25, 5.5 and 10. Circles are the code (every 6th cell); lines are the erf solution of the diffusion limit (Bucciantini and Del Zanna 2013, on the "References" page). The suite gates this test on self-convergence, with a measured order of at least 1.9 on 400, 800 and 1600 cells; the comparison with erf is recorded only.
+*Self-similar current sheet.* B^y at conductivity 100 on 400 cells, at t = 1, 3.25, 5.5 and 10. Circles are the code (every 6th cell); lines are the erf solution of the diffusion limit (Bucciantini and Del Zanna 2013, on the "References" page). The 1.0.1 suite gated this test on self-convergence, with a measured order of at least 1.9 on 400, 800 and 1600 cells; the comparison with erf was recorded only. The 1.1.0 suite does not run this test.
 
 The suite's scripts and run records are not part of this release.
 
@@ -79,8 +88,9 @@ The suite's scripts and run records are not part of this release.
 
 | Repository | Address | Branch | Commit |
 |---|---|---|---|
-| AsterX | `https://github.com/tvh0021/AsterX` | `resistive/v1` | `d3d273095c948b18ed62f3179d96616b443b04ed` |
-| CarpetX | `https://github.com/tvh0021/CarpetX` | `resistive/v1` | `8038894375449618dec2cf4930cee2a91d91c20a` |
+| AsterX | `https://github.com/tvh0021/AsterX` | `resistive/v1` (tag `resistive/v1.1.0`) | `fe9d7afca953131a88450f780be09e0b581dfe8e` |
+| CarpetX | `https://github.com/tvh0021/CarpetX` | `resistive/v1` (tag `resistive/v1.1.0`) | `9433113c75a2c6ccda49de6788315ded85f49cb0` |
+| SpacetimeX | `https://github.com/tvh0021/SpacetimeX` | `resistive/next` (tag `resistive/v1.1.0`) | `00ca4279bee3a15b7e9a0865f3185ca2c79c87b6` |
 
 In your Cactus tree, fetch the branch into each checkout and check out the pinned commit:
 
@@ -88,19 +98,24 @@ In your Cactus tree, fetch the branch into each checkout and check out the pinne
 cd "$CACTUS/repos/AsterX"
 git remote add resistive https://github.com/tvh0021/AsterX
 git fetch resistive resistive/v1
-git checkout --detach d3d273095c948b18ed62f3179d96616b443b04ed
+git checkout --detach fe9d7afca953131a88450f780be09e0b581dfe8e
 
 cd "$CACTUS/repos/CarpetX"
 git remote add resistive https://github.com/tvh0021/CarpetX
 git fetch resistive resistive/v1
-git checkout --detach 8038894375449618dec2cf4930cee2a91d91c20a
+git checkout --detach 9433113c75a2c6ccda49de6788315ded85f49cb0
+
+cd "$CACTUS/repos/SpacetimeX"
+git remote add resistive https://github.com/tvh0021/SpacetimeX
+git fetch resistive resistive/next
+git checkout --detach 00ca4279bee3a15b7e9a0865f3185ca2c79c87b6
 ```
 
-A thornlist given to GetComponents downloads the upstream AsterX and CarpetX, which do not hold resistive mode. You can still use GetComponents to make the tree, but the checkout above is what puts the pinned code in place.
+A thornlist given to GetComponents downloads the upstream AsterX, CarpetX and SpacetimeX, which do not hold resistive mode or this port of Z4cow. You can still use GetComponents to make the tree, but the checkout above is what puts the pinned code in place.
 
 ## Build
 
-The mode is part of one Cactus executable built from both checkouts, with the usual `gmake` call, a thornlist and an option list. Three things differ from a stock build:
+The mode is part of one Cactus executable built from the checkouts above, with the usual `gmake` call, a thornlist and an option list. Three things differ from a stock build:
 
 - Add `-I<Cactus>/arrangements/CarpetX/CarpetX/src` to `CXXFLAGS` in the option list. Without it the compile stops with `schedule.hxx: No such file or directory`.
 - Name an AMReX install built with the same compiler in `AMREX_DIR`. Without one, `AMREX_DIR = BUILD` makes the thorn `ExternalLibraries/AMReX` build the AMReX release it carries; that route was not checked.
@@ -114,7 +129,7 @@ export F90="$FC"
 gmake <config> THORNLIST=<your thornlist> options=<your option list> PROMPT=no -j8
 ```
 
-- Checked: macOS on Apple silicon, Homebrew GCC 15.3.0, Open MPI 5.0.9, GNU Make 4.4.1. The build took about 10 to 12 minutes on 8 jobs.
+- Checked for 1.0.1: macOS on Apple silicon, Homebrew GCC 15.3.0, Open MPI 5.0.9, GNU Make 4.4.1. The build took about 10 to 12 minutes on 8 jobs. The steps were not re-checked for 1.1.0.
 - Not checked with these steps: Linux, clusters, clang, other GCC and Open MPI versions, ccache, a shorter thornlist. The acceptance suite's cluster builds used their own option lists ("Suite platforms" above).
 - Cactus reads the option list when it creates a configuration. After a failed build, remove `configs/<config>` before you build again.
 - The thornlist, the option list and the environment of the check are on the "Get the code and build" page.
@@ -144,7 +159,7 @@ echo "exit status: $?"
 - A refused setting stops the run with exit status 1 and a `RESISTIVE-REFUSE-` tag that names the setting.
 - The electric field is not in the default output. To write it, add `AsterX::Evec` to `CarpetX::out_tsv_vars`.
 - The "Convert an ideal parfile" and "Run a first problem" pages run the Balsara 1 shock tube both ways and show what to expect.
-- `AsterX/par/Balsara1_shocktube_xdir_resistive.par` is the resistive file of the "Run a first problem" page: the test file `AsterX/test/Balsara1_shocktube_xdir_ppm.par` with the two `AsterX` lines above added and its `ODESolvers::method` line changed from `RK4` to `IMEX32L`. The file is on the branch `resistive/v1` and at the tag, one commit above the pinned commit, which does not have it; at the pinned commit, make it from the test file in the same way.
+- `AsterX/par/Balsara1_shocktube_xdir_resistive.par` is the resistive file of the "Run a first problem" page: the test file `AsterX/test/Balsara1_shocktube_xdir_ppm.par` with the two `AsterX` lines above added and its `ODESolvers::method` line changed from `RK4` to `IMEX32L`.
 
 ## Known limits in brief
 
@@ -152,14 +167,16 @@ Read KNOWN-LIMITATIONS-resistive.md before you rely on a result. It gives eviden
 
 - One constant conductivity for the whole grid and the whole run.
 - Only the `IdealGas` equation of state and the `IMEX32L` and `IMEX42L` integrators. Other settings are refused at start-up.
-- Subcycling with more than one refinement level is refused.
-- At conductivity 1e6 the Balsara 1 shock tube does not reproduce the ideal result, because of how the resistive flux is built at cell faces. This was found after the release tests and v1.0.1 does not change it. Both runs approach the same solution as cells are added.
-- With 400 cells the published resistive Balsara 1 file (the documentation's first-run file) stops at iteration 527 on a non-finite flux value, while the suite's Balsara 1 setup in the figure above runs to t = 0.4 at 400 cells. An 800-cell resistive baseline run completed on a development build on a second machine. This was found after the release tests. The later diagnosis on the second machine traced it to a disturbance at the outer x boundary that grows only with resistivity on, through the linearly extrapolated corner ghost cells the file uses in x and y. In that diagnosis, setting the y and z boundaries to "neumann" avoided it; v1.0.1 has no code fix.
-- With `IMEX42L` in place of `IMEX32L`, the published resistive Balsara 1 file (50 cells, conductivity 1e6) stops at iteration 4 on a non-finite flux value, while with `IMEX32L` it runs to the end. On a second machine a magnetized star at conductivity 1e6 also stopped with `IMEX42L`. The acceptance suite runs `IMEX42L` only on smooth problems, at conductivities up to 5.6e6. This was found after the release tests; use `IMEX32L` at high conductivity.
+- Refined runs without subcycling must set `CarpetX::do_reflux = no` and `AsterX::restrict_fluxes = yes` (refused otherwise); `CarpetX::restrict_during_sync = no` prints a warning. Subcycling with more than one refinement level is refused.
+- The suite's two excision tests are short: 20 steps with a uniform electric field on a flat metric, and 10 steps on a two-level Schwarzschild box. Long-time behaviour of resistive runs with excision on Kerr-Schild data is not covered by the suite, and no test measures the electric field in excised cells when `Con2PrimFactory::vwlim_BH` is positive on a curved metric.
+- At conductivity 1e6 the Balsara 1 shock tube does not reproduce the ideal result, because of how the resistive flux is built at cell faces. Both runs approach the same solution as cells are added.
+- With 400 cells the published resistive Balsara 1 file stops at iteration 527 on a non-finite flux value, while the suite's Balsara 1 setup in the figure above runs to t = 0.4 at 400 cells. A diagnosis after the 1.0.1 release tests traced it to a disturbance at the outer x boundary that grows only with resistivity on, through the linearly extrapolated corner ghost cells the file uses in x and y. Setting the y and z boundaries to `"neumann"` avoided it. 1.1.0 has no code fix.
+- With `IMEX42L`, in cold-atmosphere cells where a stage has no admissible solution, 1.1.0 takes the closed-form electric field at the velocity the solve starts from and counts the cell as flagged in `RESISTIVE-COUNTERS`.
 - In a magnetized torus around a spinning black hole at conductivity 1e6, run with the magnetization cap on, one cell on the polar axis failed the resistive recovery on 8 consecutive steps after about 3280 steps, and the default action stopped the run.
+- Fourth-order `use_ho_fv = yes` with excision was not run.
 - The documentation runs did not cover mesh refinement, restarts, the fourth-order option or `IMEX42L`.
-- The magnetization cap was used only in the black-hole torus runs; the acceptance suite runs with it off.
-- Not in v1.0.1: multi-GPU runs, and work to show fourth-order convergence of the fourth-order option in space and time together. The acceptance suite measured an order of at least 3.9 in space alone, on smooth one- and two-dimensional test problems.
+- The acceptance suite runs with the magnetization cap off.
+- Not in 1.1.0: multi-GPU runs, and work to show fourth-order convergence of the fourth-order option in space and time together. The acceptance suite measured an order of at least 3.9 in space alone, on smooth one- and two-dimensional test problems.
 
 ## Magnetization cap
 
@@ -175,11 +192,11 @@ Two optional ceilings act in the resistive end-of-step repair. `AsterX::resistiv
 
 ## Licence
 
-AsterX and CarpetX are licensed under the GNU Lesser General Public License, version 3, except where a thorn's README says otherwise. Each repository carries the licence text in `LICENSE.md` at its root.
+AsterX, CarpetX and the SpacetimeX fork are licensed under the GNU Lesser General Public License, version 3, except where a thorn's README says otherwise. The README of the Z4cow thorn in SpacetimeX lists the GNU General Public License, version 2. Each repository carries the licence text in `LICENSE.md` at its root.
 
 ## How to cite
 
-- Resistive mode: T. Ha, "AsterX resistive mode", version 1.0.1 (2026), https://github.com/tvh0021/AsterX, tag `resistive/v1.0.1`. Cite it together with the AsterX paper below.
+- Resistive mode: T. Ha, "AsterX resistive mode", version 1.1.0 (2026), https://github.com/tvh0021/AsterX, tag `resistive/v1.1.0`. Cite it together with the AsterX paper below.
 - AsterX: J. V. Kalinani, L. Ji, L. Ennoggi, F. G. Lopez Armengol, L. Timotheo Sanches, B.-J. Tsao, S. R. Brandt, M. Campanelli, R. Ciolfi, B. Giacomazzo, R. Haas, E. Schnetter, Y. Zlochower, "AsterX: a new open-source GPU-accelerated GRMHD code for dynamical spacetimes", Classical and Quantum Gravity 42, 025016 (2025), doi:10.1088/1361-6382/ad9c11, arXiv:2406.11669.
 
 Other papers cited in the documentation include Ji et al. 2025 (subcycling in CarpetX), Shankar et al. 2023 (GRaM-X) and Cheong et al. 2022 (constrained transport). The full list is on the "References" page.
