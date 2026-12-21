@@ -235,6 +235,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // S19 (gpu4 D2, ledger K014(9)): hofv_source_quadrature = "pointwise" adds the
     // laplace_3d/24 product correction to the HOFV S_glm below; "product" keeps v1.
     const bool glm_pw = evolved && ho && CCTK_EQUALS(hofv_source_quadrature, "pointwise");
+    const bool mi4 = metric_interp_order == 4; // S12 (gpu4 E1)
     using GFc = GF3D2<const CCTK_REAL>;
     const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                       : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
@@ -291,8 +292,12 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 Spsi = 0;
               } else {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
-                const smat<CCTK_REAL, 3> K_lo(
-                    [&](int a, int b) ARITH_INLINE { return calc_avg_v2c(gf_K(a, b), q); });
+                // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
+                const smat<CCTK_REAL, 3> K_lo =
+                    mi4 ? calc_smat_v2c<4>(gf_K, q)
+                        : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {
+                            return calc_avg_v2c(gf_K(a, b), q);
+                          });
                 Spsi = explicit_source_psiE(mq, E, Q, gf_psi(J), dalp, K_lo, kappa_E);
               }
             }

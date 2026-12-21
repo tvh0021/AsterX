@@ -98,6 +98,14 @@ CCTK_REAL Tt_i_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
   Tt_x_pv, Tt_y_pv, Tt_z_pv 
 } "Point values of T^t_i used for source term"
 
+# gpu4 E1 (S6): cell-centred scratch for hofv_source_quadrature = "pointwise", written
+# and read by AsterX_SourceTerms only (pointwise source density alpha sqrt(gamma) s at
+# every cell, then its cell average on the interior). Storage only in that mode.
+CCTK_REAL hofv_src_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no" restrict="no"'
+{
+  src_tau_pv, src_momx_pv, src_momy_pv, src_momz_pv
+} "Pointwise geometric source density of tau and mom (gpu4 E1)"
+
 # DEnt is the conserved "evolved" entropy.
 # The corresponding primitive is stored in HydroBaseX::entropy.
 # However, note that this gf stores the "evolved" entropy which is 

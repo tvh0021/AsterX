@@ -9,6 +9,9 @@ STORAGE: Psi[timelevels]
 STORAGE: rhs_vector Avec_x_rhs Avec_y_rhs Avec_z_rhs Psi_rhs
 STORAGE: Tt_i_pv
 STORAGE: Tmunu_src_pv
+if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
+  STORAGE: hofv_src_pv
+}
 STORAGE: flux_x flux_y flux_z
 
 # Nodal gauge register. Storage is unconditional: ODESolvers dereferences
@@ -1817,17 +1820,34 @@ SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
   } "Calculate the total (fluid and electromagnetic) stress-energy for the source terms"
 }
 
-SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
-{
-  LANG: C
-  READS: ADMBaseX::metric(everywhere)
-  READS: ADMBaseX::lapse(everywhere)
-  READS: ADMBaseX::shift(everywhere)
-  READS: ADMBaseX::curv(everywhere)
-  READS: LOflag(everywhere)
-  READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
-  WRITES: rhs_vector(interior)
-} "Calculate the source terms and compute the RHS of the hydro equations"
+if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
+  # gpu4 E1 (S6): pointwise source density into hofv_src_pv everywhere, then its cell
+  # average on the interior.
+  SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: ADMBaseX::curv(everywhere)
+    READS: LOflag(everywhere)
+    READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
+    WRITES: hofv_src_pv(everywhere)
+    WRITES: rhs_vector(interior)
+  } "Calculate the source terms and compute the RHS of the hydro equations"
+} else {
+  SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::lapse(everywhere)
+    READS: ADMBaseX::shift(everywhere)
+    READS: ADMBaseX::curv(everywhere)
+    READS: LOflag(everywhere)
+    READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
+    WRITES: rhs_vector(interior)
+  } "Calculate the source terms and compute the RHS of the hydro equations"
+}
 
 if(update_tmunu && !use_resistive){
   SCHEDULE AsterX_Tmunu IN TmunuBaseX_AddToTmunu

@@ -223,32 +223,29 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
 // gpu4 phase A0 scaffold: the parameters exist with v1 defaults and no behaviour, so a
 // non-default value is refused rather than silently ignored (hofv_ghost_faceB_pv is
 // implemented by phase B2, resistive_stage_diag by phase D1 and
-// hofv_ghost_conversion by phase C2, and none is refused any more). Applies whether or not
+// hofv_ghost_conversion by phase C2, metric_interp_order and hofv_source_quadrature by
+// phase E1, and none is refused any more at its implemented values). Applies whether or not
 // use_resistive is set.
 extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
-  if (metric_interp_order != 2)
-    CCTK_VPARAMWARN("metric_interp_order = %d: not yet implemented (gpu4 phase E1)",
-                    int(metric_interp_order));
-  // "pointwise" has two parts: S19 (gpu4 D2, implemented: the HOFV evolved-charge GLM source
-  // in rhs.cxx gets the laplace_3d/24 product correction) and S6 (gpu4 E1, not implemented:
-  // the hydro source quadrature in source.cxx). It is accepted only where S19 acts (resistive,
-  // evolved charge, use_ho_fv), with a warning that S6 is still the product form.
-  if (!CCTK_EQUALS(hofv_source_quadrature, "product")) {
-    if (use_resistive && use_ho_fv && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-      CCTK_VWARN(CCTK_WARN_ALERT,
-                 "RESISTIVE-WARN-QUADRATURE-PARTIAL: hofv_source_quadrature = \"%s\" "
-                 "corrects the evolved-charge GLM source only (S19); the hydro source "
-                 "quadrature (S6, gpu4 phase E1) is still the product form",
-                 hofv_source_quadrature);
-    else
-      CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\": implemented only for "
-                      "use_resistive with use_ho_fv and resistive_charge_mode = "
-                      "\"evolved\" (S19, gpu4 phase D2); S6 is not yet implemented "
-                      "(gpu4 phase E1)",
-                      hofv_source_quadrature);
-  }
+  // gpu4 E1: metric_interp_order = 4 is implemented in the source terms (S3 in
+  // source.cxx and source_body.inc, S7 as the fully 4th-order v2c gradient, S12 in
+  // rhs.cxx); the flux, prim2con, rhs and resistive call sites stay 2nd order until
+  // phase E2, so it is accepted with a warning.
+  if (metric_interp_order == 4)
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 acts on the "
+               "source terms only (gpu4 E1: S3 source.cxx, S7, S12); the flux, "
+               "prim2con, rhs and resistive metric call sites are still 2nd order "
+               "(gpu4 phase E2)");
+  // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
+  // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
+  // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.
+  if (!CCTK_EQUALS(hofv_source_quadrature, "product") && !use_ho_fv)
+    CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\" requires use_ho_fv = yes "
+                    "(it is the HOFV cell-average quadrature of the source terms)",
+                    hofv_source_quadrature);
 }
 
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
