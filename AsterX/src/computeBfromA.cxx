@@ -19,6 +19,75 @@ using namespace Loop;
 using namespace Arith;
 using namespace AsterUtils;
 
+namespace {
+// gpu4 S1 (hofv_ghost_faceB_pv). Periodic directions, as CarpetX sets them
+// (driver.cxx: periodic && periodic_<d>). CarpetX sets cctk_bbox on periodic
+// faces too, so loop_bnd also visits periodic ghosts; S1 leaves the points
+// that are ghosts only across periodic faces to AsterX_CommIndicator and
+// AsterX_DecdBstagIter, as in v1.
+vect<bool, dim> faceB_periodic_dirs() {
+  static const char *const names[dim] = {"periodic_x", "periodic_y",
+                                         "periodic_z"};
+  int type;
+  const bool periodic = *static_cast<const CCTK_INT *>(
+      CCTK_ParameterGet("periodic", "CarpetX", &type));
+  vect<bool, dim> per;
+  for (int d = 0; d < dim; ++d)
+    per[d] = periodic && *static_cast<const CCTK_INT *>(
+                             CCTK_ParameterGet(names[d], "CarpetX", &type));
+  return per;
+}
+
+// True if p lies in the ghosts of at least one non-periodic outer face.
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+faceB_physical_ghost(const PointDesc &p, const vect<bool, dim> &per) {
+  for (int d = 0; d < dim; ++d)
+    if (p.NI[d] != 0 && !per[d])
+      return true;
+  return false;
+}
+
+// gpu4 S1: point value of face-B component dir at an outer ghost in the
+// outermost layer of a transverse (cell-centred) direction, where the centred
+// transverse Laplacian leaves the array. That direction uses the one-sided
+// second difference 2f0 - 5f1 + 4f2 - f3 (O(h^2) in f'', so O(h^4) in the
+// correction). Returns false, leaving the value alone, if p is not outermost in
+// any transverse direction, or is outermost in a direction without an outer
+// boundary (sync fills it). Port of W7 fix-v2 (.scratch/rv1/w7-outer).
+template <int dir>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+faceB_pv_outermost(const GF3D2<const CCTK_REAL> &gf,
+                   const GF3D2<const CCTK_REAL> &gf_fa,
+                   const GF3D2<const CCTK_REAL> &gf_am, const PointDesc &p,
+                   const vect<int, dim> &lsh, CCTK_REAL &result) {
+  constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
+  bool outermost = false;
+  CCTK_REAL lap = 0;
+  for (int d = 0; d < dim; ++d) {
+    if (d == dir)
+      continue;
+    // Cell-centred in d: indices 0 .. lsh[d] - 2
+    const bool at_edge = p.I[d] == 0 || p.I[d] == lsh[d] - 2;
+    if (at_edge) {
+      if (p.NI[d] == 0)
+        return false;
+      outermost = true;
+      const int s = p.NI[d] < 0 ? 1 : -1;
+      const vect<int, dim> I1 = p.I + s * p.DI[d];
+      const vect<int, dim> I2 = I1 + s * p.DI[d];
+      const vect<int, dim> I3 = I2 + s * p.DI[d];
+      lap += 2 * gf(p.I) - 5 * gf(I1) + 4 * gf(I2) - gf(I3);
+    } else {
+      lap += gf(p.I - p.DI[d]) - 2 * gf(p.I) + gf(p.I + p.DI[d]);
+    }
+  }
+  if (!outermost)
+    return false;
+  result = gf_fa(p.I) - gf_am(p.I) * one_over_24 * lap;
+  return true;
+}
+} // namespace
+
 template <int dir> void InitFaceAvgB(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_InitFaceAvgB;
   DECLARE_CCTK_PARAMETERS;
@@ -156,6 +225,28 @@ template <int dir> void SetStagIndicator(CCTK_ARGUMENTS) {
           amin_zface(p.I) = 1.0;
         }
       });
+
+  // gpu4 S1: also mark the physical outer ghosts, as the fluid and E point-
+  // value solves do. Unmarked, they keep the face average, an O(h^2) point
+  // error that the reconstruction and the upwind-CT jumps read next to the
+  // boundary (W7 REPORT sections 3, 8). Inter-process and periodic ghosts are
+  // set by AsterX_CommIndicator.
+  if (hofv_ghost_faceB_pv) {
+    const vect<bool, dim> per = faceB_periodic_dirs();
+    grid.loop_bnd_device<face_centred[0], face_centred[1], face_centred[2]>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          if (!faceB_physical_ghost(p, per))
+            return;
+          if (dir == 0) {
+            amin_xface(p.I) = 1.0;
+          } else if (dir == 1) {
+            amin_yface(p.I) = 1.0;
+          } else if (dir == 2) {
+            amin_zface(p.I) = 1.0;
+          }
+        });
+  }
 }
 
 template <int dir> void SetdBstagnMinus1(CCTK_ARGUMENTS) {
@@ -231,6 +322,34 @@ template <int dir> void ComputeStaggeredPointValB(CCTK_ARGUMENTS) {
                                                  laplace_perp<2>(amax_zface, p);
         }
       });
+
+  // gpu4 S1: physical outer ghosts in the outermost layer of a transverse
+  // direction, which the loop above leaves as face averages. With these, all
+  // ghost layers of every face-B component hold point values.
+  if (hofv_ghost_faceB_pv) {
+    const vect<bool, dim> per = faceB_periodic_dirs();
+    const vect<int, dim> lsh = grid.lsh;
+    grid.loop_bnd_device<face_centred[0], face_centred[1], face_centred[2]>(
+        grid.nghostzones,
+        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+          if (!faceB_physical_ghost(p, per))
+            return;
+          CCTK_REAL v;
+          if (dir == 0) {
+            if (faceB_pv_outermost<dir>(amax_xface, dBx_stag_fa, amin_xface, p,
+                                        lsh, v))
+              dBx_stag(p.I) = v;
+          } else if (dir == 1) {
+            if (faceB_pv_outermost<dir>(amax_yface, dBy_stag_fa, amin_yface, p,
+                                        lsh, v))
+              dBy_stag(p.I) = v;
+          } else if (dir == 2) {
+            if (faceB_pv_outermost<dir>(amax_zface, dBz_stag_fa, amin_zface, p,
+                                        lsh, v))
+              dBz_stag(p.I) = v;
+          }
+        });
+  }
 }
 
 extern "C" void AsterX_InitFaceAvgB(CCTK_ARGUMENTS) {

@@ -248,7 +248,7 @@ BOOLEAN resistive_stage_diag "gpu4 C1/D1: reduce the maximum stage-base excursio
 {
 } no
 
-BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B on interior faces, then sync (not yet implemented, refused)" STEERABLE=never
+BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B also at physical outer ghosts, all ghost layers (one-sided transverse Laplacian in the outermost layer)" STEERABLE=never
 {
 } no
 
