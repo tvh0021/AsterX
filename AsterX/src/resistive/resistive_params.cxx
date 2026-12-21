@@ -226,14 +226,12 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
 
 // gpu4 phase A0 scaffold: the parameters exist with v1 defaults and no behaviour, so a
 // non-default value is refused rather than silently ignored (hofv_ghost_faceB_pv is
-// implemented by phase B2 and no longer refused). Applies whether or not
+// implemented by phase B2 and resistive_stage_diag by phase D1, and neither is
+// refused any more). Applies whether or not
 // use_resistive is set.
 extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
-  if (resistive_stage_diag)
-    CCTK_PARAMWARN("resistive_stage_diag = yes: not yet implemented (gpu4 phase "
-                   "C1/D1)");
   if (!CCTK_EQUALS(hofv_ghost_conversion, "local"))
     CCTK_VPARAMWARN("hofv_ghost_conversion = \"%s\": not yet implemented (gpu4 "
                     "phase C2)",

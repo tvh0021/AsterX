@@ -244,7 +244,7 @@ BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): r
 # ----- gpu4 phase A0 scaffold. Declared with v1 defaults and no behaviour behind them;
 # AsterX_CheckGpu4Params refuses every non-default value until the named phase lands.
 
-BOOLEAN resistive_stage_diag "gpu4 C1/D1: reduce the maximum stage-base excursion |E_base - E_ohm| / max(|E|, |B|) per step (not yet implemented, refused)" STEERABLE=never
+BOOLEAN resistive_stage_diag "gpu4 D1: before each implicit solve, reduce and print (RESISTIVE-STAGEDIAG) the maximum stage-base excursion |E + v x B| (per cell relative to max(|E|, |B|), absolute, and the field scale), the fixed-E pre-check outcomes and the stage-base recovery outcomes" STEERABLE=never
 {
 } no
 

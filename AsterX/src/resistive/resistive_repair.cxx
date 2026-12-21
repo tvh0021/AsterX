@@ -93,7 +93,9 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // tests only); a failed cell takes the graded atmosphere with E and B kept, with no
 // further recovery. All interior cells then reset DEnt = D * entropy (step 4).
 // A below-cut cell is reset without counting toward the fail streak (an exception to the fail-streak rule:
-// vacuum cells would trip the limit); only stage-0 flags and failed recoveries count.
+// vacuum cells would trip the limit); only flags of the first implicit stage and failed
+// recoveries count. The first implicit stage is stage 0 for IMEX32L and IMEX42L (the v1
+// rule, unchanged) and stage 1 for ARK436L2SA, whose explicit stage 0 never flags (gpu4 D1).
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairCells;
   DECLARE_CCTK_PARAMETERS;
@@ -101,6 +103,11 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   CCTK_REAL *const a = acc();
   const int mode = cur_mode;
   const CCTK_REAL limit = resistive_fail_streak_limit;
+  int first_imp = 0;
+  for (const int ns = ODESolvers_IMEXNumStages();
+       first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
+    ++first_imp;
+  const int streak_bit = 1 << first_imp;
   if (CCTK_EQUALS(resistive_fail_streak_action, "relax_E_to_ohm"))
     CCTK_ERROR("RESISTIVE-NOT-IMPLEMENTED: resistive_fail_streak_action = \"relax_E_to_ohm\" (v1.1)");
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
@@ -327,7 +334,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         if (mode != m_final)
           return;
         CCTK_REAL st = resistive_fail_streak(p.I);
-        st = ((sflag & 1) || rfail) ? st + 1 : 0;
+        st = ((sflag & streak_bit) || rfail) ? st + 1 : 0;
         if (st >= limit) {
           atomics::Max(a + k_streak, st);
           atomics::Add(a + k_nlimit, CCTK_REAL(1));

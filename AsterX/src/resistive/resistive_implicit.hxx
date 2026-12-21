@@ -312,7 +312,8 @@ implicit_stage_solve(const metric3 &m, const stage_base &base, CCTK_REAL K,
   return stage_solve(m, pb, ip, seed, eos);
 }
 
-// (c8) IMEX42L stage-0 source of the densitized field: -alpha s sigma W r.
+// (c8) source of the densitized field at a stage with a_imp[m][m] = 0 (the first,
+// explicit stage of IMEX42L and ARK436L2SA): -alpha s sigma W r.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
 implicit_rhs_E(const metric3 &m, const vec<CCTK_REAL, 3> &v, CCTK_REAL W,
                CCTK_REAL sigma, const em_state &em) {
