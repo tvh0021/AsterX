@@ -8,8 +8,9 @@
 // each direction that leaves the array the one-sided second difference
 // 2 f0 - 5 f1 + 4 f2 - f3, which equals h^2 f'' + O(h^4) h^2, so the
 // correction stays O(h^4). Directions that stay inside the array use the
-// centred second difference. Points that are outermost across an inter-process
-// or periodic face are left to v1 (copy, then the group sync overwrites them).
+// centred second difference. Points outside every physical outer ghost zone
+// that are outermost across an inter-process or periodic face are left to v1
+// (copy, then the group sync overwrites them).
 
 #include <loop_device.hxx>
 
@@ -38,21 +39,27 @@ inline vect<bool, dim> periodic_dirs() {
 }
 
 // Describes the stencil of a cell-centred point p in the outermost layer.
-// side[d] = 0: centred in d. side[d] = +-1: p is outermost in d at a physical
-// outer face, and the interior lies in direction side[d]. Returns false if p
-// is outermost in no direction, or outermost in a direction without a
-// physical outer face (the caller then keeps the v1 copy).
+// side[d] = 0: centred in d. side[d] = +-1: p is outermost in d, and the
+// interior lies in direction side[d]. Returns false if p is outermost in no
+// direction, or lies in no physical outer ghost zone (the caller then keeps
+// the v1 copy, which the group sync overwrites). A point in a physical outer
+// ghost zone is never reached by a sync, not even where it is outermost across
+// an inter-process or periodic face, so there every outermost direction is
+// one-sided.
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 outer_stencil(const PointDesc &p, const vect<int, dim> &lsh,
               const vect<bool, dim> &per, vect<int, dim> &side) {
+  bool phys = false;
+  for (int d = 0; d < dim; ++d)
+    phys = phys || (p.NI[d] != 0 && !per[d]);
+  if (!phys)
+    return false;
   bool any = false;
   for (int d = 0; d < dim; ++d) {
     // Cell-centred in d: indices 0 .. lsh[d] - 2
     const bool at_edge = p.I[d] == 0 || p.I[d] == lsh[d] - 2;
     if (at_edge) {
-      if (p.NI[d] == 0 || per[d])
-        return false;
-      side[d] = p.NI[d] < 0 ? 1 : -1;
+      side[d] = p.I[d] == 0 ? 1 : -1;
       any = true;
     } else {
       side[d] = 0;
