@@ -252,10 +252,10 @@ BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B also at physic
 {
 } no
 
-KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): ghost treatment of the PV <-> cell-average conversion (not yet implemented, refused unless local)" STEERABLE=never
+KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): treatment of the PV <-> cell-average conversion in the outermost layer at physical outer boundaries" STEERABLE=never
 {
-  "local" :: "v1: convert where the stencil fits, copy elsewhere"
-  "sync" :: "gpu4 C2: convert where the stencil fits, then sync (not yet implemented)"
+  "local" :: "v1: convert where the stencil fits, copy (second order) elsewhere"
+  "onesided" :: "gpu4 C2: in the outermost layer at physical outer faces use the one-sided second difference 2f0 - 5f1 + 4f2 - f3 in the direction that leaves the array (fourth order); inter-process and periodic ghosts stay as in v1 (copy, then sync)"
 } "local"
 
 CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S12): order of the metric interpolation to cells, faces and edges (not yet implemented, refused unless 2)" STEERABLE=never

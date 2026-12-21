@@ -5,6 +5,7 @@
 #include <cctk_Parameters.h>
 
 #include "aster_utils.hxx"
+#include "hofv_ghost.hxx"
 #include "prim2con.hxx"
 #include "setup_eos.hxx"
 
@@ -78,9 +79,41 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
         }
       });
 
+  // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p)
           CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            vect<int, dim> side;
+            if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+              // Same cases as the loop above, with the one-sided stencil
+              if ((con2prim_flag(p.I) >= 6) &&
+                  ((LOflag(p.I) > 0.0) && shock_pv_fallback)) {
+                dens(p.I) = dens_pv(p.I);
+                momx(p.I) = momx_pv(p.I);
+                momy(p.I) = momy_pv(p.I);
+                momz(p.I) = momz_pv(p.I);
+                tau(p.I) = tau_pv(p.I);
+                DYe(p.I) = DYe_pv(p.I);
+                DEnt(p.I) = DEnt_pv(p.I);
+              } else if (HofvGhost::outer_flagged(con2prim_flag, p, side, 6) ||
+                         (cctk_iteration == 0)) {
+                const bool thetac =
+                    ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+                const CCTK_REAL c = thetac * one_over_24;
+                dens(p.I) = dens_pv(p.I) + c * HofvGhost::outer_laplace(dens_pv, p, side);
+                momx(p.I) = momx_pv(p.I) + c * HofvGhost::outer_laplace(momx_pv, p, side);
+                momy(p.I) = momy_pv(p.I) + c * HofvGhost::outer_laplace(momy_pv, p, side);
+                momz(p.I) = momz_pv(p.I) + c * HofvGhost::outer_laplace(momz_pv, p, side);
+                tau(p.I) = tau_pv(p.I) + c * HofvGhost::outer_laplace(tau_pv, p, side);
+                DYe(p.I) = DYe_pv(p.I) + c * HofvGhost::outer_laplace(DYe_pv, p, side);
+                DEnt(p.I) = DEnt_pv(p.I) + c * HofvGhost::outer_laplace(DEnt_pv, p, side);
+              }
+              // else: the average is unchanged, as in the loop above
+              return;
+            }
             // Use 2nd order accurate conversion
             // at boundary
             dens(p.I) = dens_pv(p.I);
@@ -123,9 +156,26 @@ extern "C" void AsterX_SetCellAverage_Initial(CCTK_ARGUMENTS) {
             DEnt_pv(p.I) + thetac * one_over_24 * laplace_3d(DEnt_pv, p);
       });
 
+  // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(
       grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        vect<int, dim> side;
+        if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+          const bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+          const CCTK_REAL c = thetac * one_over_24;
+          dens(p.I) = dens_pv(p.I) + c * HofvGhost::outer_laplace(dens_pv, p, side);
+          momx(p.I) = momx_pv(p.I) + c * HofvGhost::outer_laplace(momx_pv, p, side);
+          momy(p.I) = momy_pv(p.I) + c * HofvGhost::outer_laplace(momy_pv, p, side);
+          momz(p.I) = momz_pv(p.I) + c * HofvGhost::outer_laplace(momz_pv, p, side);
+          tau(p.I) = tau_pv(p.I) + c * HofvGhost::outer_laplace(tau_pv, p, side);
+          DYe(p.I) = DYe_pv(p.I) + c * HofvGhost::outer_laplace(DYe_pv, p, side);
+          DEnt(p.I) = DEnt_pv(p.I) + c * HofvGhost::outer_laplace(DEnt_pv, p, side);
+          return;
+        }
         dens(p.I) = dens_pv(p.I);
         momx(p.I) = momx_pv(p.I);
         momy(p.I) = momy_pv(p.I);
@@ -247,9 +297,26 @@ extern "C" void AsterX_SetPointValues(CCTK_ARGUMENTS) {
             DEnt(p.I) - thetac * one_over_24 * laplace_3d(DEntrhs, p);
       });
 
+  // gpu4 C2: one-sided deconvolution at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p)
           CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            vect<int, dim> side;
+            if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+              const bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+              const CCTK_REAL c = thetac * one_over_24;
+              dens_pv(p.I) = dens(p.I) - c * HofvGhost::outer_laplace(densrhs, p, side);
+              momx_pv(p.I) = momx(p.I) - c * HofvGhost::outer_laplace(momxrhs, p, side);
+              momy_pv(p.I) = momy(p.I) - c * HofvGhost::outer_laplace(momyrhs, p, side);
+              momz_pv(p.I) = momz(p.I) - c * HofvGhost::outer_laplace(momzrhs, p, side);
+              tau_pv(p.I) = tau(p.I) - c * HofvGhost::outer_laplace(taurhs, p, side);
+              DYe_pv(p.I) = DYe(p.I) - c * HofvGhost::outer_laplace(DYe_rhs, p, side);
+              DEnt_pv(p.I) = DEnt(p.I) - c * HofvGhost::outer_laplace(DEntrhs, p, side);
+              return;
+            }
             // Use 2nd order accurate conversion at boundary
             dens_pv(p.I) = dens(p.I);
             momx_pv(p.I) = momx(p.I);

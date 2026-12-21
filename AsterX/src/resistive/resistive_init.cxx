@@ -8,6 +8,7 @@
 
 #include <loop_device.hxx>
 
+#include "../hofv_ghost.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
 
@@ -107,7 +108,8 @@ extern "C" void AsterX_Resistive_SetPVnMinus1(CCTK_ARGUMENTS) {
 }
 
 // (e2): one pass of the PV solve for dEvec (evolved: also Qcons, psi_E),
-// pv = avg - theta_c L(scratch)/24, second order at the outer boundary.
+// pv = avg - theta_c L(scratch)/24, second order at the outer boundary unless
+// hofv_ghost_conversion = "onesided" (gpu4 C2).
 extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPointValues;
   DECLARE_CCTK_PARAMETERS;
@@ -123,8 +125,20 @@ extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
         for (int d = 0; d < n; ++d)
           pv(d)(p.I) = avg(d)(p.I) - thetac * one_over_24 * AsterUtils::laplace_3d(scr(d), p);
       });
+  // gpu4 C2: one-sided deconvolution at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(
       grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        vect<int, dim> side;
+        if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+          const bool thetac = LOflag(p.I) == 0.0 || !fb;
+          for (int d = 0; d < n; ++d)
+            pv(d)(p.I) = avg(d)(p.I) -
+                         thetac * one_over_24 * HofvGhost::outer_laplace(scr(d), p, side);
+          return;
+        }
         for (int d = 0; d < n; ++d)
           pv(d)(p.I) = avg(d)(p.I);
       });
