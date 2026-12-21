@@ -107,12 +107,8 @@ void check_refusals(const bool startup) {
       !CCTK_IsFunctionAliased("ODESolvers_IMEXImplicitDiagonal"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: the ODESolvers tableau-fact functions "
                 "(ODESolvers_IMEX*) are not provided");
-  // The GLM bound of ARK436L2SA is not derived yet (D2). Until its entry exists in the
-  // table of AsterX_Resistive_CheckMeshBounds, evolved charge is refused with it.
-  if (CCTK_EQUALS(method, "ARK436L2SA") && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-    CCTK_VERROR("RESISTIVE-REFUSE-GLM-TABLE: resistive_charge_mode = \"evolved\" with "
-                "ODESolvers::method = \"ARK436L2SA\"; its GLM bound is not derived "
-                "(gpu4 phase D2)");
+  // Evolved charge with ARK436L2SA: its GLM bound is in the table of
+  // AsterX_Resistive_CheckMeshBounds (gpu4 phase D2), so it is no longer refused here.
   if (!std::isfinite(conductivity_sigma))
     CCTK_VERROR("RESISTIVE-REFUSE-SIGMA-NONFINITE: conductivity_sigma = %.17g",
                 double(conductivity_sigma));
@@ -239,10 +235,24 @@ extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   if (metric_interp_order != 2)
     CCTK_VPARAMWARN("metric_interp_order = %d: not yet implemented (gpu4 phase E1)",
                     int(metric_interp_order));
-  if (!CCTK_EQUALS(hofv_source_quadrature, "product"))
-    CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\": not yet implemented (gpu4 "
-                    "phase E1)",
-                    hofv_source_quadrature);
+  // "pointwise" has two parts: S19 (gpu4 D2, implemented: the HOFV evolved-charge GLM source
+  // in rhs.cxx gets the laplace_3d/24 product correction) and S6 (gpu4 E1, not implemented:
+  // the hydro source quadrature in source.cxx). It is accepted only where S19 acts (resistive,
+  // evolved charge, use_ho_fv), with a warning that S6 is still the product form.
+  if (!CCTK_EQUALS(hofv_source_quadrature, "product")) {
+    if (use_resistive && use_ho_fv && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+      CCTK_VWARN(CCTK_WARN_ALERT,
+                 "RESISTIVE-WARN-QUADRATURE-PARTIAL: hofv_source_quadrature = \"%s\" "
+                 "corrects the evolved-charge GLM source only (S19); the hydro source "
+                 "quadrature (S6, gpu4 phase E1) is still the product form",
+                 hofv_source_quadrature);
+    else
+      CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\": implemented only for "
+                      "use_resistive with use_ho_fv and resistive_charge_mode = "
+                      "\"evolved\" (S19, gpu4 phase D2); S6 is not yet implemented "
+                      "(gpu4 phase E1)",
+                      hofv_source_quadrature);
+  }
 }
 
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
@@ -292,8 +302,8 @@ extern "C" void AsterX_CheckResistiveRuntimeParams(CCTK_ARGUMENTS) {
 
 // dt sum_k (|beta^k| + alpha sqrt(gamma^kk)) / dx^k per level,
 // MPI_MAX, reported and never refused. For the evolved charge, refuse
-// max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L) or 2.75 (IMEX42L), warn above 1.70
-// or 1.95; no entry for ARK436L2SA yet (evolved charge is refused with it, D2). Runs the
+// max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L), 2.75 (IMEX42L) or 4.20 (ARK436L2SA),
+// warn above 1.70, 1.95 or 3.40 (ARK436L2SA by the same procedure, gpu4 D2). Runs the
 // full check once at CCTK_POSTSTEP (end of Initialise) and at every later CCTK_POSTREGRID;
 // when resistive_charge_mode = "evolved", also logs per-step max and min of
 // alpha (K + kappa_E) dt on every subsequent CCTK_POSTSTEP (observe only).
@@ -327,6 +337,14 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
   } else if (CCTK_EQUALS(tab, "IMEX32L")) {
     glm_refuse = 2.50;
     glm_warn = 1.70;
+  } else if (CCTK_EQUALS(tab, "ARK436L2SA")) {
+    // gpu4 D2, D34/D35 procedure (.scratch/gpu4/runs/d2/glm_bound.py): the explicit
+    // stability polynomial R(z) = 1 + z + z^2/2 + z^3/6 + z^4/24 + c5 z^5 + c6 z^6
+    // (c5 = 0.0074074, c6 = 0.0008) has the negative-real endpoint 4.234498; the flat
+    // first-order Godunov GLM boundary at sum C_k = 0.40 is 4.234498 - 0.80 = 3.434498.
+    // Both floored to a multiple of 0.05, as 2.50/2.75 and 1.70/1.95 are.
+    glm_refuse = 4.20;
+    glm_warn = 3.40;
   } else if (evolved) {
     CCTK_VERROR("RESISTIVE-REFUSE-GLM-TABLE: no GLM bound for ODESolvers::method = \"%s\"", tab);
   }

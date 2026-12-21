@@ -232,6 +232,9 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Psi_E from Qcons_pv, psi_E_pv; calc_fd4_v2c_3d), then A_d; S_glm uses the masked face
     // metric and the point psi_E with no A_d.
     const bool ho = use_ho_fv, fb = shock_pv_fallback;
+    // S19 (gpu4 D2, ledger K014(9)): hofv_source_quadrature = "pointwise" adds the
+    // laplace_3d/24 product correction to the HOFV S_glm below; "product" keeps v1.
+    const bool glm_pw = evolved && ho && CCTK_EQUALS(hofv_source_quadrature, "pointwise");
     using GFc = GF3D2<const CCTK_REAL>;
     const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                       : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
@@ -339,6 +342,27 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 [&](int k) ARITH_INLINE { return face_Mt(k, p.I + p.DI[k]); });
             const vec<CCTK_REAL, 3> dx{p.DX[0], p.DX[1], p.DX[2]};
             Sglm = glm_geom_source_E(gf_psi(p.I) / m.sqrtg, Mm, Mp, dx);
+            // S19: psi_I <D>_I with <D> = D_k Mtilde is the cell average of psi D only to
+            // O(h^2) when psi and D vary. Cell average of the product, to O(h^4):
+            //   <psi D>_I = psi_I <D>_I + (1/24) sum_n (psi_n - psi_I) <D>_n
+            // over the six face neighbours n. Zero for constant psi (D35 well-balancing
+            // kept exactly) and for a constant metric. Same mask as the S correction above.
+            if (glm_pw && (LOflag(p.I) == 0 || !fb)) {
+              const CCTK_REAL psi_c = gf_psi(p.I) / m.sqrtg;
+              vec<CCTK_REAL, 3> corr{0, 0, 0};
+              for (int n = 0; n < 6; ++n) {
+                PointDesc q = p;
+                q.I = p.I + (n % 2 ? 1 : -1) * p.DI[n / 2];
+                const CCTK_REAL psi_n =
+                    gf_psi(q.I) / cell_metric(alp, gf_beta, gf_g, q).sqrtg;
+                const vec<vec<CCTK_REAL, 3>, 3> Mm_n(
+                    [&](int k) ARITH_INLINE { return face_Mt(k, q.I); });
+                const vec<vec<CCTK_REAL, 3>, 3> Mp_n(
+                    [&](int k) ARITH_INLINE { return face_Mt(k, q.I + p.DI[k]); });
+                corr += glm_geom_source_E(psi_n - psi_c, Mm_n, Mp_n, dx);
+              }
+              Sglm += corr / CCTK_REAL(24);
+            }
             if (diag)
               for (int k = 0; k < dim; ++k)
                 divglm += (gf_psihat(k)(p.I + p.DI[k]) * Mp(k) -
