@@ -2,7 +2,7 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
-## 1.1.0 (tag `resistive/v1.1.0`), <RELEASE-DATE>
+## 1.1.0 (tag `resistive/v1.1.0`), 2026-12-21
 
 Changes since 1.0.1. Pins: AsterX `fe9d7afc`, CarpetX `9433113c` and SpacetimeX `00ca4279`. CarpetX `9433113c` has the code of the 1.0.1 pin `80388943`; the two differ only in a README file. SpacetimeX `00ca4279` is on branch `resistive/next` of the SpacetimeX fork, which carries the Z4cow thorn. After the release, AsterX `resistive/v1` moves to the release commit, and development continues on `resistive/next`.
 
