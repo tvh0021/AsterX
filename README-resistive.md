@@ -111,7 +111,7 @@ git fetch resistive resistive/next
 git checkout --detach 00ca4279bee3a15b7e9a0865f3185ca2c79c87b6
 ```
 
-The AsterX commit above is the tested code; its copy of this file still describes 1.0.1. The 1.1.0 release notes (this file, the changelog and the known-limits file) are at the tag `resistive/v1.1.0`, which differs from that commit only in these three files.
+The AsterX commit above is the tested code; its copy of this file still describes 1.0.1. The 1.1.0 release notes (this file, the changelog and the known-limits file) are at the tag `resistive/v1.1.0`, which differs from that commit only in these three files. The CarpetX tag differs from the CarpetX commit above only in its `README-resistive.md`.
 
 A thornlist given to GetComponents downloads the upstream AsterX, CarpetX and SpacetimeX, which do not hold resistive mode or this port of Z4cow. You can still use GetComponents to make the tree, but the checkout above is what puts the pinned code in place.
 
