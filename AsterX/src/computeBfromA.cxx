@@ -7,6 +7,7 @@
 #include <array>
 
 #include "aster_utils.hxx"
+#include "hofv_ghost_sync.hxx"
 
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 
@@ -424,6 +425,16 @@ extern "C" void AsterX_SetdBstagIter(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   *dBstag_pv_iter = n_dBstagpv_iters;
+
+  // gpu4 S-ghost: the face averages seed the first pass, so their physical
+  // ghosts must not depend on the box layout either.
+  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip()) {
+    static const std::vector<int> averages = {
+        CCTK_GroupIndex("AsterX::dBx_stag_fa"),
+        CCTK_GroupIndex("AsterX::dBy_stag_fa"),
+        CCTK_GroupIndex("AsterX::dBz_stag_fa")};
+    HofvGhost::exchange_boundary_strip(averages);
+  }
 }
 
 extern "C" void AsterX_SetdBstagnMinus1(CCTK_ARGUMENTS) {
@@ -474,6 +485,13 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
     }
     CarpetX::synchronize();
   }
+
+  // gpu4 S-ghost: after every pass, including the last one, which the
+  // face-to-centre interpolation and the reconstruction read, give each
+  // physical ghost the value of its owning box. The next pass then reads the
+  // same physical ghosts for every box layout.
+  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip())
+    HofvGhost::exchange_boundary_strip(groups);
 }
 /* End Point Value dBstag Calculation */
 
@@ -504,6 +522,19 @@ extern "C" void AsterX_ComputedBFromdBstag(CCTK_ARGUMENTS) {
           dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, ordL);
           dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, ordL);
         });
+  }
+}
+
+// gpu4 S-ghost: the face-to-centre interpolation keeps second order in the
+// outermost layer of the local array, which in a physical ghost can lie inside
+// the valid tangential range of a neighbouring box. Give those points the
+// owner's value. Scheduled only if use_ho_fv and hofv_ghost_faceB_pv.
+extern "C" void AsterX_SyncPhysicaldB(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+
+  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip()) {
+    static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::dB")};
+    HofvGhost::exchange_boundary_strip(groups);
   }
 }
 

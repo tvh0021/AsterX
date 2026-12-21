@@ -6,6 +6,7 @@
 
 #include "aster_utils.hxx"
 #include "hofv_ghost.hxx"
+#include "hofv_ghost_sync.hxx"
 #include "prim2con.hxx"
 #include "setup_eos.hxx"
 
@@ -241,6 +242,22 @@ extern "C" void AsterX_SetConsIter(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   *cons_pv_iter = n_conspv_iters;
+
+  // gpu4 S-ghost: the cell averages seed every pass, so their physical ghosts
+  // must not depend on the box layout either.
+  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
+      HofvGhost::has_boundary_strip()) {
+    static const std::vector<int> averages = [&] {
+      std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector")};
+      if (use_resistive)
+        g.push_back(CCTK_GroupIndex("AsterX::dEvec"));
+      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+        for (const char *n : {"AsterX::Qcons", "AsterX::psi_E"})
+          g.push_back(CCTK_GroupIndex(n));
+      return g;
+    }();
+    HofvGhost::exchange_boundary_strip(averages);
+  }
 }
 
 extern "C" void AsterX_SetPVConsnMinus1(CCTK_ARGUMENTS) {
@@ -334,20 +351,21 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
 
   *cons_pv_iter -= 1;
 
+  // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
+  static const std::vector<int> groups = [&] {
+    std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
+    if (use_resistive)
+      g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
+    if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+      for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
+        g.push_back(CCTK_GroupIndex(n));
+    return g;
+  }();
+
   int minghosts =
       min(cctk_nghostzones[0], min(cctk_nghostzones[1], cctk_nghostzones[2]));
   if (*cons_pv_iter == 0 ||
       ((n_conspv_iters - *cons_pv_iter) % minghosts == 0)) {
-    // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
-    static const std::vector<int> groups = [&] {
-      std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
-      if (use_resistive)
-        g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
-      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-        for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
-          g.push_back(CCTK_GroupIndex(n));
-      return g;
-    }();
 
     // Under subcycling, exchange same-level and physical-boundary ghosts only
     // so stage-accurate coarse-fine refinement ghosts deconvolved from
@@ -358,6 +376,13 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
     else
       SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
   }
+
+  // gpu4 S-ghost: after every pass, including the last one, which con2prim
+  // reads, give each physical ghost the value of its owning box. The next pass
+  // then reads the same physical ghosts for every box layout.
+  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
+      HofvGhost::has_boundary_strip())
+    HofvGhost::exchange_boundary_strip(groups);
 }
 /* END ITERATIVE POINT VALUED CONSERVATIVE VECTOR CALCULATION */
 

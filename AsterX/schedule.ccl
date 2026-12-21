@@ -658,6 +658,15 @@ if (mag_correction_order > 2) {
   } "Communicate cell centered dB between processes"
 }
 
+# gpu4 S-ghost: owner values for the physical ghosts of dB (S1 only)
+if (use_ho_fv && hofv_ghost_faceB_pv) {
+  SCHEDULE AsterX_SyncPhysicaldB IN AsterX_InitialGroup AFTER (AsterX_ComputedBFromdBstag AsterX_CommdB) BEFORE AsterX_ComputeBFromdB
+  {
+    LANG: C
+    OPTIONS: global
+  } "Give the physical ghosts of cell-centred dB the values of their owning boxes"
+}
+
 SCHEDULE AsterX_ComputeBFromdB IN AsterX_InitialGroup AFTER AsterX_ComputedBFromdBstag
 {
   LANG: C
@@ -1038,6 +1047,15 @@ if (mag_correction_order > 2) {
     LANG: C
     OPTIONS: global
   } "Communicate cell centered dB between processes"
+}
+
+# gpu4 S-ghost: owner values for the physical ghosts of dB (S1 only)
+if (use_ho_fv && hofv_ghost_faceB_pv) {
+  SCHEDULE AsterX_SyncPhysicaldB IN AsterX_Con2PrimGroup AFTER (AsterX_ComputedBFromdBstag AsterX_CommdB) BEFORE AsterX_Con2Prim
+  {
+    LANG: C
+    OPTIONS: global
+  } "Give the physical ghosts of cell-centred dB the values of their owning boxes"
 }
 
 if (!use_resistive) {
