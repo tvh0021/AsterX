@@ -114,6 +114,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // E06, (e13): under HOFV the repair reads and resets the point values (DEnt_pv included);
   // AsterX_Resistive_RepairApplyHO carries the change to the averages. dEvec is never written.
   const bool ho = use_ho_fv;
@@ -128,7 +129,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const CCTK_REAL cap_sigma = resistive_sigma_max, cap_ibeta = resistive_inv_beta_max;
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg, dV = p.dx * p.dy * p.dz;
         CCTK_REAL mask_local =
             use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;

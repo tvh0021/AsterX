@@ -101,6 +101,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   const bool Bstag_fallback = use_ho_fv && shock_Bstag_fallback;
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3, S4)
 
   /* grid functions for Upwind CT */
   const vec<GF3D2<CCTK_REAL>, dim> vbar_j{vbar_y_xface, vbar_z_yface,
@@ -327,11 +328,15 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
             const CCTK_REAL lDEnt = passive_lo(entropy(Im), entropy(Ip));
             const CCTK_REAL lDYe = passive_lo(Ye(Im), Ye(Ip));
             // theta_dens: the upstream density formula (fluxes.cxx body) on these fluxes.
+            PointDesc pIm = p; // cell Im, for the 4th-order cell-centre metric (gpu4 E2)
+            pIm.I = Im;
             const metric3 mc[2] = {
-                {0, {0, 0, 0}, smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
+                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, pIm)
+                                        : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p, Im);
                  }), {}, 0},
-                {0, {0, 0, 0}, smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
+                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+                                        : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p);
                  }), {}, 0}};
             CCTK_REAL theta = 1;

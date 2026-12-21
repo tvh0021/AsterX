@@ -128,7 +128,8 @@ template <int k, typename Grid>
 void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const CCTK_REAL> &LO,
                const vec<GF3D2<const CCTK_REAL>, 3> &dE, const GF3D2<const CCTK_REAL> &alp,
                const vec<GF3D2<const CCTK_REAL>, 3> &beta,
-               const smat<GF3D2<const CCTK_REAL>, 3> &g, const bool trig, const CCTK_REAL thr) {
+               const smat<GF3D2<const CCTK_REAL>, 3> &g, const bool trig, const CCTK_REAL thr,
+               const int mio) {
   const int nk = grid.lsh[k];
   grid.template loop_all_device<k != 0, k != 1, k != 2>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -140,11 +141,14 @@ void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const C
         for (int r = 0; r < 4; ++r) {
           PointDesc q = p;
           q.I = p.I + (r - 2) * p.DI[k];
-          const CCTK_REAL s = cell_metric(alp, beta, g, q).sqrtg;
+          const CCTK_REAL s = cell_metric(alp, beta, g, q, mio).sqrtg;
           X[r] = vec<CCTK_REAL, 3>{dE(0)(q.I), dE(1)(q.I), dE(2)(q.I)} / s;
         }
-        const smat<CCTK_REAL, 3> gf(
-            [&](int i, int j) { return AsterUtils::calc_avg_v2f<k>(g(i, j), p); });
+        // S4 (gpu4 E2): the face metric of the E-jump sensor at 4th order when mio = 4.
+        const smat<CCTK_REAL, 3> gf =
+            mio == 4 ? AsterUtils::calc_interp4_metric_v2f<k>(alp, beta, g, p).g
+                     : smat<CCTK_REAL, 3>(
+                           [&](int i, int j) { return AsterUtils::calc_avg_v2f<k>(g(i, j), p); });
         Lk(p.I) = ejump_trigger(gf, X[0], X[1], X[2], X[3],
                                 LO(p.I - p.DI[k]) > 0 || LO(p.I) > 0, trig, thr);
       });
@@ -222,9 +226,9 @@ extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> dE{dEx_pv, dEy_pv, dEz_pv}, beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> g{gxx, gxy, gxz, gyy, gyz, gzz};
   const bool trig = resistive_charge_ejump_trigger;
-  qface_low<0>(grid, Qface_low_x, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold);
-  qface_low<1>(grid, Qface_low_y, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold);
-  qface_low<2>(grid, Qface_low_z, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold);
+  qface_low<0>(grid, Qface_low_x, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold, metric_interp_order);
+  qface_low<1>(grid, Qface_low_y, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold, metric_interp_order);
+  qface_low<2>(grid, Qface_low_z, LOflag, dE, alp, beta, g, trig, resistive_charge_ejump_threshold, metric_interp_order);
 }
 
 // Stage-0 sub-step 2 (OPTIONS: global): the schedule's SYNC of dEvec_rhs does the work.
@@ -305,9 +309,10 @@ extern "C" void AsterX_Resistive_PrepareChargeFlux(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   const bool ho = use_ho_fv;
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const CCTK_REAL s = cell_metric(alp, gf_beta, gf_g, p).sqrtg;
+        const CCTK_REAL s = cell_metric(alp, gf_beta, gf_g, p, mio).sqrtg;
         Jccx(p.I) = (ho ? cgf(Qcons_pv) : cgf(Qcons))(p.I) / s;
         Jccy(p.I) = (ho ? cgf(psiE_pv) : cgf(psiE))(p.I) / s;
         Jccz(p.I) = 0;

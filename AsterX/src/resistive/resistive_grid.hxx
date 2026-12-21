@@ -19,16 +19,26 @@ namespace AsterX {
 namespace Resistive {
 
 // metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
-// ideal con2prim and prim2con).
+// ideal con2prim and prim2con). mio = metric_interp_order (gpu4 E2, S3): 4 interpolates the
+// ten components with the 4-point calc_interp4_v2c stencil (2nd order in the outermost
+// ghost layer); any other value is the v1 8-vertex mean, unchanged.
 template <typename T>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
 cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
-            const smat<Loop::GF3D2<T>, 3> &g, const Loop::PointDesc &p) {
+            const smat<Loop::GF3D2<T>, 3> &g, const Loop::PointDesc &p, const int mio = 2) {
   using AsterUtils::calc_avg_v2c;
   metric3 m;
-  m.alp = calc_avg_v2c(alp, p);
-  m.betaup = vec<CCTK_REAL, 3>([&](int i) { return calc_avg_v2c(beta(i), p); });
-  m.glo = smat<CCTK_REAL, 3>([&](int i, int j) { return calc_avg_v2c(g(i, j), p); });
+  if (mio == 4) {
+    const AsterUtils::metric_pt<CCTK_REAL> mp =
+        AsterUtils::calc_metric_v2c<4>(alp, beta, g, p);
+    m.alp = mp.alp;
+    m.betaup = mp.beta;
+    m.glo = mp.g;
+  } else {
+    m.alp = calc_avg_v2c(alp, p);
+    m.betaup = vec<CCTK_REAL, 3>([&](int i) { return calc_avg_v2c(beta(i), p); });
+    m.glo = smat<CCTK_REAL, 3>([&](int i, int j) { return calc_avg_v2c(g(i, j), p); });
+  }
   const CCTK_REAL detg = Arith::calc_det(m.glo);
   m.gup = Arith::calc_inv(m.glo, detg);
   m.sqrtg = std::sqrt(detg);

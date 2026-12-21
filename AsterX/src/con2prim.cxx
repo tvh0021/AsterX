@@ -78,6 +78,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
 
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
 
   const auto c2p_impl = [=] CCTK_DEVICE(
                             const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -175,16 +176,26 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
 
     // ----------
 
+    /* Lapse, shift and covariant metric at the cell centre. gpu4 E2 (S3):
+       metric_interp_order = 4 uses the 4-point vertex-to-centre interpolation;
+       the default (2) arm keeps the v1 expressions verbatim (bit identity). */
     /* Get lapse */
-    const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
+    const CCTK_REAL alp_avg =
+        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).alp
+                 : calc_avg_v2c(alp, p);
 
     /* Get shift */
-    const vec<CCTK_REAL, 3> beta_avg(
-        [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
+    const vec<CCTK_REAL, 3> beta_avg =
+        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).beta
+                 : vec<CCTK_REAL, 3>(
+                       [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
 
     /* Get covariant metric */
-    const smat<CCTK_REAL, 3> glo(
-        [&](int i, int j) ARITH_INLINE { return calc_avg_v2c(gf_g(i, j), p); });
+    const smat<CCTK_REAL, 3> glo =
+        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).g
+                 : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
+                     return calc_avg_v2c(gf_g(i, j), p);
+                   });
 
     /* Get mask */
     CCTK_REAL mask_local = use_mask ? calc_avg_v2c(aster_mask_vc, p) : 1.0;
@@ -571,7 +582,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
     grid.loop_all_device<1, 1, 1>(
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+          const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
           CCTK_REAL mask_local = use_mask ? calc_avg_v2c(aster_mask_vc, p) : 1.0;
           if (m.alp < alp_thresh)
             mask_local = 0.0;

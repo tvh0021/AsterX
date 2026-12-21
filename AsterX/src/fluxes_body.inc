@@ -3,12 +3,21 @@
      * computed from reconstructed variables */
 
     /* Interpolate metric components from vertices to faces */
-    const CCTK_REAL alp_avg = calc_avg_v2f<dir_i>(alp, p);
-    const vec<CCTK_REAL, 3> betas_avg(
-        [&](int i) ARITH_INLINE { return calc_avg_v2f<dir_i>(gf_beta(i), p); });
-    const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-      return calc_avg_v2f<dir_i>(gf_g(i, j), p);
-    });
+    // gpu4 E2 (S4): metric_interp_order = 4 uses the 4-point transverse interpolation
+    // (calc_interp4_v2f; v1 mean in the outermost ghost layer).
+    const CCTK_REAL alp_avg =
+        mio == 4 ? calc_interp4_metric_v2f<dir_i>(alp, gf_beta, gf_g, p).alp
+                 : calc_avg_v2f<dir_i>(alp, p);
+    const vec<CCTK_REAL, 3> betas_avg =
+        mio == 4 ? calc_interp4_metric_v2f<dir_i>(alp, gf_beta, gf_g, p).beta
+                 : vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE {
+                     return calc_avg_v2f<dir_i>(gf_beta(i), p);
+                   });
+    const smat<CCTK_REAL, 3> g_avg =
+        mio == 4 ? calc_interp4_metric_v2f<dir_i>(alp, gf_beta, gf_g, p).g
+                 : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
+                     return calc_avg_v2f<dir_i>(gf_g(i, j), p);
+                   });
 
     /* determinant of spatial metric */
     const CCTK_REAL detg_avg = calc_det(g_avg);

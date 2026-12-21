@@ -229,16 +229,16 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
 extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
-  // gpu4 E1: metric_interp_order = 4 is implemented in the source terms (S3 in
-  // source.cxx and source_body.inc, S7 as the fully 4th-order v2c gradient, S12 in
-  // rhs.cxx); the flux, prim2con, rhs and resistive call sites stay 2nd order until
-  // phase E2, so it is accepted with a warning.
+  // gpu4 E1/E2: metric_interp_order = 4 is implemented in the source terms (E1: S3 in
+  // source.cxx and source_body.inc, S7, S12 in rhs.cxx) and at the cell-centre, face and
+  // edge metric call sites of the HOFV path (E2: prim2con, con2prim, flux face metric and
+  // floors, rhs, computeBfromA, edge EMF, resistive cell_metric callers). The Lorenz-gauge
+  // metric (CalcFstag) stays 2nd order (ledger K006), so it is accepted with a warning.
   if (metric_interp_order == 4)
     CCTK_VWARN(CCTK_WARN_ALERT,
-               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 acts on the "
-               "source terms only (gpu4 E1: S3 source.cxx, S7, S12); the flux, "
-               "prim2con, rhs and resistive metric call sites are still 2nd order "
-               "(gpu4 phase E2)");
+               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 acts on every "
+               "metric interpolation of the HOFV path (gpu4 E1, E2); the Lorenz-gauge "
+               "metric in CalcFstag stays 2nd order (ledger K006)");
   // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
   // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
   // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.

@@ -100,13 +100,14 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   const CCTK_REAL bw = b_imp_weight(*resistive_imex_stage);
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // (e8), D d: under HOFV, R at the point values of the cell and its six neighbours, then A_d.
   const bool ho = use_ho_fv, fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_E = ho ? vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                                  : vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
         const CCTK_REAL W = w_lorentz(p.I);
         const em_state em{vec<CCTK_REAL, 3>{gf_E(0)(p.I), gf_E(1)(p.I), gf_E(2)(p.I)} / m.sqrtg,
@@ -117,7 +118,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
           for (int n = 0; n < 6; ++n) {
             PointDesc q = p;
             q.I = p.I + (n % 2 ? 1 : -1) * p.DI[n / 2];
-            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q);
+            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q, mio);
             const em_state eq{vec<CCTK_REAL, 3>{gf_E(0)(q.I), gf_E(1)(q.I), gf_E(2)(q.I)} / mq.sqrtg,
                               vec<CCTK_REAL, 3>{dBx(q.I), dBy(q.I), dBz(q.I)} / mq.sqrtg};
             lap += implicit_rhs_E(mq, vec<CCTK_REAL, 3>{velx(q.I), vely(q.I), velz(q.I)},
@@ -187,6 +188,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   CCTK_INT *const cnt = stage_counters();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // (e4)-(e6): under HOFV the base is the point values and the stage increment delta p goes
   // to dEvec_imp_tmp only (AsterX_Resistive_ImplicitStep_Write applies A_d); sigma = 0 skips.
   const bool ho = use_ho_fv;
@@ -197,7 +199,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
                               : vec<GFc, 5>{cgf(dens), cgf(tau), cgf(momx), cgf(momy), cgf(momz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> Ecs{gf_E(0)(p.I), gf_E(1)(p.I), gf_E(2)(p.I)};
         const auto keep = [&] {
@@ -347,6 +349,7 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   CCTK_REAL *const a = stage_diag_acc();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   const bool ho = use_ho_fv;
   using GFc = GF3D2<const CCTK_REAL>;
   const vec<GFc, 3> gf_E = ho ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
@@ -355,7 +358,7 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
                               : vec<GFc, 5>{cgf(dens), cgf(tau), cgf(momx), cgf(momy), cgf(momz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> E{gf_E(0)(p.I) / s, gf_E(1)(p.I) / s, gf_E(2)(p.I) / s};
         const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};

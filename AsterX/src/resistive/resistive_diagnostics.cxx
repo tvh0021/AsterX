@@ -63,6 +63,7 @@ extern "C" void AsterX_Resistive_Diagnostics(CCTK_ARGUMENTS) {
                     *resistive_imex_stage == 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         if (copy) {
@@ -72,7 +73,7 @@ extern "C" void AsterX_Resistive_Diagnostics(CCTK_ARGUMENTS) {
           QJoule(p.I) = 0;
           return;
         }
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
         const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
         const vec<CCTK_REAL, 3> J{Jbar_condx(p.I), Jbar_condy(p.I), Jbar_condz(p.I)};
@@ -108,12 +109,13 @@ extern "C" void AsterX_Resistive_OutputProjection(CCTK_ARGUMENTS) {
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   const vec<GF3D2<const CCTK_REAL>, 5> gf_U =
       use_ho_fv ? vec<GF3D2<const CCTK_REAL>, 5>{dens_pv, tau_pv, momx_pv, momy_pv, momz_pv}
                 : vec<GF3D2<const CCTK_REAL>, 5>{dens, tau, momx, momy, momz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
         const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
