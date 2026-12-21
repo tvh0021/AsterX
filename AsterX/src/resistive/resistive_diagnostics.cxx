@@ -25,12 +25,10 @@ using namespace Loop;
 using namespace Resistive;
 
 namespace {
-bool method_is_imex42() {
-  int type;
-  const char *const method =
-      *static_cast<const char *const *>(CCTK_ParameterGet("method", "ODESolvers", &type));
-  return CCTK_EQUALS(method, "IMEX42L");
-}
+// The output projection (row 281) is defined for a tableau whose first stage is an implicit
+// solve. A tableau with an explicit first stage (IMEX42L, ARK436L2SA) copies the stored
+// values instead: the property is read from ODESolvers, not tested by method name.
+bool first_stage_explicit() { return ODESolvers_IMEXFirstStageExplicit() != 0; }
 
 enum proj_slot : int { j_nfail, j_zmin, j_zmax, j_active, j_n };
 CCTK_REAL *proj_acc() {
@@ -49,13 +47,14 @@ CCTK_REAL *proj_acc() {
 // (b8): E_diag = -v x B + r + W^2 (r.v) v with r = Jbar/(sigma W), and
 // QJoule = alpha [Jbar^2 + W^2 (Jbar.v)^2]/(sigma W). Ediag = Evec bit for bit and QJoule = 0
 // at iteration 0, sigma = 0, frozen evolution, or before the first stage of a step. Also the
-// stage assertion: after the last stage of a step the stage index is nstages (the first call
+// stage assertion: after the last stage of a step the stage index is nstages, the stage
+// count of the ODESolvers tableau (3 IMEX32L, 4 IMEX42L, 6 ARK436L2SA; the first call
 // after a start or recovery has no step behind it, so it only records the iteration).
 extern "C" void AsterX_Resistive_Diagnostics(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Diagnostics;
   DECLARE_CCTK_PARAMETERS;
   static int first_it = cctk_iteration;
-  const int nstages = method_is_imex42() ? 4 : 3;
+  const int nstages = ODESolvers_IMEXNumStages();
   if (cctk_iteration > first_it && !freeze_evolution && *resistive_imex_stage != nstages)
     CCTK_VERROR("RESISTIVE-STAGE-MISMATCH: resistive_imex_stage = %d, expected %d at iteration %d",
                 int(*resistive_imex_stage), nstages, int(cctk_iteration));
@@ -90,15 +89,15 @@ extern "C" void AsterX_Resistive_Diagnostics(CCTK_ARGUMENTS) {
 }
 
 // vel_proj, Evec_proj, prims_proj from project_output_point; stored values
-// are copied bit for bit at iteration 0, sigma = 0, frozen evolution, IMEX42L, before the
-// first stage, and in atmosphere or non-closed cells. Diagnostic only: nothing is fed back.
+// are copied bit for bit at iteration 0, sigma = 0, frozen evolution, an explicit first
+// stage (IMEX42L, ARK436L2SA), before the first stage, and in atmosphere or non-closed cells. Diagnostic only: nothing is fed back.
 extern "C" void AsterX_Resistive_OutputProjection(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_OutputProjection;
   DECLARE_CCTK_PARAMETERS;
   amrex::Gpu::streamSynchronize();
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   const bool copy_all = cctk_iteration == 0 || sigma == 0 || freeze_evolution ||
-                        method_is_imex42() || *resistive_imex_stage == 0;
+                        first_stage_explicit() || *resistive_imex_stage == 0;
   CCTK_REAL *const a = proj_acc();
   if (!copy_all)
     a[j_active] = 1;

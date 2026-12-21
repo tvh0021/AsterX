@@ -12,6 +12,22 @@ USES INCLUDE HEADER: reconstruct.hxx
 USES INCLUDE HEADER: aster_fd.hxx aster_interp.hxx aster_utils.hxx
 USES INCLUDE HEADER: prims.hxx cons.hxx atmo.hxx
 
+# Tableau facts of the active IMEX method, provided by ODESolvers (interface.ccl there;
+# gpu4 ledger K003). The resistive integrator reads the stage count, the implicit weights
+# b_imp[i] (which can be negative), the implicit diagonals and the explicit-first-stage
+# property from these instead of keeping copies keyed on the method name. Host functions.
+CCTK_INT FUNCTION ODESolvers_IMEXNumStages()
+USES FUNCTION ODESolvers_IMEXNumStages
+
+CCTK_INT FUNCTION ODESolvers_IMEXFirstStageExplicit()
+USES FUNCTION ODESolvers_IMEXFirstStageExplicit
+
+CCTK_REAL FUNCTION ODESolvers_IMEXImplicitWeight(CCTK_INT IN stage)
+USES FUNCTION ODESolvers_IMEXImplicitWeight
+
+CCTK_REAL FUNCTION ODESolvers_IMEXImplicitDiagonal(CCTK_INT IN stage)
+USES FUNCTION ODESolvers_IMEXImplicitDiagonal
+
 # Resistive pointwise headers (namespace AsterX::Resistive), shared with the suite's
 # AsterXResistiveTest thorn.
 INCLUDES HEADER: resistive/resistive_types.hxx IN resistive_types.hxx

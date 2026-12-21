@@ -34,19 +34,27 @@ CCTK_INT *Resistive::stage_counters() {
 }
 
 namespace {
-// b_imp[m] of the ODESolvers tableaux (cx-v1 ODESolvers/src/imex_tableaux.hxx:30,49);
-// that header is not exported, so the two rows are copied here. The stage index m is
-// resistive_imex_stage. CheckResistiveParams admits only IMEX32L and IMEX42L.
+// Tableau facts of ODESolvers::method are read from ODESolvers (aliased functions of
+// ODESolvers/interface.ccl, gpu4 ledger K003) instead of being copied here. The stage index
+// m is resistive_imex_stage. The weight b_imp[m] can be negative (ARK436L2SA: b_imp[4] =
+// -2260/8211); nothing below assumes a sign. Host-side calls only, never inside a kernel.
 CCTK_REAL b_imp_weight(const int m) {
-  int type;
-  const char *const method =
-      *static_cast<const char *const *>(CCTK_ParameterGet("method", "ODESolvers", &type));
-  const bool l42 = CCTK_EQUALS(method, "IMEX42L");
-  constexpr CCTK_REAL b42[4] = {1.0 / 6, 1.0 / 3, 1.0 / 3, 1.0 / 6};
-  constexpr CCTK_REAL b32[3] = {1.0 / 6, 1.0 / 6, 2.0 / 3};
-  if (m < 0 || m >= (l42 ? 4 : 3))
-    CCTK_VERROR("resistive_imex_stage = %d outside the stages of %s", m, method);
-  return l42 ? b42[m] : b32[m];
+  const int ns = ODESolvers_IMEXNumStages();
+  if (m < 0 || m >= ns)
+    CCTK_VERROR("resistive_imex_stage = %d outside the %d stages of the ODESolvers method", m, ns);
+  return ODESolvers_IMEXImplicitWeight(m);
+}
+
+// The driver calls ODESolvers_ImplicitRHS for a stage with a_imp[m][m] = 0 and
+// ODESolvers_ImplicitStep for any other. The two schedule groups hold the matching
+// resistive routines, so a stage reaching the wrong one means the tableau and the schedule
+// disagree.
+void require_stage_kind(const char *const who, const int m, const bool explicit_stage) {
+  const bool is_explicit = ODESolvers_IMEXImplicitDiagonal(m) == 0;
+  if (is_explicit != explicit_stage)
+    CCTK_VERROR("%s called at stage %d, whose implicit diagonal a_imp[%d][%d] = %.17g makes it an %s stage",
+                who, m, m, m, double(ODESolvers_IMEXImplicitDiagonal(m)),
+                is_explicit ? "explicit" : "implicit");
 }
 
 bool method_is_imex42l() {
@@ -81,12 +89,14 @@ extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
   *resistive_nflag_after_repair = 0;
 }
 
-// Row 272, (c8): the IMEX42L stage-0 source dEvec_rhs = -alpha s sigma W r at the stage
-// state, and Jbar_cond += b_imp[0] W sigma r (b8).
+// Row 272, (c8): the source dEvec_rhs = -alpha s sigma W r of a stage with a_imp[m][m] = 0
+// (the first stage of IMEX42L and ARK436L2SA) at the stage state, and
+// Jbar_cond += b_imp[m] W sigma r (b8).
 extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitRHS_Eval;
   DECLARE_CCTK_PARAMETERS;
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  require_stage_kind("AsterX_Resistive_ImplicitRHS_Eval", *resistive_imex_stage, true);
   const CCTK_REAL bw = b_imp_weight(*resistive_imex_stage);
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
@@ -137,6 +147,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   const CCTK_REAL h = CCTK_DELTA_TIME;
   const int stage = *resistive_imex_stage;
+  require_stage_kind("AsterX_Resistive_ImplicitStep_Solve", stage, false);
   const CCTK_REAL bw = b_imp_weight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
   // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h for the
