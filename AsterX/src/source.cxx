@@ -306,33 +306,14 @@ template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
 
       }); // end of loop over grid
   } else {
-    /* "pointwise" (gpu4 E1, S6): the source density alpha sqrt(gamma) s(T, g, dg, K)
-       from point values of T^{mu nu} and of the metric, at every cell (pass 1), then
-       its cell average s + laplace_3d(s)/24 on the interior (pass 2), with the same
-       LOflag switch as "product". Pass 1 also covers the ghost layers so that the
-       Laplacian of pass 2 has its neighbours; in the outermost ghost layer, which pass 2
-       never reads, the metric operators fall back to 2nd order. */
-    const vec<GF3D2<CCTK_REAL>, 3> gf_smom{src_momx_pv, src_momy_pv, src_momz_pv};
-    grid.loop_all_device<1, 1, 1>(
-        grid.nghostzones,
-        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const cc_geom G = (MIO == 4 || interp4_fits_v2c(alp, p))
-                                ? geom_v2c<FDORDER, MIO>(alp, gf_beta, gf_g, gf_k, p)
-                                : geom_v2c<2, 2>(alp, gf_beta, gf_g, gf_k, p);
-          const CCTK_REAL sqrt_detg = sqrt(calc_det(G.g));
-          const vec<CCTK_REAL, 3> t0([&](int i) ARITH_INLINE { return gf_Tti(i)(p.I); });
-          const vec<CCTK_REAL, 3> t0low(
-              [&](int i) ARITH_INLINE { return gf_Tt_i(i)(p.I); });
-          const smat<CCTK_REAL, 3> t(
-              [&](int i, int j) ARITH_INLINE { return gf_Tij(i, j)(p.I); });
-          const geo_source S = calc_geo_source(G, Ttt_pv(p.I), t0, t0low, t);
-          const CCTK_REAL w = G.alp * sqrt_detg;
-          src_tau_pv(p.I) = w * S.tau;
-          for (int k = 0; k < 3; ++k)
-            gf_smom(k)(p.I) = w * S.mom(k);
-        });
-    const GF3D2<CCTK_REAL> gf_stau = src_tau_pv;
-    const vec<GF3D2<CCTK_REAL>, 3> &gf_smom_c = gf_smom;
+    /* "pointwise" (gpu4 E1, S6), pass 2: the cell average s + laplace_3d(s)/24 of the
+       source density that AsterX_SourceDensity (pass 1) wrote into hofv_src_pv at every
+       cell, on the interior, with the same LOflag switch as "product". The passes are
+       separate scheduled functions because CarpetX calls a function once per CPU tile:
+       inside one function, the Laplacian at a tile's last row would read the next
+       tile's pass-1 values before they are written (gpu4 K029). */
+    const GF3D2<const CCTK_REAL> gf_stau = src_tau_pv;
+    const vec<GF3D2<const CCTK_REAL>, 3> gf_smom{src_momx_pv, src_momy_pv, src_momz_pv};
     grid.loop_int_device<1, 1, 1>(
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -340,12 +321,49 @@ template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
           densrhs(p.I) = 0.0;
           DEntrhs(p.I) = 0.0;
           DYe_rhs(p.I) = 0.0;
-          momxrhs(p.I) = gf_smom_c(0)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom_c(0), p);
-          momyrhs(p.I) = gf_smom_c(1)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom_c(1), p);
-          momzrhs(p.I) = gf_smom_c(2)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom_c(2), p);
+          momxrhs(p.I) = gf_smom(0)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom(0), p);
+          momyrhs(p.I) = gf_smom(1)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom(1), p);
+          momzrhs(p.I) = gf_smom(2)(p.I) + thetac * one_over_24 * laplace_3d(gf_smom(2), p);
           taurhs(p.I) = gf_stau(p.I) + thetac * one_over_24 * laplace_3d(gf_stau, p);
         });
   }
+}
+
+// "pointwise" (gpu4 E1, S6), pass 1 (AsterX_SourceDensity): the source density
+// alpha sqrt(gamma) s(T, g, dg, K) from point values of T^{mu nu} and of the metric, at
+// every cell, ghost layers included, so that the Laplacian of pass 2 (AsterX_SourceTerms)
+// has its neighbours; in the outermost ghost layer, which pass 2 never reads, the metric
+// operators fall back to 2nd order. FDORDER and MIO as for SourceTerms.
+template <int FDORDER, int MIO> void SourceDensity(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_SourceDensity;
+
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_k{kxx, kxy, kxz, kyy, kyz, kzz};
+
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_Tti{Ttx_pv, Tty_pv, Ttz_pv};
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_Tt_i{Tt_x_pv, Tt_y_pv, Tt_z_pv};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_Tij{Txx_pv, Txy_pv, Txz_pv, Tyy_pv, Tyz_pv, Tzz_pv};
+
+  const vec<GF3D2<CCTK_REAL>, 3> gf_smom{src_momx_pv, src_momy_pv, src_momz_pv};
+  grid.loop_all_device<1, 1, 1>(
+      grid.nghostzones,
+      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        const cc_geom G = (MIO == 4 || interp4_fits_v2c(alp, p))
+                              ? geom_v2c<FDORDER, MIO>(alp, gf_beta, gf_g, gf_k, p)
+                              : geom_v2c<2, 2>(alp, gf_beta, gf_g, gf_k, p);
+        const CCTK_REAL sqrt_detg = sqrt(calc_det(G.g));
+        const vec<CCTK_REAL, 3> t0([&](int i) ARITH_INLINE { return gf_Tti(i)(p.I); });
+        const vec<CCTK_REAL, 3> t0low(
+            [&](int i) ARITH_INLINE { return gf_Tt_i(i)(p.I); });
+        const smat<CCTK_REAL, 3> t(
+            [&](int i, int j) ARITH_INLINE { return gf_Tij(i, j)(p.I); });
+        const geo_source S = calc_geo_source(G, Ttt_pv(p.I), t0, t0low, t);
+        const CCTK_REAL w = G.alp * sqrt_detg;
+        src_tau_pv(p.I) = w * S.tau;
+        for (int k = 0; k < 3; ++k)
+          gf_smom(k)(p.I) = w * S.mom(k);
+      });
 }
 
 namespace {
@@ -372,6 +390,33 @@ extern "C" void AsterX_SourceTerms(CCTK_ARGUMENTS) {
     break;
   case 4:
     SourceTerms_dispatch<4>(cctkGH);
+    break;
+  default:
+    CCTK_VERROR("local_spatial_order must be set to 2 or 4.");
+  }
+}
+
+namespace {
+template <int FDORDER> void SourceDensity_dispatch(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  if (metric_interp_order == 4)
+    SourceDensity<FDORDER, 4>(CCTK_PASS_CTOC);
+  else
+    SourceDensity<FDORDER, 2>(CCTK_PASS_CTOC);
+}
+} // namespace
+
+// gpu4 E1 (S6): scheduled only for hofv_source_quadrature = "pointwise".
+extern "C" void AsterX_SourceDensity(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_SourceDensity;
+  DECLARE_CCTK_PARAMETERS;
+
+  switch (local_spatial_order) {
+  case 2:
+    SourceDensity_dispatch<2>(cctkGH);
+    break;
+  case 4:
+    SourceDensity_dispatch<4>(cctkGH);
     break;
   default:
     CCTK_VERROR("local_spatial_order must be set to 2 or 4.");

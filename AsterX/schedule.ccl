@@ -1821,18 +1821,27 @@ SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
 }
 
 if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
-  # gpu4 E1 (S6): pointwise source density into hofv_src_pv everywhere, then its cell
-  # average on the interior.
-  SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
+  # gpu4 E1 (S6): pointwise source density into hofv_src_pv everywhere
+  # (AsterX_SourceDensity), then its cell average on the interior (AsterX_SourceTerms).
+  # Two scheduled functions, not two loops in one: CarpetX calls a function once per
+  # CPU tile, and the Laplacian at a tile's last row reads the next tile's density
+  # (gpu4 K029).
+  SCHEDULE AsterX_SourceDensity IN AsterX_RHSGroup AFTER (AsterX_TmunuSource AsterX_Resistive_TmunuSource)
   {
     LANG: C
     READS: ADMBaseX::metric(everywhere)
     READS: ADMBaseX::lapse(everywhere)
     READS: ADMBaseX::shift(everywhere)
     READS: ADMBaseX::curv(everywhere)
-    READS: LOflag(everywhere)
     READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
     WRITES: hofv_src_pv(everywhere)
+  } "Pointwise HOFV source density (pass 1 of hofv_source_quadrature = pointwise)"
+
+  SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_SourceDensity
+  {
+    LANG: C
+    READS: LOflag(everywhere)
+    READS: hofv_src_pv(everywhere)
     WRITES: rhs_vector(interior)
   } "Calculate the source terms and compute the RHS of the hydro equations"
 } else {
