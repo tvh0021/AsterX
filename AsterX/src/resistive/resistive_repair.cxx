@@ -93,9 +93,11 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // tests only); a failed cell takes the graded atmosphere with E and B kept, with no
 // further recovery. All interior cells then reset DEnt = D * entropy (step 4).
 // A below-cut cell is reset without counting toward the fail streak (an exception to the fail-streak rule:
-// vacuum cells would trip the limit); only flags of the first implicit stage and failed
-// recoveries count. The first implicit stage is stage 0 for IMEX32L and IMEX42L (the v1
-// rule, unchanged) and stage 1 for ARK436L2SA, whose explicit stage 0 never flags (gpu4 D1).
+// vacuum cells would trip the limit). Failed recoveries count, and so do stage flags from
+// one stage: stage 0 for IMEX32L and IMEX42L (the v1 rule, unchanged), and the first
+// implicit stage, stage 1, for ARK436L2SA, whose explicit stage 0 never flags (gpu4 D1).
+// IMEX42L's stage 0 is explicit too, so under it only failed recoveries count. That is the
+// v1 behaviour; counting IMEX42L stage flags is a post-v1 question (main line, 2026-12-12).
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairCells;
   DECLARE_CCTK_PARAMETERS;
@@ -103,10 +105,15 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   CCTK_REAL *const a = acc();
   const int mode = cur_mode;
   const CCTK_REAL limit = resistive_fail_streak_limit;
+  int ptype;
+  const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
+  const bool ark = pmethod && ptype == PARAMETER_KEYWORD &&
+                   CCTK_EQUALS(*static_cast<const char *const *>(pmethod), "ARK436L2SA");
   int first_imp = 0;
-  for (const int ns = ODESolvers_IMEXNumStages();
-       first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
-    ++first_imp;
+  if (ark)
+    for (const int ns = ODESolvers_IMEXNumStages();
+         first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
+      ++first_imp;
   const int streak_bit = 1 << first_imp;
   if (CCTK_EQUALS(resistive_fail_streak_action, "relax_E_to_ohm"))
     CCTK_ERROR("RESISTIVE-NOT-IMPLEMENTED: resistive_fail_streak_action = \"relax_E_to_ohm\" (v1.1)");

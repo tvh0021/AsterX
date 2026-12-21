@@ -52,8 +52,11 @@ faceB_physical_ghost(const PointDesc &p, const vect<bool, dim> &per) {
 // transverse Laplacian leaves the array. That direction uses the one-sided
 // second difference 2f0 - 5f1 + 4f2 - f3 (O(h^2) in f'', so O(h^4) in the
 // correction). Returns false, leaving the value alone, if p is not outermost in
-// any transverse direction, or is outermost in a direction without an outer
-// boundary (sync fills it). Port of W7 fix-v2 (.scratch/rv1/w7-outer).
+// any transverse direction. The caller passes only points in a physical outer
+// ghost zone, which no sync reaches, so every outermost transverse direction is
+// one-sided, including one that ends at an inter-process or periodic face
+// (NI[d] == 0), as in hofv_ghost.hxx outer_stencil. Port of W7 fix-v2
+// (.scratch/rv1/w7-outer).
 template <int dir>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 faceB_pv_outermost(const GF3D2<const CCTK_REAL> &gf,
@@ -69,10 +72,8 @@ faceB_pv_outermost(const GF3D2<const CCTK_REAL> &gf,
     // Cell-centred in d: indices 0 .. lsh[d] - 2
     const bool at_edge = p.I[d] == 0 || p.I[d] == lsh[d] - 2;
     if (at_edge) {
-      if (p.NI[d] == 0)
-        return false;
       outermost = true;
-      const int s = p.NI[d] < 0 ? 1 : -1;
+      const int s = p.I[d] == 0 ? 1 : -1;
       const vect<int, dim> I1 = p.I + s * p.DI[d];
       const vect<int, dim> I2 = I1 + s * p.DI[d];
       const vect<int, dim> I3 = I2 + s * p.DI[d];
