@@ -85,9 +85,12 @@ void exchange_boundary_strip(const std::vector<int> &groups) {
   const amrex::Geometry &geom = CarpetX::ghext->patchdata.at(0).amrcore->Geom(0);
   const amrex::Periodicity period = geom.periodicity();
 
+  // A named level type, not auto: nvcc refuses a device lambda inside a
+  // generic lambda.
+  using LevelData = CarpetX::GHExt::PatchData::LevelData;
   for (const int gi : groups) {
     assert(gi >= 0);
-    CarpetX::active_levels->loop_serially([&](auto &restrict leveldata) {
+    CarpetX::active_levels->loop_serially([&](LevelData &leveldata) {
       assert(leveldata.patch == 0 && leveldata.level == 0);
       auto &restrict groupdata = *leveldata.groupdata.at(gi);
       assert(!groupdata.mfab.empty());
