@@ -35,6 +35,12 @@ if(use_ho_fv) {
   STORAGE: dBstag_pv_iter
 }
 
+SCHEDULE AsterX_CheckGpu4Params AT CCTK_PARAMCHECK
+{
+  LANG: C
+  OPTIONS: global
+} "gpu4 A0: refuse non-default values of parameters whose behaviour is not yet implemented"
+
 # ----- Resistive GRMHD (v1): storage only when switched on, so an ideal run
 # allocates nothing.
 #

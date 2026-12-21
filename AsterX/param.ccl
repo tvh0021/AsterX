@@ -241,6 +241,35 @@ BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): r
 {
 } no
 
+# ----- gpu4 phase A0 scaffold. Declared with v1 defaults and no behaviour behind them;
+# AsterX_CheckGpu4Params refuses every non-default value until the named phase lands.
+
+BOOLEAN resistive_stage_diag "gpu4 C1/D1: reduce the maximum stage-base excursion |E_base - E_ohm| / max(|E|, |B|) per step (not yet implemented, refused)" STEERABLE=never
+{
+} no
+
+BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B on interior faces, then sync (not yet implemented, refused)" STEERABLE=never
+{
+} no
+
+KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): ghost treatment of the PV <-> cell-average conversion (not yet implemented, refused unless local)" STEERABLE=never
+{
+  "local" :: "v1: convert where the stencil fits, copy elsewhere"
+  "sync" :: "gpu4 C2: convert where the stencil fits, then sync (not yet implemented)"
+} "local"
+
+CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S12): order of the metric interpolation to cells, faces and edges (not yet implemented, refused unless 2)" STEERABLE=never
+{
+  2 :: "Second order (v1)"
+  4 :: "Fourth order (gpu4 E1, not yet implemented)"
+} 2
+
+KEYWORD hofv_source_quadrature "gpu4 E1 (S6): quadrature of the HOFV source term (not yet implemented, refused unless product)" STEERABLE=never
+{
+  "product" :: "v1: product of cell-average factors"
+  "pointwise" :: "gpu4 E1: pointwise source plus laplace_3d/24 (not yet implemented)"
+} "product"
+
 restricted:
 
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never
