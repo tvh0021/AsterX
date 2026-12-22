@@ -831,7 +831,7 @@ if (!use_resistive) {
 SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
 {
   LANG: C
-  READS: ADMBaseX::metric(interior)
+  READS: ADMBaseX::metric(everywhere)
   READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
   READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
   WRITES: cons_vector(interior) dB(interior)
@@ -842,7 +842,7 @@ SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   SCHEDULE AsterX_Prim2Con_Initial AS AsterX_Resistive_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   {
     LANG: C
-    READS: ADMBaseX::metric(interior)
+    READS: ADMBaseX::metric(everywhere)
     READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
     READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
     READS: Evec(interior)
