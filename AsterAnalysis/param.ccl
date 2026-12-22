@@ -20,4 +20,5 @@ CCTK_INT divB_order "Order of the divB finite difference; match AsterX::mag_corr
 SHARES: AsterX
 USES KEYWORD recon_type
 USES BOOLEAN use_ho_fv
+USES BOOLEAN use_resistive
 USES BOOLEAN shock_pv_fallback

@@ -2,31 +2,60 @@
 
 if (compute_MHD) {
   STORAGE: mhd_analysis
-  SCHEDULE AsterAnalysis_MHD AT analysis
-  {
-    LANG: C
-    READS: ADMBaseX::metric(everywhere)
-    READS: ADMBaseX::lapse(everywhere)
-    READS: ADMBaseX::shift(everywhere)
-    READS: HydroBaseX::rho(everywhere)
-    READS: HydroBaseX::eps(everywhere)
-    READS: HydroBaseX::press(everywhere)
-    READS: HydroBaseX::vel(everywhere)
-    READS: HydroBaseX::Bvec(everywhere)
-    READS: AsterX::zvec(everywhere)
-    READS: AsterX::B_norm(everywhere)
-    READS: AsterX::b2small(everywhere)
-    READS: AsterX::w_lorentz(everywhere)
-    READS: AsterX::cons_vector(interior)
-    READS: AsterX::Avec_x(everywhere)
-    READS: AsterX::Avec_y(everywhere)
-    READS: AsterX::Avec_z(everywhere)
-    READS: AsterX::dBx_stag(everywhere)
-    READS: AsterX::dBy_stag(everywhere)
-    READS: AsterX::dBz_stag(everywhere)
-    WRITES: mhd_analysis(interior)
+  if (use_resistive) {
+    SCHEDULE AsterAnalysis_MHD AT analysis
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere)
+      READS: ADMBaseX::lapse(everywhere)
+      READS: ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::rho(everywhere)
+      READS: HydroBaseX::eps(everywhere)
+      READS: HydroBaseX::press(everywhere)
+      READS: HydroBaseX::vel(everywhere)
+      READS: HydroBaseX::Bvec(everywhere)
+      READS: AsterX::Evec(interior)
+      READS: AsterX::zvec(everywhere)
+      READS: AsterX::B_norm(everywhere)
+      READS: AsterX::b2small(everywhere)
+      READS: AsterX::w_lorentz(everywhere)
+      READS: AsterX::cons_vector(interior)
+      READS: AsterX::Avec_x(everywhere)
+      READS: AsterX::Avec_y(everywhere)
+      READS: AsterX::Avec_z(everywhere)
+      READS: AsterX::dBx_stag(everywhere)
+      READS: AsterX::dBy_stag(everywhere)
+      READS: AsterX::dBz_stag(everywhere)
+      WRITES: mhd_analysis(interior)
+    }
+    "Compute MHD analysis quantities from the evolved electric field"
+  } else {
+    SCHEDULE AsterAnalysis_MHD AT analysis
+    {
+      LANG: C
+      READS: ADMBaseX::metric(everywhere)
+      READS: ADMBaseX::lapse(everywhere)
+      READS: ADMBaseX::shift(everywhere)
+      READS: HydroBaseX::rho(everywhere)
+      READS: HydroBaseX::eps(everywhere)
+      READS: HydroBaseX::press(everywhere)
+      READS: HydroBaseX::vel(everywhere)
+      READS: HydroBaseX::Bvec(everywhere)
+      READS: AsterX::zvec(everywhere)
+      READS: AsterX::B_norm(everywhere)
+      READS: AsterX::b2small(everywhere)
+      READS: AsterX::w_lorentz(everywhere)
+      READS: AsterX::cons_vector(interior)
+      READS: AsterX::Avec_x(everywhere)
+      READS: AsterX::Avec_y(everywhere)
+      READS: AsterX::Avec_z(everywhere)
+      READS: AsterX::dBx_stag(everywhere)
+      READS: AsterX::dBy_stag(everywhere)
+      READS: AsterX::dBz_stag(everywhere)
+      WRITES: mhd_analysis(interior)
+    }
+    "Compute MHD analysis quantities"
   }
-  "Compute MHD analysis quantities"
 
   if (use_ho_fv) {
     STORAGE: mhd_analysis_hofv

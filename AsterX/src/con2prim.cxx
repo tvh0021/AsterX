@@ -654,11 +654,9 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
             saved_vely(p.I) = pv.vel(1);
             saved_velz(p.I) = pv.vel(2);
           }
-          const CCTK_REAL alp_b0 = W * dot3(m, pv.Bvec, pv.vel);
-          const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
           w_lorentz(p.I) = W;
-          B_norm(p.I) = sqrt(B2);
-          b2small(p.I) = (B2 + alp_b0 * alp_b0) / (W * W);
+          B_norm(p.I) = sqrt(dot3(m, pv.Bvec, pv.Bvec));
+          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
           volform(p.I) = m.sqrtg;
         });
   }

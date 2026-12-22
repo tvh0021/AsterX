@@ -19,6 +19,9 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   const bool use_v_vec = CCTK_EQUALS(recon_type, "v_vec");
+  /* Resistive runs evolve E (Evec, no storage otherwise); ideal runs use
+   * E = -v x B, which the expressions below assume unless noted. */
+  const bool resistive = use_resistive;
 
   /* handy aliases for grid functions */
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -87,15 +90,36 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         /* b^mu: b^0 and b^i */
         const CCTK_REAL bs0 =
             w_lorentz(p.I) * calc_contraction(B_up, v_low) / alp_avg;
-        const vec<CCTK_REAL, 3> bs =
+        vec<CCTK_REAL, 3> bs =
             (B_up / w_lorentz(p.I) + alp_avg * bs0 * velshift);
+
+        /* Evolved E of a resistive run: E^i, E_i, E x B, (E^2 + B^2)/2, and
+         * b^i = W (B - v x E)^i - b^0 beta^i. b2small already uses E there. */
+        const auto cross = [](const vec<CCTK_REAL, 3> &a,
+                              const vec<CCTK_REAL, 3> &b) ARITH_INLINE {
+          return vec<CCTK_REAL, 3>{a(1) * b(2) - a(2) * b(1),
+                                   a(2) * b(0) - a(0) * b(2),
+                                   a(0) * b(1) - a(1) * b(0)};
+        };
+        vec<CCTK_REAL, 3> E_up{0, 0, 0}, E_low{0, 0, 0}, ExB{0, 0, 0};
+        CCTK_REAL U_em = 0;
+        if (resistive) {
+          E_up = vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
+          E_low = calc_contraction(g_avg, E_up);
+          ExB = cross(E_low, B_low) / sqrt_detg;
+          U_em = 0.5 * (calc_contraction(E_up, E_low) + B2big);
+          bs = w_lorentz(p.I) * (B_up - cross(v_low, E_low) / sqrt_detg) -
+               bs0 * beta_avg;
+        }
 
         /* inverse Beta and magnetization */
         mhd_press_ratio(p.I) = b2small(p.I) / (2.0 * press(p.I));
         mhd_energy_ratio(p.I) = b2small(p.I) / (2.0 * rho(p.I));
 
-        /* EM energy integrand: (B^2 - 0.5 b^2) * √γ */
-        magnetic_energy(p.I) = (B2big - 0.5 * b2small(p.I)) * sqrt_detg;
+        /* EM energy integrand: (E^2 + B^2)/2 * √γ = (B^2 - 0.5 b^2) * √γ for
+         * the ideal E */
+        magnetic_energy(p.I) =
+            (resistive ? U_em : B2big - 0.5 * b2small(p.I)) * sqrt_detg;
 
         /* Kinetic energy: 0.5*(ρ + ρ ε + p) v^2 * W * √γ */
         const CCTK_REAL rhoH = rho(p.I) + rho(p.I) * eps(p.I) + press(p.I);
@@ -129,9 +153,18 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         const CCTK_REAL bstlow =
             bs0 * (-pow2(alp_avg) + beta2) + calc_contraction(bs, beta_avg_low);
 
-        /* ---- Poynting flux S^i ---- */
+        /* ---- Poynting flux S^i = -alpha T^i_t (electromagnetic part) ---- */
         const vec<CCTK_REAL, 3> S =
-            -alp_avg * (b2small(p.I) * u * utlow - bs * bstlow);
+            resistive
+                ? vec<CCTK_REAL, 3>(
+                      alp_avg * (alp_avg * ExB +
+                                 (calc_contraction(ExB, beta_avg_low) / alp_avg -
+                                  2 * U_em) *
+                                     beta_avg +
+                                 calc_contraction(E_up, beta_avg_low) * E_up +
+                                 calc_contraction(B_up, beta_avg_low) * B_up))
+                : vec<CCTK_REAL, 3>(
+                      -alp_avg * (b2small(p.I) * u * utlow - bs * bstlow));
         poynting_flux_x(p.I) = S(0);
         poynting_flux_y(p.I) = S(1);
         poynting_flux_z(p.I) = S(2);
@@ -140,10 +173,13 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
 
         /* ---- alternative Poynting (E x B) ---- */
         const vec<CCTK_REAL, 3> vtilde_low = alp_avg * v_low - beta_avg_low;
-        const vec<CCTK_REAL, 3> E{
+        vec<CCTK_REAL, 3> E{
             -(vtilde_low(1) * B_low(2) - vtilde_low(2) * B_low(1)),
             -(vtilde_low(2) * B_low(0) - vtilde_low(0) * B_low(2)),
             -(vtilde_low(0) * B_low(1) - vtilde_low(1) * B_low(0))};
+        /* The same coordinate-frame field, √γ (α E + β x B), from the evolved E */
+        if (resistive)
+          E = sqrt_detg * alp_avg * E_up + cross(beta_avg_low, B_low);
         const vec<CCTK_REAL, 3> S_alt{E(1) * B_up(2) - E(2) * B_up(1),
                                       E(2) * B_up(0) - E(0) * B_up(2),
                                       E(0) * B_up(1) - E(1) * B_up(0)};

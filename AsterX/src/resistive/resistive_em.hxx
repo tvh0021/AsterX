@@ -39,6 +39,17 @@ em_stress_energy(const metric3 &m, const em_state &em) {
                   })};
 }
 
+// Comoving b^2 = b_mu b^mu of the stored E and B: b^mu = (W B.v) n^mu + W (B - v x E)^mu,
+// so b^2 = W^2 [|B - v x E|^2 - (B.v)^2]. For E = -v x B it is the ideal
+// (B^2 + W^2 (B.v)^2) / W^2.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
+comoving_b2(const metric3 &m, const CCTK_REAL W, const vec<CCTK_REAL, 3> &v,
+            const em_state &em) {
+  const vec<CCTK_REAL, 3> b = em.B - cross_up(m, v, em.E);
+  const CCTK_REAL Bv = dot3(m, em.B, v);
+  return W * W * (dot3(m, b, b) - Bv * Bv);
+}
+
 // Covariant T_ij = M_ij, T_0i = -alpha S_i + beta^j M_ij,
 // T_00 = alpha^2 U - 2 alpha beta^i S_i + beta^i beta^j M_ij (a10).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<CCTK_REAL, 4>

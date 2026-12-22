@@ -175,10 +175,9 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
           saved_vely(p.I) = pv.vel(1);
           saved_velz(p.I) = pv.vel(2);
           w_lorentz(p.I) = W;
-          const CCTK_REAL alp_b0 = W * dot3(m, pv.Bvec, pv.vel);
           const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
           B_norm(p.I) = sqrt(B2);
-          b2small(p.I) = (B2 + alp_b0 * alp_b0) / (W * W);
+          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
           con2prim_flag(p.I) = 0;
           resistive_c2p_outcome(p.I) = CCTK_REAL(int(c2p_fixedE_outcome::adjusted));
           if (mode == m_final)
@@ -294,10 +293,9 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
           saved_vely(p.I) = pv.vel(1);
           saved_velz(p.I) = pv.vel(2);
           w_lorentz(p.I) = W;
-          const CCTK_REAL alp_b0 = W * dot3(m, pv.Bvec, pv.vel);
           const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
           B_norm(p.I) = sqrt(B2);
-          b2small(p.I) = (B2 + alp_b0 * alp_b0) / (W * W);
+          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
           con2prim_flag(p.I) = 0;
           resistive_c2p_outcome(p.I) = CCTK_REAL(int(reset ? c2p_fixedE_outcome::adjusted : out));
         }
@@ -331,10 +329,9 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
               saved_vely(p.I) = pv.vel(1);
               saved_velz(p.I) = pv.vel(2);
               w_lorentz(p.I) = W;
-              const CCTK_REAL alp_b0 = W * dot3(m, pv.Bvec, pv.vel);
               const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
               B_norm(p.I) = sqrt(B2);
-              b2small(p.I) = (B2 + alp_b0 * alp_b0) / (W * W);
+              b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
             }
           }
         }
