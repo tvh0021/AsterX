@@ -567,8 +567,10 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
   } else {
     // c2p_fixedE at the stored E = dEvec / sqrt(gamma); the
     // conserved variables are read only. A failed cell keeps the
-    // saved_prims seed with p, T, s from the EOS and is counted as flagged;
-    // saved_prims is written on success. Below the atmosphere cut the cell takes the
+    // saved_prims seed with p, T, s from the EOS and resistive_c2p_outcome = failed.
+    // It is not counted in the flagged entry of RESISTIVE-COUNTERS, which counts
+    // implicit solves only; the end-of-step repair reports it (RESISTIVE-REPAIR
+    // n_reset, and the fail streak). saved_prims is written on success. Below the atmosphere cut the cell takes the
     // graded atmosphere state as adjusted; the totals are reset by the
     // end-of-step repair.
     using namespace Resistive;

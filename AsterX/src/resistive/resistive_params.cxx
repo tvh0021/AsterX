@@ -100,6 +100,13 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
                 "use_resistive needs IMEX32L, IMEX42L or ARK436L2SA",
                 method);
+  // "light" replaces ODESolvers_PostStep on the stage base by a group that syncs the
+  // AsterX state only; the state of an evolved spacetime would stay invalid.
+  if (CCTK_EQUALS(ext_keyword("imex_stage_base_poststep", "ODESolvers"), "light") &&
+      CCTK_IsThornActive("Z4cow"))
+    CCTK_VERROR("RESISTIVE-REFUSE-LIGHT-Z4COW: ODESolvers::imex_stage_base_poststep = "
+                "\"light\" with an evolved spacetime (Z4cow): nothing syncs the "
+                "Z4cow variables on the stage base; use \"full\"");
   // Stage count, weights and the explicit-first-stage fact come from ODESolvers (gpu4 K003).
   if (!CCTK_IsFunctionAliased("ODESolvers_IMEXNumStages") ||
       !CCTK_IsFunctionAliased("ODESolvers_IMEXFirstStageExplicit") ||
@@ -220,12 +227,8 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
-// gpu4 phase A0 scaffold: the parameters exist with v1 defaults and no behaviour, so a
-// non-default value is refused rather than silently ignored (hofv_ghost_faceB_pv is
-// implemented by phase B2, resistive_stage_diag by phase D1 and
-// hofv_ghost_conversion by phase C2, metric_interp_order and hofv_source_quadrature by
-// phase E1, and none is refused any more at its implemented values). Applies whether or not
-// use_resistive is set.
+// Checks of metric_interp_order and hofv_source_quadrature at non-default values,
+// whether or not use_resistive is set.
 extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
