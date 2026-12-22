@@ -306,9 +306,14 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           if (use_pplim && !ppl_atmo) {
             // Second step of the limiter: first-order Godunov states at Im, Ip, all-light-cone HLLE.
             const auto cell = [&](const auto &I) {
-              const vec<CCTK_REAL, 3> v{velx(I), vely(I), velz(I)};
+              // v and W from W v^i with the face metric: |v| < 1 for any metric, while
+              // 1 / sqrt(1 - v^2) of the cell velocity is NaN where the face metric
+              // gives v^2 >= 1 (steep metric gradients near a horizon).
+              const vec<CCTK_REAL, 3> z{zvec_x(I), zvec_y(I), zvec_z(I)};
+              const CCTK_REAL w = sqrt(1 + dot3(mf, z, z));
+              const vec<CCTK_REAL, 3> v{z(0) / w, z(1) / w, z(2) / w};
               return prim_vars(rho(I), eps(I), Ye(I), press(I), temperature(I),
-                               entropy(I), v, 1 / sqrt(1 - dot3(mf, v, v)),
+                               entropy(I), v, w,
                                {Bvecx(I), Bvecy(I), Bvecz(I)});
             };
             const prim_vars pm = cell(Im), pp = cell(Ip);
