@@ -75,6 +75,25 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     break;
   }
 
+  // The face-flux correction of hydro_correction_order differentiates the point fluxes
+  // of the (order - 2) / 2 neighbouring faces on each side, so the reconstruction runs
+  // that many faces into the ghost zones (use_ho_fv sets its own loop bounds). Without
+  // the extra ghosts the stencil reads outside the array.
+  {
+    const int need = reconstruction == reconstruction_t::Godunov ? 1
+                     : (reconstruction == reconstruction_t::minmod ||
+                        reconstruction == reconstruction_t::monocentral)
+                         ? 2
+                         : 3;
+    const int extra = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
+    if (cctk_nghostzones[dir_i] < need + extra)
+      CCTK_VERROR("AsterX: hydro_correction_order = %d with this reconstruction "
+                  "needs %d ghost zones in direction %d, but the grid has %d. "
+                  "Increase CarpetX::ghost_size or lower hydro_correction_order.",
+                  int(hydro_correction_order), need + extra, dir_i,
+                  int(cctk_nghostzones[dir_i]));
+  }
+
   /* grid functions for fluxes */
   const vec<GF3D2<CCTK_REAL>, dim> fluxdenss{fxdens, fydens, fzdens};
   const vec<GF3D2<CCTK_REAL>, dim> fluxDEnts{fxDEnt, fyDEnt, fzDEnt};
