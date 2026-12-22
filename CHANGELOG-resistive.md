@@ -2,6 +2,25 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
+## Unreleased (branch `resistive/next`)
+
+Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 1.1.0 values; default ideal and resistive schedules (`BI2`) and ideal output (`BI1`) remain unchanged.
+
+### Added
+
+- Fourth-order IMEX integrator `ODESolvers::method = "ARK436L2SA"` (Kennedy & Carpenter ARK4(3)6L[2]SA, 6 stages, explicit stage 0, stiffly accurate implicit part) in CarpetX `ODESolvers`, admitted by AsterX resistive mode with GLM damping bounds (warn 3.40, refuse 4.20). `IMEX32L` remains recommended for second-order runs and `IMEX42L` stays available through 1.x.
+- Opt-in fourth-order resistive HOFV upgrades:
+  - `AsterX::metric_interp_order = 4` (default `2`): fourth-order vertex-to-cell, vertex-to-face and vertex-to-edge metric interpolation at HOFV call sites (prints `RESISTIVE-WARN-METRIC-PARTIAL` at start-up).
+  - `AsterX::hofv_source_quadrature = "pointwise"` (default `"product"`): split pointwise HOFV source quadrature and fourth-order cleaning-flux correction (refused when `use_ho_fv = no`).
+  - `AsterX::hofv_ghost_faceB_pv = "extrap4"` and `AsterX::hofv_ghost_conversion = "onesided"` (defaults `"off"` and `"centered"`): one-sided fourth-order physical outer ghost stencils with single-owner inter-box boundary synchronization (`AsterX_SyncPhysicaldB`).
+  - `AsterX::resistive_stage_diag` (default `no`): per-stage implicit solve diagnostic hook.
+- Opt-in `ODESolvers::imex_stage_base_poststep = "light"` (default `"full"`) in CarpetX `ODESolvers`, with matching AsterX `ODESolvers_PreImplicitStep` hooks, for Cowling and other fixed-spacetime runs only. Evolving spacetimes (`Z4cow`, `Z4c`) must use `"full"`.
+
+### Changed
+
+- Generalized explicit-stage-0 handling (`explicit_stiff_stage0`) from `IMEX42L`-only to `ODESolvers_IMEXImplicitDiagonal(0) == 0`, so `ARK436L2SA` shares the stage-0 admissibility check and frozen-velocity fallback field.
+- Updated `AsterX_Resistive_RepairCells` (`resistive_repair.cxx`) so atmosphere cells below the density cut (`D <= sqrt(g) * rho_cut`) no longer increment `resistive_fail_streak` from an implicit stage flag (matching the documented atmosphere rule; applies to `ARK436L2SA` stage 1 and `IMEX32L` stage 0).
+
 ## 1.1.0 (tag `resistive/v1.1.0`), 2026-12-21
 
 Changes since 1.0.1. Pins: AsterX `fe9d7afc`, CarpetX `9433113c` and SpacetimeX `00ca4279`. CarpetX `9433113c` has the code of the 1.0.1 pin `80388943`; the two differ only in a README file. SpacetimeX `00ca4279` is on branch `resistive/next` of the SpacetimeX fork, which carries the Z4cow thorn. After the release, AsterX `resistive/v1` moves to the release commit, and development continues on `resistive/next`.

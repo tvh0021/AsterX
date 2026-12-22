@@ -1,6 +1,6 @@
-# Known limitations of resistive mode 1.1.0
+# Known limitations of resistive mode (1.1.0 and `resistive/next`)
 
-Read this before you rely on 1.1.0. The items follow the order in which a new user meets them: the build and start-up, stops during a run, limits of the model, what was not checked, what long runs showed, and what is still in development. Section 7 lists the limits of 1.0.1 that 1.1.0 removes or narrows. Each item says what happens in one sentence and gives one line of evidence: a message tag, a setting, or a page of the documentation at https://tvh0021.github.io/asterx-resistive-docs/, named by its title. "Run" means the documentation check triggered the case on its test machine; "not run" means the evidence is the source code only. Unless an item says otherwise, measurements carried over from 1.0.1 were taken on internal release 1.0 (see CHANGELOG-resistive.md), which differs from v1.0.1 by the magnetization cap, off by default, by the sync fix in CarpetX and AsterX (see CHANGELOG-resistive.md, "Fixed"), and by comments. The Balsara 1 output is byte-identical with and without the sync fix, on 1 and 4 ranks. An item that names `resistive/next` reports runs on that development branch before it became 1.1.0.
+Read this before you rely on 1.1.0 or the development branch `resistive/next`. Sections 1 to 5 and 7 document the 1.1.0 release; section 6 notes the fourth-order additions now on `resistive/next` and their known limits. The items follow the order in which a new user meets them: the build and start-up, stops during a run, limits of the model, what was not checked, what long runs showed, and what is on `resistive/next` or still in development. Section 7 lists the limits of 1.0.1 that 1.1.0 removes or narrows. Each item says what happens in one sentence and gives one line of evidence: a message tag, a setting, or a page of the documentation at https://tvh0021.github.io/asterx-resistive-docs/, named by its title. "Run" means the documentation check triggered the case on its test machine; "not run" means the evidence is the source code only. Unless an item says otherwise, measurements carried over from 1.0.1 were taken on internal release 1.0 (see CHANGELOG-resistive.md), which differs from v1.0.1 by the magnetization cap, off by default, by the sync fix in CarpetX and AsterX (see CHANGELOG-resistive.md, "Fixed"), and by comments. The Balsara 1 output is byte-identical with and without the sync fix, on 1 and 4 ranks. An item that names `resistive/next` reports runs on that development branch.
 
 ## 1. Build and start-up
 
@@ -129,12 +129,16 @@ These runs used the magnetization cap at `AsterX::resistive_sigma_max = 100` and
 - **At conductivity 100 a torus run stopped after about 11000 steps.** It stopped the same way at one cell next to the outer boundary, for a cause that was not established, while a run with ideal MHD reached 50000 steps.
   Evidence: project test records (not public).
 
-## 6. In development, not in 1.1.0
+## 6. On `resistive/next` (ahead of 1.1.0) and still in development
 
-- **Multi-GPU runs.** Running resistive mode across several GPUs is not part of 1.1.0.
-  Evidence: "Versions" page, section "In development, not merged".
-- **Fourth-order convergence.** The acceptance suite measured a spatial convergence order of at least 3.9 for the fourth-order option on smooth one- and two-dimensional tests (telegraph waves, the circularly polarized Alfvén wave, charge advection), in runs with a small time step and a check that halving it barely changes the result. Fourth-order convergence in space and time together, and on other problems, has not been shown; that work is in development.
-  Evidence: "Versions" page, section "In development, not merged".
+- **Multi-GPU runs.** Running resistive mode across several GPUs is not part of 1.1.0; the 1.1.0 smoke rows (`I42`, `EVO`) have been run on 4 GPUs on `resistive/next`, while multi-GPU scaling and multi-GPU fourth-order production runs are not yet a released feature.
+  Evidence: "Versions" page, section "In development, not merged"; CHANGELOG-resistive.md, section "Unreleased".
+- **Fourth-order space-time configuration (merged onto `resistive/next`, not in 1.1.0).** On `resistive/next`, `ARK436L2SA` combined with the opt-in fourth-order HOFV switches (`metric_interp_order = 4`, `hofv_source_quadrature = "pointwise"`, `hofv_ghost_faceB_pv = "extrap4"`, `hofv_ghost_conversion = "onesided"`) passes fourth-order space-time convergence tests through `N = 128` on unigrid setups, with four known limits:
+  - **Electric field is 3rd order in time in the stiff limit (`ARK436L2SA`).** Fluid variables and `B` converge at order 4, while `E` converges at order 3 when `sigma * dt >> 1`, because `a_exp[5]` differs from `b_exp == b_imp == a_imp[5]`.
+  - **`ODESolvers::imex_stage_base_poststep = "light"` is for fixed spacetimes only.** Evolving spacetimes (`Z4cow`, `Z4c`) sync in `ODESolvers_PostStep` and not `ODESolvers_PreImplicitStep`, so `"light"` stops with a CarpetX presync error at the first implicit stage (stage 1 for `ARK436L2SA`, stage 0 for `IMEX32L`). Keep `"full"` for evolving spacetimes.
+  - **Evolved charge and `divB` settings at fourth order.** Achieving fourth-order temporal convergence in evolved charge (`Qcons`, `psi_E`) under `ARK436L2SA` needs `ReconX::weno_eps = 1e-6`, and keeping pointwise `|divB|` at round-off (`<= 1e-12`) in fourth-order resistive loop and rotor runs needs `AsterX::n_dBstagpv_iters = 18` (the AsterX default stays 5).
+  - **Atmosphere fail-streak exemption.** On `resistive/next`, cells below the density cut (`D <= sqrt(g) * rho_cut`) no longer increment `resistive_fail_streak` from an implicit stage flag; this applies to `ARK436L2SA` stage 1 and `IMEX32L` stage 0 (`IMEX42L` stage 0 is explicit and unaffected).
+  Evidence: CHANGELOG-resistive.md, section "Unreleased"; `AsterX/src/resistive/resistive_repair.cxx:345`; `ODESolvers/src/imex_tableaux.hxx:101-109`.
 
 ## 7. Limits of 1.0.1 removed or narrowed in 1.1.0
 

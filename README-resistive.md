@@ -4,7 +4,16 @@ Author: Trung Ha (Rochester Institute of Technology), ORCID [0000-0001-6600-2517
 
 Resistive mode is an option of the AsterX GRMHD code, which runs on the CarpetX driver in the Einstein Toolkit family. In ideal MHD the electric field is not a variable: the code sets it from the fluid velocity and the magnetic field. Resistive mode evolves the electric field with the fluid and ties it to the fluid through Ohm's law at one constant conductivity, so magnetic field lines can slip through the fluid.
 
-The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is not a separate thorn. A resistive run also needs an implicit integrator, `ODESolvers::method` set to `IMEX32L` or `IMEX42L`, and a conductivity you choose on purpose. This README and the documentation are written for Einstein Toolkit users who want a finite conductivity in place of ideal MHD; the "AsterX for Einstein Toolkit users" page maps the names you know onto AsterX.
+The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is not a separate thorn. A resistive run also needs an implicit integrator, `ODESolvers::method` set to `IMEX32L`, `IMEX42L`, or (on `resistive/next`) `ARK436L2SA`, and a conductivity you choose on purpose. This README and the documentation are written for Einstein Toolkit users who want a finite conductivity in place of ideal MHD; the "AsterX for Einstein Toolkit users" page maps the names you know onto AsterX.
+
+## Development branch `resistive/next` (ahead of 1.1.0)
+
+This branch (`resistive/next`) carries unreleased post-1.1.0 work on top of `resistive/v1.1.0`. For the released 1.1.0 code and documentation, check out branch `resistive/v1` (tag `resistive/v1.1.0`). All new switches below are off by default, so default 1.1.0 parameter files keep their behaviour.
+
+- **Fourth-order IMEX integrator:** `ODESolvers::method = "ARK436L2SA"` (Kennedy & Carpenter ARK4(3)6L[2]SA, requires the matching `CarpetX` `resistive/next` branch). Recommended for validated fourth-order unigrid runs; `IMEX32L` remains recommended for second-order runs, and `IMEX42L` stays available through 1.x.
+- **Fourth-order resistive HOFV upgrades (opt-in):** `AsterX::metric_interp_order = 4`, `AsterX::hofv_source_quadrature = "pointwise"` (including the fourth-order cleaning-flux correction), `AsterX::hofv_ghost_faceB_pv = "extrap4"`, `AsterX::hofv_ghost_conversion = "onesided"`, `AsterX::resistive_stage_diag`, and `ODESolvers::imex_stage_base_poststep = "light"` (fixed spacetimes only; evolving spacetimes use `"full"`).
+- **Explicit stage-0 handling and atmosphere fail streaks:** `ARK436L2SA` shares the `IMEX42L` explicit-stage-0 admissibility check and frozen-velocity fallback (`ODESolvers_IMEXImplicitDiagonal(0) == 0`), and cells below the atmosphere density cut no longer increment `resistive_fail_streak` from an implicit stage flag.
+- **Verification:** passes Mac CPU (`BI1`, `BI2`, 1.1.0 regression rows, fourth-order `divB` check, and 8-rank vs 1-rank ghost agreement to exact `0.0`) and NVIDIA GB200 GPU checks (fourth-order space-time `G4-*` suite through `N = 128` plus 1.1.0 GPU smoke). See [CHANGELOG-resistive.md](CHANGELOG-resistive.md) and [KNOWN-LIMITATIONS-resistive.md](KNOWN-LIMITATIONS-resistive.md) for details.
 
 ## Version 1.1.0 at a glance
 
@@ -147,7 +156,7 @@ AsterX::conductivity_sigma = 1e6
 ```
 
 - `AsterX::use_resistive`: default `no`. With `no`, nothing resistive is stored, scheduled or checked.
-- `ODESolvers::method`: must be `IMEX32L` or `IMEX42L`. The default RK2 is refused.
+- `ODESolvers::method`: must be `IMEX32L`, `IMEX42L`, or (on `resistive/next`) `ARK436L2SA`. The default RK2 is refused.
 - `AsterX::conductivity_sigma`: zero or positive, default 0.0. Leave the line out and the run uses zero conductivity without a message, which is a different physical problem. The value 1e6 is the one the first-run check used; choose yours for your problem.
 
 ```bash
