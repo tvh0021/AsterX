@@ -332,7 +332,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
               CCTK_REAL alp_f = mi4 ? CCTK_REAL(0) : avg(alp);
               if (mi4) {
                 // S4 (gpu4 E2): 4-point transverse interpolation of the face metric
-                // (calc_interp4_v2f<k>, 2nd order in the outermost ghost layer).
+                // (2nd order in the outermost ghost layer and where not positive definite).
                 PointDesc pJ = p;
                 pJ.I = J;
                 const auto mf = k == 0 ? calc_interp4_metric_v2f<0>(alp, gf_beta, gf_g, pJ)

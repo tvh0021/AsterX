@@ -355,11 +355,11 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
             PointDesc pIm = p; // cell Im, for the 4th-order cell-centre metric (gpu4 E2)
             pIm.I = Im;
             const metric3 mc[2] = {
-                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, pIm)
+                {0, {0, 0, 0}, mio == 4 ? calc_gamma_v2c<4>(gf_g, pIm)
                                         : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p, Im);
                  }), {}, 0},
-                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+                {0, {0, 0, 0}, mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
                                         : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p);
                  }), {}, 0}};

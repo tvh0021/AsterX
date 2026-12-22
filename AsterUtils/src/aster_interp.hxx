@@ -392,19 +392,49 @@ CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric_pt<T>
 metric_from(const array<T, 10> &m) {
   return {m[0], {m[1], m[2], m[3]}, {m[4], m[5], m[6], m[7], m[8], m[9]}};
 }
+
+// True if the symmetric matrix (xx, xy, xz, yy, yz, zz) is positive definite
+// (Sylvester's criterion; false for NaN).
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+positive_definite(const T xx, const T xy, const T xz, const T yy, const T yz,
+                  const T zz) {
+  return xx > 0 && xx * yy - xy * xy > 0 &&
+         xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * xz) +
+                 xz * (xy * yz - yy * xz) >
+             0;
+}
+
+// The ten metric components with the 4-point stencil. The stencil has negative
+// weights, so next to a puncture or a coordinate singularity the interpolated
+// 3-metric can lose positive definiteness and its determinant its sign. There
+// (and in the outermost ghost layer) all ten components take the 2-point mean,
+// a convex combination of the vertex metrics.
+template <bool IX, bool IY, bool IZ, typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric_pt<T>
+interp4_metric(const array<GF3D2<const T>, 10> &gfs, const PointDesc &p) {
+  const auto get = [&](const int n, const vect<int, dim> &J)
+                       CCTK_ATTRIBUTE_ALWAYS_INLINE { return gfs[n](J); };
+  if (fits_dirs<IX, IY, IZ>(gfs[0], p.I)) {
+    const array<T, 10> m = interp4_core<IX, IY, IZ, 10, T>(get, p);
+    if (positive_definite(m[4], m[5], m[6], m[7], m[8], m[9]))
+      return metric_from(m);
+  }
+  return metric_from(avg2_core<IX, IY, IZ, 10, T>(get, p));
+}
 } // namespace interp4_detail
 
 // The ten metric components at the cell centre, interpolated at ORDER 2 (the v1
 // calc_avg_v2c per component, bit for bit) or 4 (one pass, 2nd-order fallback in
-// the outermost ghost layer).
+// the outermost ghost layer and where the result is not positive definite).
 template <int ORDER, typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric_pt<T>
 calc_metric_v2c(const GF3D2<const T> &alp, const vec<GF3D2<const T>, 3> &beta,
                 const smat<GF3D2<const T>, 3> &g, const PointDesc &p) {
   static_assert(ORDER == 2 || ORDER == 4, "ORDER must be 2 or 4");
   if constexpr (ORDER == 4) {
-    return interp4_detail::metric_from(calc_interp4_v2c<10, T>(
-        interp4_detail::metric_gfs(alp, beta, g), p));
+    return interp4_detail::interp4_metric<true, true, true, T>(
+        interp4_detail::metric_gfs(alp, beta, g), p);
   } else {
     return {calc_avg_v2c(alp, p),
             vec<T, 3>([&](int i) ARITH_INLINE { return calc_avg_v2c(beta(i), p); }),
@@ -420,16 +450,18 @@ CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric_pt<T>
 calc_interp4_metric_v2f(const GF3D2<const T> &alp,
                         const vec<GF3D2<const T>, 3> &beta,
                         const smat<GF3D2<const T>, 3> &g, const PointDesc &p) {
-  return interp4_detail::metric_from(calc_interp4_v2f<dir, 10, T>(
-      interp4_detail::metric_gfs(alp, beta, g), p));
+  using D = interp4_detail::face_dirs<dir>;
+  return interp4_detail::interp4_metric<D::x, D::y, D::z, T>(
+      interp4_detail::metric_gfs(alp, beta, g), p);
 }
 template <int dir, typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric_pt<T>
 calc_interp4_metric_v2e(const GF3D2<const T> &alp,
                         const vec<GF3D2<const T>, 3> &beta,
                         const smat<GF3D2<const T>, 3> &g, const PointDesc &p) {
-  return interp4_detail::metric_from(calc_interp4_v2e<dir, 10, T>(
-      interp4_detail::metric_gfs(alp, beta, g), p));
+  using D = interp4_detail::edge_dirs<dir>;
+  return interp4_detail::interp4_metric<D::x, D::y, D::z, T>(
+      interp4_detail::metric_gfs(alp, beta, g), p);
 }
 
 // A symmetric tensor (e.g. K_ij) at the cell centre, ORDER 2 (v1) or 4
@@ -447,18 +479,34 @@ calc_smat_v2c(const smat<GF3D2<const T>, 3> &gf, const PointDesc &p) {
   }
 }
 
+// The spatial metric at the cell centre, ORDER 2 (v1) or 4. Order 4 takes the
+// 2-point mean at the same cells as calc_metric_v2c<4> (outermost ghost layer, or
+// not positive definite), so both give the same sqrt(gamma).
+template <int ORDER, typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<T, 3>
+calc_gamma_v2c(const smat<GF3D2<const T>, 3> &gf, const PointDesc &p) {
+  const smat<T, 3> g = calc_smat_v2c<ORDER>(gf, p);
+  if constexpr (ORDER == 4) {
+    if (!interp4_detail::positive_definite(g(0, 0), g(0, 1), g(0, 2), g(1, 1),
+                                           g(1, 2), g(2, 2)))
+      return calc_smat_v2c<2>(gf, p);
+  }
+  return g;
+}
+
 // Value and gradient at the cell centre from one pass over the 64-vertex stencil:
 // returns {f, d_x f, d_y f, d_z f}. Value: calc_interp4_v2c. Derivative along d:
 // 4th-order midpoint difference (1, -27, 27, -1)/(24 dx) along d, interpolated with
 // (-1, 9, 9, -1)/16 in the two other directions (the stencil of
 // Resistive::calc_fd4_v2c_3d; fully 4th order, unlike calc_fd_v2c<4>, whose
 // transverse 4-edge mean is 2nd order, ledger K014(1)). Fallback in the outermost
-// ghost layer: calc_avg_v2c and calc_fd_v2c<2>.
+// ghost layer, and on request (order2): calc_avg_v2c and calc_fd_v2c<2>.
 template <typename T>
 CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline array<T, 4>
-calc_interp4_grad4_v2c(const GF3D2<const T> &gf, const PointDesc &p) {
+calc_interp4_grad4_v2c(const GF3D2<const T> &gf, const PointDesc &p,
+                       const bool order2 = false) {
   using namespace interp4_detail;
-  if (!interp4_fits_v2c(gf, p)) {
+  if (order2 || !interp4_fits_v2c(gf, p)) {
     array<T, 4> r;
     r[0] = calc_avg_v2c(gf, p);
     for (int d = 0; d < dim; ++d) {
