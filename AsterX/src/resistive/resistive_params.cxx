@@ -95,10 +95,20 @@ void check_refusals(const bool startup) {
                "set CarpetX::restrict_during_sync = yes for production AMR runs",
                int(max_levels));
   const char *method = ext_keyword("method", "ODESolvers");
-  if (!CCTK_EQUALS(method, "IMEX32L") && !CCTK_EQUALS(method, "IMEX42L"))
+  if (!CCTK_EQUALS(method, "IMEX32L") && !CCTK_EQUALS(method, "IMEX42L") &&
+      !CCTK_EQUALS(method, "ARK436L2SA"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
-                "use_resistive needs IMEX32L or IMEX42L",
+                "use_resistive needs IMEX32L, IMEX42L or ARK436L2SA",
                 method);
+  // Stage count, weights and the explicit-first-stage fact come from ODESolvers (gpu4 K003).
+  if (!CCTK_IsFunctionAliased("ODESolvers_IMEXNumStages") ||
+      !CCTK_IsFunctionAliased("ODESolvers_IMEXFirstStageExplicit") ||
+      !CCTK_IsFunctionAliased("ODESolvers_IMEXImplicitWeight") ||
+      !CCTK_IsFunctionAliased("ODESolvers_IMEXImplicitDiagonal"))
+    CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: the ODESolvers tableau-fact functions "
+                "(ODESolvers_IMEX*) are not provided");
+  // Evolved charge with ARK436L2SA: its GLM bound is in the table of
+  // AsterX_Resistive_CheckMeshBounds (gpu4 phase D2), so it is no longer refused here.
   if (!std::isfinite(conductivity_sigma))
     CCTK_VERROR("RESISTIVE-REFUSE-SIGMA-NONFINITE: conductivity_sigma = %.17g",
                 double(conductivity_sigma));
@@ -210,6 +220,34 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
+// gpu4 phase A0 scaffold: the parameters exist with v1 defaults and no behaviour, so a
+// non-default value is refused rather than silently ignored (hofv_ghost_faceB_pv is
+// implemented by phase B2, resistive_stage_diag by phase D1 and
+// hofv_ghost_conversion by phase C2, metric_interp_order and hofv_source_quadrature by
+// phase E1, and none is refused any more at its implemented values). Applies whether or not
+// use_resistive is set.
+extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+
+  // gpu4 E1/E2: metric_interp_order = 4 is implemented in the source terms (E1: S3 in
+  // source.cxx and source_body.inc, S7, S12 in rhs.cxx) and at the cell-centre, face and
+  // edge metric call sites of the HOFV path (E2: prim2con, con2prim, flux face metric and
+  // floors, rhs, computeBfromA, edge EMF, resistive cell_metric callers). The Lorenz-gauge
+  // metric (CalcFstag) stays 2nd order (ledger K006), so it is accepted with a warning.
+  if (metric_interp_order == 4)
+    CCTK_VWARN(CCTK_WARN_ALERT,
+               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 acts on every "
+               "metric interpolation of the HOFV path (gpu4 E1, E2); the Lorenz-gauge "
+               "metric in CalcFstag stays 2nd order (ledger K006)");
+  // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
+  // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
+  // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.
+  if (!CCTK_EQUALS(hofv_source_quadrature, "product") && !use_ho_fv)
+    CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\" requires use_ho_fv = yes "
+                    "(it is the HOFV cell-average quadrature of the source terms)",
+                    hofv_source_quadrature);
+}
+
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -257,10 +295,11 @@ extern "C" void AsterX_CheckResistiveRuntimeParams(CCTK_ARGUMENTS) {
 
 // dt sum_k (|beta^k| + alpha sqrt(gamma^kk)) / dx^k per level,
 // MPI_MAX, reported and never refused. For the evolved charge, refuse
-// max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L) or 2.75 (IMEX42L), warn above 1.70
-// or 1.95. Runs the full check once at CCTK_POSTSTEP (end of Initialise) and at every
-// later CCTK_POSTREGRID; when resistive_charge_mode = "evolved", also logs per-step
-// max and min of alpha (K + kappa_E) dt on every subsequent CCTK_POSTSTEP (observe only).
+// max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L), 2.75 (IMEX42L) or 4.20 (ARK436L2SA),
+// warn above 1.70, 1.95 or 3.40 (ARK436L2SA by the same procedure, gpu4 D2). Runs the
+// full check once at CCTK_POSTSTEP (end of Initialise) and at every later CCTK_POSTREGRID;
+// when resistive_charge_mode = "evolved", also logs per-step max and min of
+// alpha (K + kappa_E) dt on every subsequent CCTK_POSTSTEP (observe only).
 extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   static bool did_startup_check = false;
@@ -280,7 +319,28 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
   const int gi_g = CCTK_GroupIndex("ADMBaseX::metric");
   const int gi_k = CCTK_GroupIndex("ADMBaseX::curv");
   const int gi_mask = CCTK_GroupIndex("AsterMasks::aster_mask_vc");
-  const bool imex42 = CCTK_EQUALS(ext_keyword("method", "ODESolvers"), "IMEX42L");
+  // GLM bound table (D34, D35): refusal and warning thresholds per tableau. The bound is a
+  // stability fact of the tableau that ODESolvers does not export, so it stays keyed on the
+  // method name; an unlisted method is refused rather than given a neighbour's bound.
+  const char *const tab = ext_keyword("method", "ODESolvers");
+  CCTK_REAL glm_refuse = 0, glm_warn = 0;
+  if (CCTK_EQUALS(tab, "IMEX42L")) {
+    glm_refuse = 2.75;
+    glm_warn = 1.95;
+  } else if (CCTK_EQUALS(tab, "IMEX32L")) {
+    glm_refuse = 2.50;
+    glm_warn = 1.70;
+  } else if (CCTK_EQUALS(tab, "ARK436L2SA")) {
+    // gpu4 D2, D34/D35 procedure (.scratch/gpu4/runs/d2/glm_bound.py): the explicit
+    // stability polynomial R(z) = 1 + z + z^2/2 + z^3/6 + z^4/24 + c5 z^5 + c6 z^6
+    // (c5 = 0.0074074, c6 = 0.0008) has the negative-real endpoint 4.234498; the flat
+    // first-order Godunov GLM boundary at sum C_k = 0.40 is 4.234498 - 0.80 = 3.434498.
+    // Both floored to a multiple of 0.05, as 2.50/2.75 and 1.70/1.95 are.
+    glm_refuse = 4.20;
+    glm_warn = 3.40;
+  } else if (evolved) {
+    CCTK_VERROR("RESISTIVE-REFUSE-GLM-TABLE: no GLM bound for ODESolvers::method = \"%s\"", tab);
+  }
   const CCTK_REAL kappa = resistive_glm_kappa;
   const bool do_excise = excise;
   const bool do_use_mask = use_mask;
@@ -365,17 +425,16 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
                  double(glm_max), double(glm_min));
     }
     if (do_full_check && evolved) {
-      const char *const tab = imex42 ? "IMEX42L" : "IMEX32L";
-      if (glm_max > (imex42 ? 2.75 : 2.50))
+      if (glm_max > glm_refuse)
         CCTK_VERROR("RESISTIVE-REFUSE-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
                     "%.17g > %.2f at level %d",
-                    tab, double(glm_max), imex42 ? 2.75 : 2.50,
+                    tab, double(glm_max), double(glm_refuse),
                     int(leveldata.level));
-      if (glm_max > (imex42 ? 1.95 : 1.70))
+      if (glm_max > glm_warn)
         CCTK_VWARN(CCTK_WARN_ALERT,
                    "RESISTIVE-WARN-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
                    "%.17g > %.2f at level %d",
-                   tab, double(glm_max), imex42 ? 1.95 : 1.70,
+                   tab, double(glm_max), double(glm_warn),
                    int(leveldata.level));
     }
   });

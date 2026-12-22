@@ -232,6 +232,11 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Psi_E from Qcons_pv, psi_E_pv; calc_fd4_v2c_3d), then A_d; S_glm uses the masked face
     // metric and the point psi_E with no A_d.
     const bool ho = use_ho_fv, fb = shock_pv_fallback;
+    // S19 (gpu4 D2, ledger K014(9)): hofv_source_quadrature = "pointwise" adds the
+    // laplace_3d/24 product correction to the HOFV S_glm below; "product" keeps v1.
+    const bool glm_pw = evolved && ho && CCTK_EQUALS(hofv_source_quadrature, "pointwise");
+    const int mio = metric_interp_order; // gpu4 E2 (S3, S4)
+    const bool mi4 = mio == 4;           // S12 (gpu4 E1)
     using GFc = GF3D2<const CCTK_REAL>;
     const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                       : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
@@ -243,7 +248,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     grid.loop_int_device<1, 1, 1>(
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+          const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
           // Match CheckMeshBounds' vertex test: a cell is excised for psiE if any
           // corner is masked or falls below alp_thresh (which also implies mq.alp < alp_thresh).
           const auto is_excised = [&](const PointDesc &q) {
@@ -264,7 +269,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
           const auto point_src = [&](const vect<int, dim> &J, CCTK_REAL &Spsi) {
             PointDesc q = p;
             q.I = J;
-            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q);
+            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q, mio);
             const vec<CCTK_REAL, 3> E([&](int i) ARITH_INLINE { return gf_dE(i)(J); });
             CCTK_REAL Q = 0;
             if (evolved)
@@ -288,8 +293,12 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 Spsi = 0;
               } else {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
-                const smat<CCTK_REAL, 3> K_lo(
-                    [&](int a, int b) ARITH_INLINE { return calc_avg_v2c(gf_K(a, b), q); });
+                // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
+                const smat<CCTK_REAL, 3> K_lo =
+                    mi4 ? calc_smat_v2c<4>(gf_K, q)
+                        : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {
+                            return calc_avg_v2c(gf_K(a, b), q);
+                          });
                 Spsi = explicit_source_psiE(mq, E, Q, gf_psi(J), dalp, K_lo, kappa_E);
               }
             }
@@ -318,11 +327,23 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                     a += gf(J + p.DI[j] * dj + p.DI[l] * dl);
                 return a * CCTK_REAL(0.25);
               };
-              const smat<CCTK_REAL, 3> g(
+              smat<CCTK_REAL, 3> g(
                   [&](int a, int b) ARITH_INLINE { return avg(gf_g(a, b)); });
+              CCTK_REAL alp_f = mi4 ? CCTK_REAL(0) : avg(alp);
+              if (mi4) {
+                // S4 (gpu4 E2): 4-point transverse interpolation of the face metric
+                // (calc_interp4_v2f<k>, 2nd order in the outermost ghost layer).
+                PointDesc pJ = p;
+                pJ.I = J;
+                const auto mf = k == 0 ? calc_interp4_metric_v2f<0>(alp, gf_beta, gf_g, pJ)
+                              : k == 1 ? calc_interp4_metric_v2f<1>(alp, gf_beta, gf_g, pJ)
+                                       : calc_interp4_metric_v2f<2>(alp, gf_beta, gf_g, pJ);
+                alp_f = mf.alp;
+                g = mf.g;
+              }
               const CCTK_REAL det = calc_det(g);
               return glm_face_metric(
-                  k, metric3{avg(alp), {0, 0, 0}, g, calc_inv(g, det), sqrt(det)});
+                  k, metric3{alp_f, {0, 0, 0}, g, calc_inv(g, det), sqrt(det)});
             };
             // HOFV: Mtilde with the calc_FV_flux flag of the face J - e_k | J.
             const auto face_Mt = [&](int k, const vect<int, dim> &J) {
@@ -339,6 +360,27 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 [&](int k) ARITH_INLINE { return face_Mt(k, p.I + p.DI[k]); });
             const vec<CCTK_REAL, 3> dx{p.DX[0], p.DX[1], p.DX[2]};
             Sglm = glm_geom_source_E(gf_psi(p.I) / m.sqrtg, Mm, Mp, dx);
+            // S19: psi_I <D>_I with <D> = D_k Mtilde is the cell average of psi D only to
+            // O(h^2) when psi and D vary. Cell average of the product, to O(h^4):
+            //   <psi D>_I = psi_I <D>_I + (1/24) sum_n (psi_n - psi_I) <D>_n
+            // over the six face neighbours n. Zero for constant psi (D35 well-balancing
+            // kept exactly) and for a constant metric. Same mask as the S correction above.
+            if (glm_pw && (LOflag(p.I) == 0 || !fb)) {
+              const CCTK_REAL psi_c = gf_psi(p.I) / m.sqrtg;
+              vec<CCTK_REAL, 3> corr{0, 0, 0};
+              for (int n = 0; n < 6; ++n) {
+                PointDesc q = p;
+                q.I = p.I + (n % 2 ? 1 : -1) * p.DI[n / 2];
+                const CCTK_REAL psi_n =
+                    gf_psi(q.I) / cell_metric(alp, gf_beta, gf_g, q, mio).sqrtg;
+                const vec<vec<CCTK_REAL, 3>, 3> Mm_n(
+                    [&](int k) ARITH_INLINE { return face_Mt(k, q.I); });
+                const vec<vec<CCTK_REAL, 3>, 3> Mp_n(
+                    [&](int k) ARITH_INLINE { return face_Mt(k, q.I + p.DI[k]); });
+                corr += glm_geom_source_E(psi_n - psi_c, Mm_n, Mp_n, dx);
+              }
+              Sglm += corr / CCTK_REAL(24);
+            }
             if (diag)
               for (int k = 0; k < dim; ++k)
                 divglm += (gf_psihat(k)(p.I + p.DI[k]) * Mp(k) -

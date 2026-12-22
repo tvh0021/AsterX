@@ -9,6 +9,7 @@ SRCS = \
   estimate_error.cxx \
   fluxes.cxx \
   gauge_register.cxx \
+  hofv_ghost_sync.cxx \
   check_prims.cxx \
   lo_flag.cxx \
   prim2con.cxx \

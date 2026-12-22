@@ -43,6 +43,7 @@ void edge_emf(CCTK_ARGUMENTS, const reconstruction_t rec_HO, const reconstructio
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_CalcEdgeEMF;
   DECLARE_CCTK_PARAMETERS;
   constexpr int j = (i + 1) % 3, k = (i + 2) % 3;
+  const int mio = metric_interp_order; // gpu4 E2 (S5)
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Ev{Evecx, Evecy, Evecz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_vel{velx, vely, velz};
   const vec<GF3D2<const CCTK_REAL>, 3> dB_stag{dBx_stag, dBy_stag, dBz_stag};
@@ -84,9 +85,18 @@ void edge_emf(CCTK_ARGUMENTS, const reconstruction_t rec_HO, const reconstructio
         const auto a_j = uct_edge_speed_envelope(ap_face(j)(p.I), am_face(j)(p.I),
                                                  ap_face(j)(Ik), am_face(j)(Ik));
         metric3 m;
-        m.alp = calc_avg_v2e<i>(alp, p);
-        m.betaup = vec<CCTK_REAL, 3>([&](int c) { return calc_avg_v2e<i>(gf_beta(c), p); });
-        m.glo = smat<CCTK_REAL, 3>([&](int c, int d) { return calc_avg_v2e<i>(gf_g(c, d), p); });
+        if (mio == 4) {
+          // S5 (gpu4 E2): 4-point interpolation along the edge (2nd order in the
+          // outermost ghost layer).
+          const auto me = AsterUtils::calc_interp4_metric_v2e<i>(alp, gf_beta, gf_g, p);
+          m.alp = me.alp;
+          m.betaup = me.beta;
+          m.glo = me.g;
+        } else {
+          m.alp = calc_avg_v2e<i>(alp, p);
+          m.betaup = vec<CCTK_REAL, 3>([&](int c) { return calc_avg_v2e<i>(gf_beta(c), p); });
+          m.glo = smat<CCTK_REAL, 3>([&](int c, int d) { return calc_avg_v2e<i>(gf_g(c, d), p); });
+        }
         gf_E(i)(p.I) = cheong_edge_emf(i, m, E_q, Bk_j[0], Bk_j[1], Bj_k[0], Bj_k[1],
                                        a_j(0), a_j(1), a_k(0), a_k(1));
       });

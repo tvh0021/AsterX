@@ -34,27 +34,29 @@ CCTK_INT *Resistive::stage_counters() {
 }
 
 namespace {
-// b_imp[m] of the ODESolvers tableaux (cx-v1 ODESolvers/src/imex_tableaux.hxx:30,49);
-// that header is not exported, so the two rows are copied here. The stage index m is
-// resistive_imex_stage. CheckResistiveParams admits only IMEX32L and IMEX42L.
+// Tableau facts of ODESolvers::method are read from ODESolvers (aliased functions of
+// ODESolvers/interface.ccl, gpu4 ledger K003) instead of being copied here. The stage index
+// m is resistive_imex_stage. The weight b_imp[m] can be negative (ARK436L2SA: b_imp[4] =
+// -2260/8211); nothing below assumes a sign. Host-side calls only, never inside a kernel.
 CCTK_REAL b_imp_weight(const int m) {
-  int type;
-  const char *const method =
-      *static_cast<const char *const *>(CCTK_ParameterGet("method", "ODESolvers", &type));
-  const bool l42 = CCTK_EQUALS(method, "IMEX42L");
-  constexpr CCTK_REAL b42[4] = {1.0 / 6, 1.0 / 3, 1.0 / 3, 1.0 / 6};
-  constexpr CCTK_REAL b32[3] = {1.0 / 6, 1.0 / 6, 2.0 / 3};
-  if (m < 0 || m >= (l42 ? 4 : 3))
-    CCTK_VERROR("resistive_imex_stage = %d outside the stages of %s", m, method);
-  return l42 ? b42[m] : b32[m];
+  const int ns = ODESolvers_IMEXNumStages();
+  if (m < 0 || m >= ns)
+    CCTK_VERROR("resistive_imex_stage = %d outside the %d stages of the ODESolvers method", m, ns);
+  return ODESolvers_IMEXImplicitWeight(m);
 }
 
-bool method_is_imex42l() {
-  int type;
-  const char *const method =
-      *static_cast<const char *const *>(CCTK_ParameterGet("method", "ODESolvers", &type));
-  return CCTK_EQUALS(method, "IMEX42L");
+// The driver calls ODESolvers_ImplicitRHS for a stage with a_imp[m][m] = 0 and
+// ODESolvers_ImplicitStep for any other. The two schedule groups hold the matching
+// resistive routines, so a stage reaching the wrong one means the tableau and the schedule
+// disagree.
+void require_stage_kind(const char *const who, const int m, const bool explicit_stage) {
+  const bool is_explicit = ODESolvers_IMEXImplicitDiagonal(m) == 0;
+  if (is_explicit != explicit_stage)
+    CCTK_VERROR("%s called at stage %d, whose implicit diagonal a_imp[%d][%d] = %.17g makes it an %s stage",
+                who, m, m, m, double(ODESolvers_IMEXImplicitDiagonal(m)),
+                is_explicit ? "explicit" : "implicit");
 }
+
 } // namespace
 
 // Jbar_cond restarts each step; resistive_step_flagged holds this step's stages.
@@ -81,22 +83,25 @@ extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
   *resistive_nflag_after_repair = 0;
 }
 
-// Row 272, (c8): the IMEX42L stage-0 source dEvec_rhs = -alpha s sigma W r at the stage
-// state, and Jbar_cond += b_imp[0] W sigma r (b8).
+// Row 272, (c8): the source dEvec_rhs = -alpha s sigma W r of a stage with a_imp[m][m] = 0
+// (the first, explicit stage of IMEX42L and ARK436L2SA) at the stage state, and
+// Jbar_cond += b_imp[m] W sigma r (b8).
 extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitRHS_Eval;
   DECLARE_CCTK_PARAMETERS;
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  require_stage_kind("AsterX_Resistive_ImplicitRHS_Eval", *resistive_imex_stage, true);
   const CCTK_REAL bw = b_imp_weight(*resistive_imex_stage);
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // (e8), D d: under HOFV, R at the point values of the cell and its six neighbours, then A_d.
   const bool ho = use_ho_fv, fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_E = ho ? vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                                  : vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
         const CCTK_REAL W = w_lorentz(p.I);
         const em_state em{vec<CCTK_REAL, 3>{gf_E(0)(p.I), gf_E(1)(p.I), gf_E(2)(p.I)} / m.sqrtg,
@@ -107,7 +112,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
           for (int n = 0; n < 6; ++n) {
             PointDesc q = p;
             q.I = p.I + (n % 2 ? 1 : -1) * p.DI[n / 2];
-            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q);
+            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q, mio);
             const em_state eq{vec<CCTK_REAL, 3>{gf_E(0)(q.I), gf_E(1)(q.I), gf_E(2)(q.I)} / mq.sqrtg,
                               vec<CCTK_REAL, 3>{dBx(q.I), dBy(q.I), dBz(q.I)} / mq.sqrtg};
             lap += implicit_rhs_E(mq, vec<CCTK_REAL, 3>{velx(q.I), vely(q.I), velz(q.I)},
@@ -128,7 +133,8 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // (c5)-(d7): solve the stage with K = h alpha sigma, h = cctk_delta_time
 // (ODESolvers sets it to a_ii dt here), and write calE = calE_* + s (E - E_*). A failed
 // cell gets bit 2^m in resistive_step_flagged and is counted. It keeps calE_*, except
-// under IMEX42L, where it takes the frozen-velocity (c6) field (see l42 below).
+// under methods with an explicit stage 0 (a_imp[0][0] == 0, i.e. IMEX42L and ARK436L2SA),
+// where it takes the frozen-velocity (c6) field (see explicit_stage0 below).
 // Jbar_cond += b_imp[m] sigma W [E_* + v x B - b v (E_*.v)] / (1 + lambda), lambda =
 // K W, b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h) (b8).
 extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
@@ -137,25 +143,26 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   const CCTK_REAL h = CCTK_DELTA_TIME;
   const int stage = *resistive_imex_stage;
+  require_stage_kind("AsterX_Resistive_ImplicitStep_Solve", stage, false);
   const CCTK_REAL bw = b_imp_weight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
   // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h for the
-  // Qcons update. It is 0 in a failed cell that keeps calE_*; under IMEX42L a failed cell
-  // takes the (c6) field and stores the current of that field.
+  // Qcons update. It is 0 in a failed cell that keeps calE_*; under methods with
+  // a_imp[0][0] == 0 a failed cell takes the (c6) field and stores the current of that
+  // field.
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
-  // IMEX42L (Izquierdo et al. 2022, Table 10) has a_imp[0][0] = 0: stage 0 takes the stiff
-  // source R_0 explicitly. Where the step-start E is off the Ohm relation (the final
-  // explicit increment leaves it there; only the implicit part is stiffly accurate),
-  // dt R_0 has size sigma dt |r|, and two stage bases calE_* carry it. With
+  // Methods with a_imp[0][0] == 0 (IMEX42L, Izquierdo et al. 2022 Table 10; and
+  // ARK436L2SA, Kennedy & Carpenter 2003) take the stiff source R_0 explicitly at stage 0.
+  // Where the step-start E is off the Ohm relation (the final explicit increment leaves
+  // it there; only the implicit part is stiffly accurate), dt R_0 has size sigma dt |r|,
+  // and intermediate stage bases calE_* carry it. With
   // g_j = (U^(j) - U_*^(j))/(a_imp[j][j] dt) the implicit source of stage j:
-  // - the base of stage 1 holds a_imp[1][0] dt R_0 = +(1/4) dt R_0 directly;
-  // - the base of stage 2 holds -(1/6) dt R_0 through a_imp[2][1] dt g_1, because
-  //   a_imp[2][0] = 0 and a stage 1 that returns an O(1) state has
-  //   dt g_1 = -dt R_0 + O(1);
-  // - in the base of stage 3 the term cancels when stages 1 and 2 return O(1) states
-  //   (solved, or the (c6) field below). Then dt g_2 = +(1/2) dt R_0 + O(1), and the
-  //   base holds (a_imp[3][0] - a_imp[3][1] + a_imp[3][2]/2) dt R_0
-  //   = (1/6 - 1/3 + 1/6) dt R_0 = 0.
+  // - stage 1 holds a_imp[1][0] dt R_0 directly (+(1/4) dt R_0 for both IMEX42L and
+  //   ARK436L2SA);
+  // - subsequent intermediate bases carry linear combinations of dt R_0 and earlier
+  //   dt g_j (e.g. -(1/6) dt R_0 at stage 2 for IMEX42L);
+  // - in the final stage base the stage-0 term cancels only if every earlier implicit
+  //   stage returns an O(1) state (solved, or the (c6) field below).
   // At fixed v the solved E (c6) weights the part of E_* perpendicular to v by
   // a = 1/(1 + K W) and the part along v by b = 1/(1 + K/W). Two consequences,
   // handled in stage_solve under explicit_stiff_stage0:
@@ -163,19 +170,21 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   //   admissible (Balsara 1, 50 cells, conductivity 1e6);
   // - a cell whose stage has no admissible solution (cold atmosphere falling onto a star,
   //   kinetic energy above its total energy) kept calE_*. A stage that keeps its base
-  //   has g_j = 0, so nothing cancelled the stage-0 term: in a cell that failed at every
-  //   stage, (1/6) dt R_0 reached the end of the step, and the next stage 0 multiplied
-  //   it by about sigma dt per step until the run stopped (TOV star, Z4cow).
+  //   has g_j = 0, so nothing cancelled the stage-0 term: a fraction of dt R_0 reached
+  //   the end of the step, and the next stage 0 multiplied it by about sigma dt per step
+  //   until the run stopped (TOV star, Z4cow).
   //   Such a cell now takes the frozen-velocity (c6) field, written like a solved one, and
   //   is still flagged and counted.
-  // Other methods leave explicit_stiff_stage0 false and are unchanged bit for bit.
-  const bool l42 = method_is_imex42l();
+  // Methods with a_imp[0][0] != 0 (IMEX32L) leave explicit_stiff_stage0 false and are
+  // unchanged bit for bit.
+  const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation), l42};
+                      bool(resistive_stiffness_continuation), explicit_stage0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // (e4)-(e6): under HOFV the base is the point values and the stage increment delta p goes
   // to dEvec_imp_tmp only (AsterX_Resistive_ImplicitStep_Write applies A_d); sigma = 0 skips.
   const bool ho = use_ho_fv;
@@ -186,7 +195,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
                               : vec<GFc, 5>{cgf(dens), cgf(tau), cgf(momx), cgf(momy), cgf(momz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> Ecs{gf_E(0)(p.I), gf_E(1)(p.I), gf_E(2)(p.I)};
         const auto keep = [&] {
@@ -226,10 +235,11 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           if (res.status == stage_status::failed) {
             resistive_step_flagged(p.I) += flag_bit;
             atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
-            if (!l42)
+            if (!explicit_stage0)
               return keep();
-            // IMEX42L: res.E is the (c6) field at the seed velocity, res.pv the seed; write
-            // it below exactly as a solved stage (calE, Jvec_cc, Jbar_cond).
+            // Explicit stage 0 (IMEX42L, ARK436L2SA): res.E is the (c6) field at the seed
+            // velocity, res.pv the seed; write it below exactly as a solved stage (calE,
+            // Jvec_cc, Jbar_cond).
           }
           E_new = res.E;
           v = res.pv.vel;
@@ -288,6 +298,117 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
             J(c)(p.I) = -a / h;
         }
       });
+}
+
+// gpu4 D1 stage diagnostic (resistive_stage_diag = yes, DESIGN 3.4, gates T-kick and
+// T-2): on the stage base an implicit solve is about to read, before the solve.
+//   excursion: max over cells of |E + v x B| / max(|E|, |B|), the distance of the base
+//     field from the ideal-Ohm field -v x B at the seed velocity v (HydroBaseX::vel; the
+//     previous stage's primitives under imex_stage_base_poststep = "light", the stage
+//     base's own recovery under "full"), relative to the field scale of the cell;
+//   excursion_abs / field_scale: max over cells of |E + v x B| and of max(|E|, |B|), so
+//     that excursion_abs / field_scale is the excursion relative to the global field
+//     scale (the per-cell ratio is dominated by cells near zeros of both fields);
+//   inadmissible: cells whose base fails the fixed-E admissibility pre-check of the solve
+//     (C04: U_f(E_*) > sqrt(D^2 + S_f^2));
+//   no_ideal_root: of those, the cells where the ideal-MHD recovery of the totals also
+//     fails, which the solve sends to its last resort without a Newton attempt (K013(2));
+//   base_c2p_failed / base_c2p_adjusted: resistive_c2p_outcome of the stage-base
+//     recovery under "full" (-1 under "light", which runs no recovery on the base).
+// Writes nothing on the grid; StageDiagReport reduces and prints one line per stage.
+namespace {
+enum stage_diag_slot : int { sd_exc = 0, sd_exc_abs, sd_scale, sd_inadm, sd_noideal, sd_c2pfail, sd_c2padj, sd_n };
+CCTK_REAL *stage_diag_acc() {
+  static CCTK_REAL *const a = [] {
+    auto *q = static_cast<CCTK_REAL *>(amrex::The_Managed_Arena()->alloc(sd_n * sizeof(CCTK_REAL)));
+    for (int i = 0; i < sd_n; ++i)
+      q[i] = 0;
+    return q;
+  }();
+  return a;
+}
+bool light_stage_base() {
+  int type;
+  const void *const pp = CCTK_ParameterGet("imex_stage_base_poststep", "ODESolvers", &type);
+  return pp && type == PARAMETER_KEYWORD &&
+         CCTK_EQUALS(*static_cast<const char *const *>(pp), "light");
+}
+} // namespace
+
+extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_StageDiag;
+  DECLARE_CCTK_PARAMETERS;
+  require_stage_kind("AsterX_Resistive_StageDiag", *resistive_imex_stage, false);
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
+                      bool(resistive_stiffness_continuation)};
+  const auto *const eos = EOSX::global_eos_3p_ig;
+  const CCTK_REAL kg = (eos->gamma - 1) / eos->gamma;
+  CCTK_REAL *const a = stage_diag_acc();
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const bool ho = use_ho_fv;
+  using GFc = GF3D2<const CCTK_REAL>;
+  const vec<GFc, 3> gf_E = ho ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
+                              : vec<GFc, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
+  const vec<GFc, 5> gf_U = ho ? vec<GFc, 5>{cgf(dens_pv), cgf(tau_pv), cgf(momx_pv), cgf(momy_pv), cgf(momz_pv)}
+                              : vec<GFc, 5>{cgf(dens), cgf(tau), cgf(momx), cgf(momy), cgf(momz)};
+  grid.loop_int_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+        const CCTK_REAL s = m.sqrtg;
+        const vec<CCTK_REAL, 3> E{gf_E(0)(p.I) / s, gf_E(1)(p.I) / s, gf_E(2)(p.I) / s};
+        const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
+        const prim_vars seed(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
+                             entropy(p.I), vec<CCTK_REAL, 3>{velx(p.I), vely(p.I), velz(p.I)},
+                             w_lorentz(p.I),
+                             vec<CCTK_REAL, 3>{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)});
+        const vec<CCTK_REAL, 3> d = E + cross_up(m, seed.vel, B);
+        const CCTK_REAL scale = std::fmax(std::sqrt(dot3(m, E, E)), std::sqrt(dot3(m, B, B)));
+        const CCTK_REAL dn = std::sqrt(dot3(m, d, d));
+        if (scale > 0)
+          atomics::Max(a + sd_exc, dn / scale);
+        atomics::Max(a + sd_exc_abs, dn);
+        atomics::Max(a + sd_scale, scale);
+        // The pre-check of stage_solve (resistive_implicit.hxx), on the same base.
+        const stage_problem pb{gf_U(0)(p.I) / s, (gf_U(1)(p.I) + gf_U(0)(p.I)) / s,
+                               vec<CCTK_REAL, 3>{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)} / s,
+                               B, E, 0, kg};
+        const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
+        if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B))) {
+          atomics::Add(a + sd_inadm, CCTK_REAL(1));
+          prim_vars pv = seed;
+          cons_vars cv(s * pb.D, s * pb.S, s * (pb.U_tot - pb.D), s * pb.D * seed.Ye, 0,
+                       s * pb.B);
+          const atmosphere no_atmo(0, 0, seed.Ye, 0, 0, 0, 0);
+          if (!ideal_solver_call(0, *eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv))
+            atomics::Add(a + sd_noideal, CCTK_REAL(1));
+        }
+        const int out = int(resistive_c2p_outcome(p.I));
+        if (out == int(c2p_fixedE_outcome::failed))
+          atomics::Add(a + sd_c2pfail, CCTK_REAL(1));
+        else if (out == int(c2p_fixedE_outcome::adjusted))
+          atomics::Add(a + sd_c2padj, CCTK_REAL(1));
+      });
+}
+
+extern "C" void AsterX_Resistive_StageDiagReport(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_StageDiagReport;
+  amrex::Gpu::streamSynchronize();
+  CCTK_REAL *const a = stage_diag_acc();
+  CCTK_REAL mx[3] = {a[sd_exc], a[sd_exc_abs], a[sd_scale]},
+            loc[4] = {a[sd_inadm], a[sd_noideal], a[sd_c2pfail], a[sd_c2padj]}, sum[4];
+  MPI_Allreduce(MPI_IN_PLACE, mx, 3, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  MPI_Allreduce(loc, sum, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  const bool light = light_stage_base();
+  CCTK_VINFO("RESISTIVE-STAGEDIAG it=%d stage=%d base=%s excursion=%.6e excursion_abs=%.6e "
+             "field_scale=%.6e inadmissible=%lld no_ideal_root=%lld base_c2p_failed=%lld "
+             "base_c2p_adjusted=%lld",
+             int(cctk_iteration), int(*resistive_imex_stage), light ? "light" : "full",
+             double(mx[0]), double(mx[1]), double(mx[2]), (long long)sum[0], (long long)sum[1],
+             light ? -1LL : (long long)sum[2], light ? -1LL : (long long)sum[3]);
+  for (int i = 0; i < sd_n; ++i)
+    a[i] = 0;
 }
 
 // (OPTIONS: global, last in each group): reduce the stage counters over MPI,

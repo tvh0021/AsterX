@@ -93,7 +93,11 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // tests only); a failed cell takes the graded atmosphere with E and B kept, with no
 // further recovery. All interior cells then reset DEnt = D * entropy (step 4).
 // A below-cut cell is reset without counting toward the fail streak (an exception to the fail-streak rule:
-// vacuum cells would trip the limit); only stage-0 flags and failed recoveries count.
+// vacuum cells would trip the limit). Failed recoveries count, and so do stage flags from
+// one stage: stage 0 for IMEX32L and IMEX42L (the v1 rule, unchanged), and the first
+// implicit stage, stage 1, for ARK436L2SA, whose explicit stage 0 never flags (gpu4 D1).
+// IMEX42L's stage 0 is explicit too, so under it only failed recoveries count. That is the
+// v1 behaviour; counting IMEX42L stage flags is a post-v1 question (main line, 2026-12-12).
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairCells;
   DECLARE_CCTK_PARAMETERS;
@@ -101,12 +105,23 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   CCTK_REAL *const a = acc();
   const int mode = cur_mode;
   const CCTK_REAL limit = resistive_fail_streak_limit;
+  int ptype;
+  const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
+  const bool ark = pmethod && ptype == PARAMETER_KEYWORD &&
+                   CCTK_EQUALS(*static_cast<const char *const *>(pmethod), "ARK436L2SA");
+  int first_imp = 0;
+  if (ark)
+    for (const int ns = ODESolvers_IMEXNumStages();
+         first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
+      ++first_imp;
+  const int streak_bit = 1 << first_imp;
   if (CCTK_EQUALS(resistive_fail_streak_action, "relax_E_to_ohm"))
     CCTK_ERROR("RESISTIVE-NOT-IMPLEMENTED: resistive_fail_streak_action = \"relax_E_to_ohm\" (v1.1)");
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
   // E06, (e13): under HOFV the repair reads and resets the point values (DEnt_pv included);
   // AsterX_Resistive_RepairApplyHO carries the change to the averages. dEvec is never written.
   const bool ho = use_ho_fv;
@@ -121,7 +136,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const CCTK_REAL cap_sigma = resistive_sigma_max, cap_ibeta = resistive_inv_beta_max;
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p);
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
         const CCTK_REAL s = m.sqrtg, dV = p.dx * p.dy * p.dz;
         CCTK_REAL mask_local =
             use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;
@@ -327,7 +342,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         if (mode != m_final)
           return;
         CCTK_REAL st = resistive_fail_streak(p.I);
-        st = ((sflag & 1) || rfail) ? st + 1 : 0;
+        st = ((!below && (sflag & streak_bit)) || rfail) ? st + 1 : 0;
         if (st >= limit) {
           atomics::Max(a + k_streak, st);
           atomics::Add(a + k_nlimit, CCTK_REAL(1));

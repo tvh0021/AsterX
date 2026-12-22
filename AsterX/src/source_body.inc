@@ -1,9 +1,9 @@
-        const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
-        const vec<CCTK_REAL, 3> beta_avg(
-            [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
+        // Metric at the cell centre: v1 2-vertex mean (MIO = 2) or the gpu4 E1 4th-order
+        // interpolation (MIO = 4, metric_interp_order; 2nd order in the outermost ghost layer).
+        const metric_pt<CCTK_REAL> m_cc = calc_metric_v2c<MIO>(alp, gf_beta, gf_g, p);
+        const CCTK_REAL alp_avg = m_cc.alp;
+        const vec<CCTK_REAL, 3> beta_avg = m_cc.beta;
+        const smat<CCTK_REAL, 3> g_avg = m_cc.g;
         /* Determinant of spatial metric */
         const CCTK_REAL detg = calc_det(g_avg);
         const CCTK_REAL sqrt_detg = sqrt(detg);

@@ -5,6 +5,8 @@
 #include <cctk_Parameters.h>
 
 #include "aster_utils.hxx"
+#include "hofv_ghost.hxx"
+#include "hofv_ghost_sync.hxx"
 #include "prim2con.hxx"
 #include "setup_eos.hxx"
 
@@ -78,9 +80,41 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
         }
       });
 
+  // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p)
           CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            vect<int, dim> side;
+            if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+              // Same cases as the loop above, with the one-sided stencil
+              if ((con2prim_flag(p.I) >= 6) &&
+                  ((LOflag(p.I) > 0.0) && shock_pv_fallback)) {
+                dens(p.I) = dens_pv(p.I);
+                momx(p.I) = momx_pv(p.I);
+                momy(p.I) = momy_pv(p.I);
+                momz(p.I) = momz_pv(p.I);
+                tau(p.I) = tau_pv(p.I);
+                DYe(p.I) = DYe_pv(p.I);
+                DEnt(p.I) = DEnt_pv(p.I);
+              } else if (HofvGhost::outer_flagged(con2prim_flag, p, side, 6) ||
+                         (cctk_iteration == 0)) {
+                const bool thetac =
+                    ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+                const CCTK_REAL c = thetac * one_over_24;
+                dens(p.I) = dens_pv(p.I) + c * HofvGhost::outer_laplace(dens_pv, p, side);
+                momx(p.I) = momx_pv(p.I) + c * HofvGhost::outer_laplace(momx_pv, p, side);
+                momy(p.I) = momy_pv(p.I) + c * HofvGhost::outer_laplace(momy_pv, p, side);
+                momz(p.I) = momz_pv(p.I) + c * HofvGhost::outer_laplace(momz_pv, p, side);
+                tau(p.I) = tau_pv(p.I) + c * HofvGhost::outer_laplace(tau_pv, p, side);
+                DYe(p.I) = DYe_pv(p.I) + c * HofvGhost::outer_laplace(DYe_pv, p, side);
+                DEnt(p.I) = DEnt_pv(p.I) + c * HofvGhost::outer_laplace(DEnt_pv, p, side);
+              }
+              // else: the average is unchanged, as in the loop above
+              return;
+            }
             // Use 2nd order accurate conversion
             // at boundary
             dens(p.I) = dens_pv(p.I);
@@ -123,9 +157,26 @@ extern "C" void AsterX_SetCellAverage_Initial(CCTK_ARGUMENTS) {
             DEnt_pv(p.I) + thetac * one_over_24 * laplace_3d(DEnt_pv, p);
       });
 
+  // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(
       grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        vect<int, dim> side;
+        if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+          const bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+          const CCTK_REAL c = thetac * one_over_24;
+          dens(p.I) = dens_pv(p.I) + c * HofvGhost::outer_laplace(dens_pv, p, side);
+          momx(p.I) = momx_pv(p.I) + c * HofvGhost::outer_laplace(momx_pv, p, side);
+          momy(p.I) = momy_pv(p.I) + c * HofvGhost::outer_laplace(momy_pv, p, side);
+          momz(p.I) = momz_pv(p.I) + c * HofvGhost::outer_laplace(momz_pv, p, side);
+          tau(p.I) = tau_pv(p.I) + c * HofvGhost::outer_laplace(tau_pv, p, side);
+          DYe(p.I) = DYe_pv(p.I) + c * HofvGhost::outer_laplace(DYe_pv, p, side);
+          DEnt(p.I) = DEnt_pv(p.I) + c * HofvGhost::outer_laplace(DEnt_pv, p, side);
+          return;
+        }
         dens(p.I) = dens_pv(p.I);
         momx(p.I) = momx_pv(p.I);
         momy(p.I) = momy_pv(p.I);
@@ -191,6 +242,22 @@ extern "C" void AsterX_SetConsIter(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   *cons_pv_iter = n_conspv_iters;
+
+  // gpu4 S-ghost: the cell averages seed every pass, so their physical ghosts
+  // must not depend on the box layout either.
+  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
+      HofvGhost::has_boundary_strip()) {
+    static const std::vector<int> averages = [&] {
+      std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector")};
+      if (use_resistive)
+        g.push_back(CCTK_GroupIndex("AsterX::dEvec"));
+      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+        for (const char *n : {"AsterX::Qcons", "AsterX::psi_E"})
+          g.push_back(CCTK_GroupIndex(n));
+      return g;
+    }();
+    HofvGhost::exchange_boundary_strip(averages);
+  }
 }
 
 extern "C" void AsterX_SetPVConsnMinus1(CCTK_ARGUMENTS) {
@@ -247,9 +314,26 @@ extern "C" void AsterX_SetPointValues(CCTK_ARGUMENTS) {
             DEnt(p.I) - thetac * one_over_24 * laplace_3d(DEntrhs, p);
       });
 
+  // gpu4 C2: one-sided deconvolution at physical outer ghosts, else v1.
+  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const vect<bool, dim> per = HofvGhost::periodic_dirs();
+  const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
       [=] CCTK_DEVICE(const PointDesc &p)
           CCTK_ATTRIBUTE_ALWAYS_INLINE {
+            vect<int, dim> side;
+            if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+              const bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
+              const CCTK_REAL c = thetac * one_over_24;
+              dens_pv(p.I) = dens(p.I) - c * HofvGhost::outer_laplace(densrhs, p, side);
+              momx_pv(p.I) = momx(p.I) - c * HofvGhost::outer_laplace(momxrhs, p, side);
+              momy_pv(p.I) = momy(p.I) - c * HofvGhost::outer_laplace(momyrhs, p, side);
+              momz_pv(p.I) = momz(p.I) - c * HofvGhost::outer_laplace(momzrhs, p, side);
+              tau_pv(p.I) = tau(p.I) - c * HofvGhost::outer_laplace(taurhs, p, side);
+              DYe_pv(p.I) = DYe(p.I) - c * HofvGhost::outer_laplace(DYe_rhs, p, side);
+              DEnt_pv(p.I) = DEnt(p.I) - c * HofvGhost::outer_laplace(DEntrhs, p, side);
+              return;
+            }
             // Use 2nd order accurate conversion at boundary
             dens_pv(p.I) = dens(p.I);
             momx_pv(p.I) = momx(p.I);
@@ -267,20 +351,21 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
 
   *cons_pv_iter -= 1;
 
+  // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
+  static const std::vector<int> groups = [&] {
+    std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
+    if (use_resistive)
+      g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
+    if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
+      for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
+        g.push_back(CCTK_GroupIndex(n));
+    return g;
+  }();
+
   int minghosts =
       min(cctk_nghostzones[0], min(cctk_nghostzones[1], cctk_nghostzones[2]));
   if (*cons_pv_iter == 0 ||
       ((n_conspv_iters - *cons_pv_iter) % minghosts == 0)) {
-    // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
-    static const std::vector<int> groups = [&] {
-      std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
-      if (use_resistive)
-        g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
-      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-        for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
-          g.push_back(CCTK_GroupIndex(n));
-      return g;
-    }();
 
     // Under subcycling, exchange same-level and physical-boundary ghosts only
     // so stage-accurate coarse-fine refinement ghosts deconvolved from
@@ -291,6 +376,13 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
     else
       SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
   }
+
+  // gpu4 S-ghost: after every pass, including the last one, which con2prim
+  // reads, give each physical ghost the value of its owning box. The next pass
+  // then reads the same physical ghosts for every box layout.
+  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
+      HofvGhost::has_boundary_strip())
+    HofvGhost::exchange_boundary_strip(groups);
 }
 /* END ITERATIVE POINT VALUED CONSERVATIVE VECTOR CALCULATION */
 

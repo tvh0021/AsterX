@@ -66,12 +66,16 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
     // the *_pv copies are zero at second order and the point values under HOFV.
     using namespace Resistive;
     const bool ho = use_ho_fv;
+    const int mio = metric_interp_order; // gpu4 E2 (S3)
+    const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
     grid.loop_int_device<1, 1, 1>(
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const smat<CCTK_REAL, 3> g{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
-                                     calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
-                                     calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
+          const smat<CCTK_REAL, 3> g =
+              mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+                       : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
+                                            calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
+                                            calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
           const CCTK_REAL detg = calc_det(g);
           const metric3 m{1, {0, 0, 0}, g, calc_inv(g, detg), sqrt(detg)};
           const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
@@ -102,13 +106,17 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
   }
 
   // Loop over the entire grid (0 to n-1 cells in each direction)
+  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         // Interpolate metric terms from vertices to center
-        const smat<CCTK_REAL, 3> g{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
-                                   calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
-                                   calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
+        const smat<CCTK_REAL, 3> g =
+            mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+                     : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
+                                          calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
+                                          calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
 
         prim pv;
         pv.rho = rho(p.I);

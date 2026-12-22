@@ -241,6 +241,35 @@ BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): r
 {
 } no
 
+# ----- gpu4 phase A0 scaffold. Declared with v1 defaults and no behaviour behind them;
+# AsterX_CheckGpu4Params refuses every non-default value until the named phase lands.
+
+BOOLEAN resistive_stage_diag "gpu4 D1: before each implicit solve, reduce and print (RESISTIVE-STAGEDIAG) the maximum stage-base excursion |E + v x B| (per cell relative to max(|E|, |B|), absolute, and the field scale), the fixed-E pre-check outcomes and the stage-base recovery outcomes" STEERABLE=never
+{
+} no
+
+BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B also at physical outer ghosts, all ghost layers (one-sided transverse Laplacian in the outermost layer)" STEERABLE=never
+{
+} no
+
+KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): treatment of the PV <-> cell-average conversion in the outermost layer at physical outer boundaries" STEERABLE=never
+{
+  "local" :: "v1: convert where the stencil fits, copy (second order) elsewhere"
+  "onesided" :: "gpu4 C2: in the outermost layer at physical outer faces use the one-sided second difference 2f0 - 5f1 + 4f2 - f3 in the direction that leaves the array (fourth order); inter-process and periodic ghosts stay as in v1 (copy, then sync)"
+} "local"
+
+CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S7, S12): order of the metric interpolation to cells, faces and edges (E1 source terms, E2 flux, prim2con, con2prim, rhs, B, edge EMF and resistive call sites; the Lorenz-gauge metric stays 2nd order)" STEERABLE=never
+{
+  2 :: "Second order (v1)"
+  4 :: "Fourth order (gpu4 E1, E2; 2nd order in the outermost ghost layer)"
+} 2
+
+KEYWORD hofv_source_quadrature "gpu4 E1 (S6) and D2 (S19): quadrature of the HOFV source terms (requires use_ho_fv when not product)" STEERABLE=never
+{
+  "product" :: "v1: product of cell-average factors"
+  "pointwise" :: "gpu4 E1: pointwise source density plus laplace_3d/24 (S6); D2: evolved-charge GLM source correction (S19)"
+} "product"
+
 restricted:
 
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never

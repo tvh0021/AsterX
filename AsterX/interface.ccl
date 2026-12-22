@@ -12,6 +12,22 @@ USES INCLUDE HEADER: reconstruct.hxx
 USES INCLUDE HEADER: aster_fd.hxx aster_interp.hxx aster_utils.hxx
 USES INCLUDE HEADER: prims.hxx cons.hxx atmo.hxx
 
+# Tableau facts of the active IMEX method, provided by ODESolvers (interface.ccl there;
+# gpu4 ledger K003). The resistive integrator reads the stage count, the implicit weights
+# b_imp[i] (which can be negative), the implicit diagonals and the explicit-first-stage
+# property from these instead of keeping copies keyed on the method name. Host functions.
+CCTK_INT FUNCTION ODESolvers_IMEXNumStages()
+USES FUNCTION ODESolvers_IMEXNumStages
+
+CCTK_INT FUNCTION ODESolvers_IMEXFirstStageExplicit()
+USES FUNCTION ODESolvers_IMEXFirstStageExplicit
+
+CCTK_REAL FUNCTION ODESolvers_IMEXImplicitWeight(CCTK_INT IN stage)
+USES FUNCTION ODESolvers_IMEXImplicitWeight
+
+CCTK_REAL FUNCTION ODESolvers_IMEXImplicitDiagonal(CCTK_INT IN stage)
+USES FUNCTION ODESolvers_IMEXImplicitDiagonal
+
 # Resistive pointwise headers (namespace AsterX::Resistive), shared with the suite's
 # AsterXResistiveTest thorn.
 INCLUDES HEADER: resistive/resistive_types.hxx IN resistive_types.hxx
@@ -81,6 +97,15 @@ CCTK_REAL Tt_i_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
 {
   Tt_x_pv, Tt_y_pv, Tt_z_pv 
 } "Point values of T^t_i used for source term"
+
+# gpu4 E1 (S6): cell-centred scratch for hofv_source_quadrature = "pointwise": the
+# pointwise source density alpha sqrt(gamma) s at every cell, written by
+# AsterX_SourceDensity and read by AsterX_SourceTerms (its cell average on the
+# interior). Storage only in that mode.
+CCTK_REAL hofv_src_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no" restrict="no"'
+{
+  src_tau_pv, src_momx_pv, src_momy_pv, src_momz_pv
+} "Pointwise geometric source density of tau and mom (gpu4 E1)"
 
 # DEnt is the conserved "evolved" entropy.
 # The corresponding primitive is stored in HydroBaseX::entropy.
