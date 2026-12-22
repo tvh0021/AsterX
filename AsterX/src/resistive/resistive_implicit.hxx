@@ -234,11 +234,12 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   bool ideal_tried = false;
   bool ideal_ok = false;
   const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;
-  // With ip.explicit_stiff_stage0 (IMEX42L) the E_* of stages 1 and 2 carries the
-  // stage-0 term of size sigma dt |r| (see AsterX_Resistive_ImplicitStep_Solve). The
-  // solved E (c6) weights the part of E_* perpendicular to v by 1/(1 + K W) and the part
-  // along v by 1/(1 + K/W). The pre-check and the last resort then use the (c6) field at
-  // the seed velocity, E_seed, in which the term carries those weights:
+  // With ip.explicit_stiff_stage0 (a_imp[0][0] == 0: IMEX42L, ARK436L2SA) intermediate
+  // stage bases E_* carry a stage-0 term of size sigma dt |r| (see
+  // AsterX_Resistive_ImplicitStep_Solve). The solved E (c6) weights the part of E_*
+  // perpendicular to v by 1/(1 + K W) and the part along v by 1/(1 + K/W). The pre-check
+  // and the last resort then use the (c6) field at the seed velocity, E_seed, in which
+  // the term carries those weights:
   // - pre-check: E_* is also tested at E_seed, closer to the solution than E_* is;
   // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would give
   //   this stage a zero implicit source, so the stage-0 term would not cancel in the

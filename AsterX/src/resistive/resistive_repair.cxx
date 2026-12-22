@@ -342,7 +342,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         if (mode != m_final)
           return;
         CCTK_REAL st = resistive_fail_streak(p.I);
-        st = ((sflag & streak_bit) || rfail) ? st + 1 : 0;
+        st = ((!below && (sflag & streak_bit)) || rfail) ? st + 1 : 0;
         if (st >= limit) {
           atomics::Max(a + k_streak, st);
           atomics::Add(a + k_nlimit, CCTK_REAL(1));
