@@ -258,12 +258,6 @@ KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): treatment of the PV <-> cell-averag
   "onesided" :: "gpu4 C2: in the outermost layer at physical outer faces use the one-sided second difference 2f0 - 5f1 + 4f2 - f3 in the direction that leaves the array (fourth order); inter-process and periodic ghosts stay as in v1 (copy, then sync)"
 } "local"
 
-CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S7, S12): order of the metric interpolation to cells, faces and edges (E1 source terms, E2 flux, prim2con, con2prim, rhs, B, edge EMF and resistive call sites; the Lorenz-gauge metric and AsterX_CheckPrims stay 2nd order)" STEERABLE=never
-{
-  2 :: "Second order (v1)"
-  4 :: "Fourth order (gpu4 E1, E2; 2nd order in the outermost ghost layer and where the 4-point metric is not positive definite)"
-} 2
-
 KEYWORD hofv_source_quadrature "gpu4 E1 (S6) and D2 (S19): quadrature of the HOFV source terms (requires use_ho_fv when not product)" STEERABLE=never
 {
   "product" :: "v1: product of cell-average factors"
@@ -292,6 +286,12 @@ KEYWORD resistive_charge_mode "How the charge density enters Ohm's law" STEERABL
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
 {
 } no
+
+CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S7, S12): order of the metric interpolation to cells, faces and edges (E1 source terms, E2 flux, prim2con, con2prim, rhs, B, edge EMF and resistive call sites; the Lorenz-gauge metric and AsterX_CheckPrims stay 2nd order)" STEERABLE=never
+{
+  2 :: "Second order (v1)"
+  4 :: "Fourth order (gpu4 E1, E2; 2nd order in the outermost ghost layer and where the 4-point metric is not positive definite)"
+} 2
 
 BOOLEAN shock_pv_fallback "In HO FV scheme, disable 4th order cell/face averaging when shocks are detected?" STEERABLE=never
 {

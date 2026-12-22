@@ -21,4 +21,5 @@ SHARES: AsterX
 USES KEYWORD recon_type
 USES BOOLEAN use_ho_fv
 USES BOOLEAN use_resistive
+USES CCTK_INT metric_interp_order
 USES BOOLEAN shock_pv_fallback

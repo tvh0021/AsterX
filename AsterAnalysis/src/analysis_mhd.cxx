@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 
+#include "aster_interp.hxx"
 #include "aster_utils.hxx"
 
 namespace AsterAnalysis {
@@ -30,6 +31,9 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Bvec{Bvecx, Bvecy, Bvecz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_vel{velx, vely, velz};
 
+  /* metric_interp_order = 4: the metric of con2prim, from which Bvec, Evec and w_lorentz come */
+  const int mio = metric_interp_order;
+
   /* inverse grid spacings (assumed uniform) */
   const CCTK_REAL idx = 1.0 / CCTK_DELTA_SPACE(0);
   const CCTK_REAL idy = 1.0 / CCTK_DELTA_SPACE(1);
@@ -39,12 +43,12 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         /* ---- metric averages at cell center ---- */
-        const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
-        const vec<CCTK_REAL, 3> beta_avg(
-            [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
+        const metric_pt<CCTK_REAL> m_avg =
+            mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p)
+                     : calc_metric_v2c<2>(alp, gf_beta, gf_g, p);
+        const CCTK_REAL alp_avg = m_avg.alp;
+        const vec<CCTK_REAL, 3> beta_avg = m_avg.beta;
+        const smat<CCTK_REAL, 3> g_avg = m_avg.g;
         const CCTK_REAL detg = calc_det(g_avg);
         const CCTK_REAL sqrt_detg = sqrt(detg);
 
@@ -279,6 +283,7 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
   const CCTK_REAL idz = 1.0 / CCTK_DELTA_SPACE(2);
 
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
+  const int mio = metric_interp_order;
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
@@ -287,9 +292,8 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
         // const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
         // const vec<CCTK_REAL, 3> beta_avg(
         //     [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
+        const smat<CCTK_REAL, 3> g_avg = mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
+                                                  : calc_gamma_v2c<2>(gf_g, p);
         const CCTK_REAL detg = calc_det(g_avg);
         const CCTK_REAL sqrt_detg = sqrt(detg);
 
