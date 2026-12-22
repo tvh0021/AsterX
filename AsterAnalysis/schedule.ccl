@@ -3,7 +3,7 @@
 if (compute_MHD) {
   STORAGE: mhd_analysis
   if (use_resistive) {
-    SCHEDULE AsterAnalysis_MHD AT analysis
+    SCHEDULE AsterAnalysis_MHD AT analysis AFTER ODESolvers_Analysis
     {
       LANG: C
       READS: ADMBaseX::metric(everywhere)
@@ -14,7 +14,7 @@ if (compute_MHD) {
       READS: HydroBaseX::press(everywhere)
       READS: HydroBaseX::vel(everywhere)
       READS: HydroBaseX::Bvec(everywhere)
-      READS: AsterX::Evec(interior)
+      READS: AsterX::Ediag(interior)
       READS: AsterX::zvec(everywhere)
       READS: AsterX::B_norm(everywhere)
       READS: AsterX::b2small(everywhere)
@@ -28,7 +28,7 @@ if (compute_MHD) {
       READS: AsterX::dBz_stag(everywhere)
       WRITES: mhd_analysis(interior)
     }
-    "Compute MHD analysis quantities from the evolved electric field"
+    "Compute MHD analysis quantities with the electric field of Ohm's law"
   } else {
     SCHEDULE AsterAnalysis_MHD AT analysis
     {

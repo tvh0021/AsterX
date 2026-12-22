@@ -20,8 +20,9 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   const bool use_v_vec = CCTK_EQUALS(recon_type, "v_vec");
-  /* Resistive runs evolve E (Evec, no storage otherwise); ideal runs use
-   * E = -v x B, which the expressions below assume unless noted. */
+  /* Resistive runs use Ediag, E from Ohm's law with the conduction current of
+   * the step. The stored Evec is off it by O(dt) with IMEX32L at sigma dt >> 1.
+   * Ideal runs use E = -v x B, which the expressions below assume unless noted. */
   const bool resistive = use_resistive;
 
   /* handy aliases for grid functions */
@@ -97,8 +98,8 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         vec<CCTK_REAL, 3> bs =
             (B_up / w_lorentz(p.I) + alp_avg * bs0 * velshift);
 
-        /* Evolved E of a resistive run: E^i, E_i, E x B, (E^2 + B^2)/2, and
-         * b^i = W (B - v x E)^i - b^0 beta^i. b2small already uses E there. */
+        /* E of a resistive run: E^i, E_i, E x B, (E^2 + B^2)/2, and
+         * b^i = W (B - v x E)^i - b^0 beta^i with its square b2. */
         const auto cross = [](const vec<CCTK_REAL, 3> &a,
                               const vec<CCTK_REAL, 3> &b) ARITH_INLINE {
           return vec<CCTK_REAL, 3>{a(1) * b(2) - a(2) * b(1),
@@ -106,24 +107,26 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
                                    a(0) * b(1) - a(1) * b(0)};
         };
         vec<CCTK_REAL, 3> E_up{0, 0, 0}, E_low{0, 0, 0}, ExB{0, 0, 0};
-        CCTK_REAL U_em = 0;
+        CCTK_REAL U_em = 0, b2 = b2small(p.I);
         if (resistive) {
-          E_up = vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
+          E_up = vec<CCTK_REAL, 3>{Ediagx(p.I), Ediagy(p.I), Ediagz(p.I)};
           E_low = calc_contraction(g_avg, E_up);
           ExB = cross(E_low, B_low) / sqrt_detg;
           U_em = 0.5 * (calc_contraction(E_up, E_low) + B2big);
-          bs = w_lorentz(p.I) * (B_up - cross(v_low, E_low) / sqrt_detg) -
-               bs0 * beta_avg;
+          bs = w_lorentz(p.I) * (B_up - cross(v_low, E_low) / sqrt_detg);
+          b2 = calc_contraction(calc_contraction(g_avg, bs), bs) -
+               pow2(alp_avg * bs0);
+          bs = bs - bs0 * beta_avg;
         }
 
         /* inverse Beta and magnetization */
-        mhd_press_ratio(p.I) = b2small(p.I) / (2.0 * press(p.I));
-        mhd_energy_ratio(p.I) = b2small(p.I) / (2.0 * rho(p.I));
+        mhd_press_ratio(p.I) = b2 / (2.0 * press(p.I));
+        mhd_energy_ratio(p.I) = b2 / (2.0 * rho(p.I));
 
         /* EM energy integrand: (E^2 + B^2)/2 * √γ = (B^2 - 0.5 b^2) * √γ for
          * the ideal E */
         magnetic_energy(p.I) =
-            (resistive ? U_em : B2big - 0.5 * b2small(p.I)) * sqrt_detg;
+            (resistive ? U_em : B2big - 0.5 * b2) * sqrt_detg;
 
         /* Kinetic energy: 0.5*(ρ + ρ ε + p) v^2 * W * √γ */
         const CCTK_REAL rhoH = rho(p.I) + rho(p.I) * eps(p.I) + press(p.I);
@@ -168,7 +171,7 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
                                  calc_contraction(E_up, beta_avg_low) * E_up +
                                  calc_contraction(B_up, beta_avg_low) * B_up))
                 : vec<CCTK_REAL, 3>(
-                      -alp_avg * (b2small(p.I) * u * utlow - bs * bstlow));
+                      -alp_avg * (b2 * u * utlow - bs * bstlow));
         poynting_flux_x(p.I) = S(0);
         poynting_flux_y(p.I) = S(1);
         poynting_flux_z(p.I) = S(2);
@@ -181,7 +184,7 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
             -(vtilde_low(1) * B_low(2) - vtilde_low(2) * B_low(1)),
             -(vtilde_low(2) * B_low(0) - vtilde_low(0) * B_low(2)),
             -(vtilde_low(0) * B_low(1) - vtilde_low(1) * B_low(0))};
-        /* The same coordinate-frame field, √γ (α E + β x B), from the evolved E */
+        /* The same coordinate-frame field, √γ (α E + β x B), from the resistive E */
         if (resistive)
           E = sqrt_detg * alp_avg * E_up + cross(beta_avg_low, B_low);
         const vec<CCTK_REAL, 3> S_alt{E(1) * B_up(2) - E(2) * B_up(1),
@@ -207,7 +210,7 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         }
 
         const CCTK_REAL Wtot =
-            rho(p.I) * (1.0 + eps(p.I)) + press(p.I) + b2small(p.I);
+            rho(p.I) * (1.0 + eps(p.I)) + press(p.I) + b2;
         auto lambda_MRI = [&](CCTK_REAL bi, CCTK_REAL bi_low,
                               CCTK_REAL &lambda) {
           const CCTK_REAL va = sqrt(bi * bi_low / Wtot);
