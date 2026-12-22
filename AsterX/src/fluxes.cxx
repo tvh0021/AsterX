@@ -77,20 +77,20 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
 
   // The face-flux correction of hydro_correction_order differentiates the point fluxes
   // of the (order - 2) / 2 neighbouring faces on each side, so the reconstruction runs
-  // that many faces into the ghost zones (use_ho_fv sets its own loop bounds). Without
-  // the extra ghosts the stencil reads outside the array.
+  // that many faces into the ghost zones. Without the extra ghosts the stencil reads
+  // outside the array. use_ho_fv does not use hydro_correction_order.
+  const int nloop = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
   {
     const int need = reconstruction == reconstruction_t::Godunov ? 1
                      : (reconstruction == reconstruction_t::minmod ||
                         reconstruction == reconstruction_t::monocentral)
                          ? 2
                          : 3;
-    const int extra = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
-    if (cctk_nghostzones[dir_i] < need + extra)
+    if (cctk_nghostzones[dir_i] < need + nloop)
       CCTK_VERROR("AsterX: hydro_correction_order = %d with this reconstruction "
                   "needs %d ghost zones in direction %d, but the grid has %d. "
                   "Increase CarpetX::ghost_size or lower hydro_correction_order.",
-                  int(hydro_correction_order), need + extra, dir_i,
+                  int(hydro_correction_order), need + nloop, dir_i,
                   int(cctk_nghostzones[dir_i]));
   }
 
@@ -210,7 +210,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
         // gf_theta(dir_i)(p.I) = 1.0;
       });
 
-  const int nloop = (hydro_correction_order - 2) / 2;
   // The loop body is fluxes_body.inc; each instantiation pastes it into its own
   // lambda, so the ideal lambda names nothing resistive.
   if constexpr (!resistive) {
