@@ -218,6 +218,7 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_StageDiag IN AsterX_Resistive_ImplicitStepGroup BEFORE AsterX_Resistive_ImplicitStep_Solve
       {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
         READS: cons_vector_pv(interior) dEvec_pv(interior)

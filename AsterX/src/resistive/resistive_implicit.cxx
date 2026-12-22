@@ -309,12 +309,14 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
 //   excursion_abs / field_scale: max over cells of |E + v x B| and of max(|E|, |B|), so
 //     that excursion_abs / field_scale is the excursion relative to the global field
 //     scale (the per-cell ratio is dominated by cells near zeros of both fields);
-//   inadmissible: cells whose base fails the fixed-E admissibility pre-check of the solve
-//     (C04: U_f(E_*) > sqrt(D^2 + S_f^2));
+//   inadmissible: cells whose base fails the admissibility pre-check of the solve
+//     (stage_base_admissible: U_f > sqrt(D^2 + S_f^2) at E_*, or at the seed-velocity
+//     field when the method takes its first stage explicitly);
 //   no_ideal_root: of those, the cells where the ideal-MHD recovery of the totals also
 //     fails, which the solve sends to its last resort without a Newton attempt (K013(2));
 //   base_c2p_failed / base_c2p_adjusted: resistive_c2p_outcome of the stage-base
 //     recovery under "full" (-1 under "light", which runs no recovery on the base).
+// Excised cells are left out of every entry: the solve does not run there.
 // Writes nothing on the grid; StageDiagReport reduces and prints one line per stage.
 namespace {
 enum stage_diag_slot : int { sd_exc = 0, sd_exc_abs, sd_scale, sd_inadm, sd_noideal, sd_c2pfail, sd_c2padj, sd_n };
@@ -339,8 +341,11 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_StageDiag;
   DECLARE_CCTK_PARAMETERS;
   require_stage_kind("AsterX_Resistive_StageDiag", *resistive_imex_stage, false);
+  const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  const CCTK_REAL h = CCTK_DELTA_TIME;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation)};
+                      bool(resistive_stiffness_continuation),
+                      ODESolvers_IMEXImplicitDiagonal(0) == 0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   const CCTK_REAL kg = (eos->gamma - 1) / eos->gamma;
   CCTK_REAL *const a = stage_diag_acc();
@@ -356,6 +361,9 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+        if (excise && (m.alp < alp_thresh ||
+                       (use_mask && AsterUtils::calc_avg_v2c(aster_mask_vc, p) != 1.0)))
+          return;
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> E{gf_E(0)(p.I) / s, gf_E(1)(p.I) / s, gf_E(2)(p.I) / s};
         const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
@@ -373,9 +381,11 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
         // The pre-check of stage_solve (resistive_implicit.hxx), on the same base.
         const stage_problem pb{gf_U(0)(p.I) / s, (gf_U(1)(p.I) + gf_U(0)(p.I)) / s,
                                vec<CCTK_REAL, 3>{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)} / s,
-                               B, E, 0, kg};
-        const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
-        if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B))) {
+                               B, E, h * m.alp * sigma, kg};
+        stage_point pt_seed;
+        if (ip.explicit_stiff_stage0)
+          pt_seed = stage_eval(m, pb, seed.w_lor * seed.vel);
+        if (!stage_base_admissible(m, pb, ip, pt_seed)) {
           atomics::Add(a + sd_inadm, CCTK_REAL(1));
           prim_vars pv = seed;
           cons_vars cv(s * pb.D, s * pb.S, s * (pb.U_tot - pb.D), s * pb.D * seed.Ye, 0,

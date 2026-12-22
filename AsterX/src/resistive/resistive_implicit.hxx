@@ -208,6 +208,18 @@ stage_continuation(const metric3 &m, stage_problem pb, const vec<CCTK_REAL, 3> &
   return at;
 }
 
+// Pre-check of stage_solve: true if the fixed-E admissibility (d2) holds at the stage
+// base E_*, or, under ip.explicit_stiff_stage0, at the (c6) field of the seed velocity
+// (pt_seed, read only then). Shared with the RESISTIVE-STAGEDIAG diagnostic.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+stage_base_admissible(const metric3 &m, const stage_problem &pb, const imp_params &ip,
+                      const stage_point &pt_seed) {
+  const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
+  return fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B)) ||
+         (ip.explicit_stiff_stage0 &&
+          fixedE_admissible(m, pb.D, pt_seed.U_f, pb.S - cross_lo(m, pt_seed.E, pb.B)));
+}
+
 // Stage solve on the undensitized problem, chain of (d7): pre-check, grid seed,
 // ideal-MHD seed, continuation (ip.continuation), last resort. The last resort is
 // stage_status::failed with E = E_* and pv = seed (d12); with ip.explicit_stiff_stage0
@@ -253,10 +265,7 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   }
   // Pre-check: an inadmissible stage base with no ideal-MHD root goes straight
   // to the last resort; with an ideal root it runs the full chain.
-  const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
-  if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B)) &&
-      !(ip.explicit_stiff_stage0 &&
-        fixedE_admissible(m, pb.D, pt_seed.U_f, pb.S - cross_lo(m, pt_seed.E, pb.B)))) {
+  if (!stage_base_admissible(m, pb, ip, pt_seed)) {
     ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);
     ideal_tried = true;
     if (!ideal_ok)
