@@ -126,9 +126,8 @@ A thornlist given to GetComponents downloads the upstream AsterX, CarpetX and Sp
 
 ## Build
 
-The mode is part of one Cactus executable built from the checkouts above, with the usual `gmake` call, a thornlist and an option list. Three things differ from a stock build:
+The mode is part of one Cactus executable built from the checkouts above, with the usual `gmake` call, a thornlist and an option list. Two things differ from a stock build (three up to 1.1.0, which also needs `-I<Cactus>/arrangements/CarpetX/CarpetX/src` in `CXXFLAGS`; on `resistive/next` AsterX asks for the CarpetX headers itself):
 
-- Add `-I<Cactus>/arrangements/CarpetX/CarpetX/src` to `CXXFLAGS` in the option list. Without it the compile stops with `schedule.hxx: No such file or directory`.
 - Name an AMReX install built with the same compiler in `AMREX_DIR`. Without one, `AMREX_DIR = BUILD` makes the thorn `ExternalLibraries/AMReX` build the AMReX release it carries; that route was not checked.
 - Point the Open MPI compiler wrappers at the compilers of your option list, and set `CC`, `CXX` and `FC` to the wrappers, as in the lines below. Without this, the CMake step of the ADIOS2 library that Cactus builds calls the Homebrew `mpicc` with its default compiler, Apple clang, which has no `-fopenmp`, and the build stops.
 

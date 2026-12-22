@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## Unreleased (branch `resistive/next`)
 
-Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 1.1.0 values; default ideal and resistive schedules (`BI2`) and ideal output (`BI1`) remain unchanged.
+Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 1.1.0 behaviour. The fixes marked "also ideal" below reach runs without resistive mode.
 
 ### Added
 
@@ -20,6 +20,24 @@ Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 
 
 - Generalized explicit-stage-0 handling (`explicit_stiff_stage0`) from `IMEX42L`-only to `ODESolvers_IMEXImplicitDiagonal(0) == 0`, so `ARK436L2SA` shares the stage-0 admissibility check and frozen-velocity fallback field.
 - Updated `AsterX_Resistive_RepairCells` (`resistive_repair.cxx`) so atmosphere cells below the density cut (`D <= sqrt(g) * rho_cut`) no longer increment `resistive_fail_streak` from an implicit stage flag (matching the documented atmosphere rule; applies to `ARK436L2SA` stage 1 and `IMEX32L` stage 0).
+- AsterX asks CarpetX for the headers it includes, so the build no longer needs `-I<Cactus>/arrangements/CarpetX/CarpetX/src`.
+- `ODESolvers::imex_stage_base_poststep = "light"` with an active Z4cow is refused at start-up (`RESISTIVE-REFUSE-LIGHT-Z4COW`). It used to stop in the first step.
+- CarpetX rejects settings that never worked: the parameters `out_openpmd_2d_vars`, `out_openpmd_2d_every`, `out_silo_2d_vars`, `out_silo_2d_every` and `rechop_on_recovery`, which no code read, and the `prolongation_type` values `poly-cons3lfb-hermite` and `poly-eno3lfb-hermite`, which stopped the driver. Remove them from old parameter files (also ideal).
+
+### Fixed
+
+- Growth of the vector potential in periodic boxes on GPUs (CarpetX, also ideal). A ghost point on a periodic boundary plane that is also outside the domain in a second direction could take its value from either stored copy of the boundary point, depending on the order of the GPU threads. With the generalized Lorenz gauge this made A and Ψ grow from rounding errors until B was lost. Such a ghost point now always takes the copy on its own side. In a forced reproduction on a CPU (oblique charged wave, 32 cells, conductivity 1e8) A grew by 4.7% per step and the run stopped at step 1065; with the fix it does not grow in 1500 steps. The ghost fill of a periodic domain now takes 2, 4 or 8 passes for face-, edge- and vertex-centred fields. New CarpetX tests: `TestSymmetries/periodic_jump` and `periodic_jump_boxes`.
+- `IMEX42L` and `ARK436L2SA` with `use_ho_fv = yes` at high conductivity. The stage solve works on point values of E, and the part of the cell average that the conversion to point values leaves out was never relaxed. It grew without bound once σ times the time step was about 1e3 or more. That part now takes the linear part of the same implicit solve. `IMEX32L` and second-order runs are unchanged.
+- NaN in the resistive flux near a black-hole horizon. The velocity limiter computed W from the velocity and the metric at the face, which fails where that metric gives a speed above 1. It now starts from the reconstructed W v.
+- `AsterX::metric_interp_order = 4` next to a puncture or inside a horizon. The 4-point interpolation can return a metric that is not positive definite. Such a point now uses the 2-point mean, and the source terms use second-order gradients there.
+- `AsterX::hydro_correction_order` with too few ghost zones read outside the array. It now stops the run at the first flux computation with a message (also ideal). The correction needs (order - 2)/2 ghost zones more than the reconstruction, for example 3 with minmod and 4 with PPM at order 4.
+- `magnetic_energy`, the Poynting flux outputs of AsterAnalysis and `b2small` used the ideal electric field in resistive runs. They now use the evolved one. Ideal output is unchanged.
+- `AsterX::resistive_stage_diag` counted cells as inadmissible that the solve accepts, and counted excised cells.
+- `AsterX_Prim2Con_Initial` declares the ghost layer of the metric that it reads (also ideal; no change to results).
+- CarpetX, with subcycling (also ideal): a run that starts at a nonzero `Cactus::cctk_initial_time` keeps it in the first step, and a checkpoint waits until all levels are at the same time. A checkpoint written in between recovered without a message and gave wrong results. A run that ends in between writes no final checkpoint and says so.
+- CarpetX `loop_mixpn_device` visited some faces twice on tiled boxes, and two threads could update the same flux. With `hydro_correction_order` 4 or 6 and `use_pplim = yes`, ideal results changed from run to run.
+- Z4c stopped at start-up with its default `calc_ADMRHS_vars = yes` because three ADMBaseX groups had no storage (SpacetimeX). PoissonX had the same defect for one variable; its example still stops later, at an outer boundary that is not set.
+- `carpetx.th` lists `TestODESolversIMEX`, and `spacetimex.th` lists Z4cow.
 
 ## 1.1.0 (tag `resistive/v1.1.0`), 2026-12-21
 
