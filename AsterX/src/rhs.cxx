@@ -295,7 +295,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
                 // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
                 const smat<CCTK_REAL, 3> K_lo =
-                    mi4 ? calc_smat_v2c<4>(gf_K, q)
+                    mi4 ? calc_curv4_v2c(gf_g, gf_K, q)
                         : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {
                             return calc_avg_v2c(gf_K(a, b), q);
                           });

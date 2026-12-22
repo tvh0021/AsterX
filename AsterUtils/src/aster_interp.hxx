@@ -494,6 +494,19 @@ calc_gamma_v2c(const smat<GF3D2<const T>, 3> &gf, const PointDesc &p) {
   return g;
 }
 
+// K_ij at the cell centre at order 4, or the 2-point mean at the cells where
+// calc_metric_v2c<4> takes it, so that metric and curvature stay consistent.
+template <typename T>
+CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<T, 3>
+calc_curv4_v2c(const smat<GF3D2<const T>, 3> &gf_g,
+               const smat<GF3D2<const T>, 3> &gf_k, const PointDesc &p) {
+  const smat<T, 3> g = calc_smat_v2c<4>(gf_g, p);
+  return interp4_detail::positive_definite(g(0, 0), g(0, 1), g(0, 2), g(1, 1),
+                                           g(1, 2), g(2, 2))
+             ? calc_smat_v2c<4>(gf_k, p)
+             : calc_smat_v2c<2>(gf_k, p);
+}
+
 // Value and gradient at the cell centre from one pass over the 64-vertex stencil:
 // returns {f, d_x f, d_y f, d_z f}. Value: calc_interp4_v2c. Derivative along d:
 // 4th-order midpoint difference (1, -27, 27, -1)/(24 dx) along d, interpolated with
