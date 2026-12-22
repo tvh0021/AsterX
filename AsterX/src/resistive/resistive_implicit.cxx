@@ -272,7 +272,17 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
 }
 
 // (e5), row 273 under HOFV: calE += A_d(delta p) where that is nonzero; the evolved
-// stage current is the cell average -A_d(delta p)/h.
+// stage current is the cell average -(increment of calE)/h.
+//
+// Methods with a_imp[0][0] == 0 (IMEX42L, ARK436L2SA) add one more term. The point values
+// are a truncated inverse of A_d: after n = n_conspv_iters passes the base satisfies
+//   calE_* = A_d(calE_*,pv) + r,   |r| <= eps^(n+1) |calE_*|,
+// with eps = 1/3 (2D) or 1/2 (3D) at the grid frequency. The solve sees calE_*,pv only, so
+// r would keep its value while the rest of calE_* relaxes. The explicit stage 0 puts a term
+// of size sigma dt |E + v x B| into calE_*, so r reaches the next step multiplied by about
+// eps^(n+1) sigma dt and grows without bound once that exceeds 1 (2D, n = 5: sigma dt of
+// about 1e3). r therefore takes the linear part of the same implicit solve at the
+// seed velocity, r -> (c6)(E_* = r, B = 0). IMEX32L has no such term and is unchanged.
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
@@ -280,6 +290,12 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved"), fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz}, J{Jccx, Jccy, Jccz};
+  const vec<GF3D2<const CCTK_REAL>, 3> Epv{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)};
+  const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  const bool relax_rest = ODESolvers_IMEXImplicitDiagonal(0) == 0 && sigma != 0;
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_interp_order;
   static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
   const auto &pd = CarpetX::ghext->patchdata.at(grid.patch);
   const auto &gd = *pd.leveldata.at(grid.level).groupdata.at(gi);
@@ -290,8 +306,21 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool theta_c = LOflag(p.I) == 0 || !fb;
+        vec<CCTK_REAL, 3> dr{0, 0, 0};
+        if (relax_rest) {
+          // dEvec_pv is set in every ghost cell, so A_d needs no one-sided closure here.
+          vec<CCTK_REAL, 3> r;
+          for (int c = 0; c < 3; ++c)
+            r(c) = E(c)(p.I) - hofv_cell_avg_Ad(Epv(c), p, theta_c);
+          const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+          const CCTK_REAL W = w_lorentz(p.I);
+          dr = efield_fixed_velocity(m, vec<CCTK_REAL, 3>{velx(p.I), vely(p.I), velz(p.I)}, W,
+                                     vec<CCTK_REAL, 3>{0, 0, 0}, r, h * m.alp * sigma * W) - r;
+        }
         for (int c = 0; c < 3; ++c) {
-          const CCTK_REAL a = hofv_cell_avg_Ad(dp(c), p, theta_c, uncov);
+          CCTK_REAL a = hofv_cell_avg_Ad(dp(c), p, theta_c, uncov);
+          if (relax_rest)
+            a += dr(c);
           if (a != 0)
             E(c)(p.I) += a;
           if (evolved)

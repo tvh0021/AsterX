@@ -281,6 +281,8 @@ if (use_resistive)
         {
           LANG: C
           READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
+          READS: dEvec_pv(everywhere) HydroBaseX::vel(interior) w_lorentz(interior)
+          READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
           WRITES: dEvec(interior) Jvec_cc(interior)
           SYNC: Jvec_cc
         } "Apply A_d of the stage increment to E and the stage current (e5)"
@@ -291,6 +293,8 @@ if (use_resistive)
         {
           LANG: C
           READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
+          READS: dEvec_pv(everywhere) HydroBaseX::vel(interior) w_lorentz(interior)
+          READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
           WRITES: dEvec(interior)
         } "Apply A_d of the stage increment to E (e5)"
       }
