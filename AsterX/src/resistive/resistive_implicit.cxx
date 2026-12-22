@@ -159,8 +159,11 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // eps^(n+1) sigma dt and grows without bound once that exceeds 1 (2D, n = 5: sigma dt of
 // about 1e3). r therefore takes the linear part of the same implicit solve at the solved
 // velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond and Jvec_cc. Stage 0
-// has the matching explicit source, so every stage applies the same Ohm operator to the
-// cell average. IMEX32L has no stage-0 term and is unchanged.
+// has the matching explicit source. The solve splits the cell average into A_d(point values)
+// and r, and A_d does not commute with a varying Ohm coefficient, so the stages still differ
+// from one linear operator by O(h^2) times r. That leaves a small floor of low order in time
+// with n = 1 (KNOWN-LIMITATIONS-resistive.md, section 6). It is not seen with n >= 2.
+// IMEX32L has no stage-0 term and is unchanged.
 extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Solve;
   DECLARE_CCTK_PARAMETERS;
