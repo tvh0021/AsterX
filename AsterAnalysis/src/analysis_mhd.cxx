@@ -21,12 +21,12 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
 
   const bool use_v_vec = CCTK_EQUALS(recon_type, "v_vec");
   /* E of a resistive run. The stored Evec of IMEX32L is off Ohm's law by O(dt)
-   * at sigma dt >> 1. Ediag, E from Ohm's law, has no such error, but its current
-   * is the mean over the step, which is worse than Evec at sigma dt << 1. On a
-   * moving star the errors cross at sigma dt = 0.7. Ideal runs use E = -v x B,
-   * which the expressions below assume unless noted. */
+   * at alpha sigma dt >> 1. Ediag, E from Ohm's law, has no such error, but its
+   * current is the mean over the step, which is worse than Evec at
+   * alpha sigma dt << 1. On a moving star the errors cross at sigma dt = 0.7.
+   * Ideal runs use E = -v x B, which the expressions below assume unless noted. */
   const bool resistive = use_resistive;
-  const bool stiff = conductivity_sigma * CCTK_DELTA_TIME >= 1;
+  const CCTK_REAL sigma_dt = conductivity_sigma * CCTK_DELTA_TIME;
 
   /* handy aliases for grid functions */
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -112,8 +112,9 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         vec<CCTK_REAL, 3> E_up{0, 0, 0}, E_low{0, 0, 0}, ExB{0, 0, 0};
         CCTK_REAL U_em = 0, b2 = b2small(p.I);
         if (resistive) {
-          E_up = stiff ? vec<CCTK_REAL, 3>{Ediagx(p.I), Ediagy(p.I), Ediagz(p.I)}
-                       : vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
+          E_up = alp_avg * sigma_dt >= 1
+                     ? vec<CCTK_REAL, 3>{Ediagx(p.I), Ediagy(p.I), Ediagz(p.I)}
+                     : vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
           E_low = calc_contraction(g_avg, E_up);
           ExB = cross(E_low, B_low) / sqrt_detg;
           U_em = 0.5 * (calc_contraction(E_up, E_low) + B2big);
