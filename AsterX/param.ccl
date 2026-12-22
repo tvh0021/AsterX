@@ -140,13 +140,8 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
 } 1
 
 # ----- resistive GRMHD (v1).
-# use_resistive, initial_E_type and resistive_charge_mode are restricted (below) so that
-# AsterSeeds and the suite thorns can share them.
-
-CCTK_REAL conductivity_sigma "Constant electrical conductivity sigma (non-finite refused, > 1e8 warns)" STEERABLE=recover
-{
-  0:* :: "non-negative"
-} 0.0
+# use_resistive, conductivity_sigma, initial_E_type and resistive_charge_mode are restricted
+# (below) so that AsterAnalysis, AsterSeeds and the suite thorns can share them.
 
 CCTK_REAL resistive_glm_kappa "GLM damping kappa_E of Psi_E (0 allowed for the undamped arm; the bound on alpha (K + kappa_E) dt is checked on the mesh)" STEERABLE=recover
 {
@@ -269,6 +264,11 @@ restricted:
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never
 {
 } no
+
+CCTK_REAL conductivity_sigma "Constant electrical conductivity sigma (non-finite refused, > 1e8 warns)" STEERABLE=recover
+{
+  0:* :: "non-negative"
+} 0.0
 
 KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
 {

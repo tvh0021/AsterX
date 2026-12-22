@@ -14,7 +14,7 @@ if (compute_MHD) {
       READS: HydroBaseX::press(everywhere)
       READS: HydroBaseX::vel(everywhere)
       READS: HydroBaseX::Bvec(everywhere)
-      READS: AsterX::Ediag(interior)
+      READS: AsterX::Evec(interior) AsterX::Ediag(interior)
       READS: AsterX::zvec(everywhere)
       READS: AsterX::B_norm(everywhere)
       READS: AsterX::b2small(everywhere)
@@ -28,7 +28,7 @@ if (compute_MHD) {
       READS: AsterX::dBz_stag(everywhere)
       WRITES: mhd_analysis(interior)
     }
-    "Compute MHD analysis quantities with the electric field of Ohm's law"
+    "Compute MHD analysis quantities from the electric field of the resistive run"
   } else {
     SCHEDULE AsterAnalysis_MHD AT analysis
     {
