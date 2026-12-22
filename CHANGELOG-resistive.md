@@ -11,8 +11,8 @@ Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 
 - Fourth-order IMEX integrator `ODESolvers::method = "ARK436L2SA"` (Kennedy & Carpenter ARK4(3)6L[2]SA, 6 stages, explicit stage 0, stiffly accurate implicit part) in CarpetX `ODESolvers`, admitted by AsterX resistive mode with GLM damping bounds (warn 3.40, refuse 4.20). `IMEX32L` remains recommended for second-order runs and `IMEX42L` stays available through 1.x.
 - Opt-in fourth-order resistive HOFV upgrades:
   - `AsterX::metric_interp_order = 4` (default `2`): fourth-order vertex-to-cell, vertex-to-face and vertex-to-edge metric interpolation at HOFV call sites (prints `RESISTIVE-WARN-METRIC-PARTIAL` at start-up).
-  - `AsterX::hofv_source_quadrature = "pointwise"` (default `"product"`): split pointwise HOFV source quadrature and fourth-order cleaning-flux correction (refused when `use_ho_fv = no`).
-  - `AsterX::hofv_ghost_faceB_pv = "extrap4"` and `AsterX::hofv_ghost_conversion = "onesided"` (defaults `"off"` and `"centered"`): one-sided fourth-order physical outer ghost stencils with single-owner inter-box boundary synchronization (`AsterX_SyncPhysicaldB`).
+  - `AsterX::hofv_source_quadrature = "pointwise"` (default `"product"`): split pointwise HOFV source quadrature and the fourth-order correction of the charge-cleaning (GLM) source (refused when `use_ho_fv = no`).
+  - `AsterX::hofv_ghost_faceB_pv = yes` and `AsterX::hofv_ghost_conversion = "onesided"` (defaults `no` and `"local"`): one-sided fourth-order physical outer ghost stencils with single-owner inter-box boundary synchronization (`AsterX_SyncPhysicaldB`).
   - `AsterX::resistive_stage_diag` (default `no`): per-stage implicit solve diagnostic hook.
 - Opt-in `ODESolvers::imex_stage_base_poststep = "light"` (default `"full"`) in CarpetX `ODESolvers`, with matching AsterX `ODESolvers_PreImplicitStep` hooks, for Cowling and other fixed-spacetime runs only. Evolving spacetimes (`Z4cow`, `Z4c`) must use `"full"`.
 
