@@ -16,10 +16,11 @@ ActiveThorns = "
 # Checkpoint half of a checkpoint/recover pair (see
 # recover-Sound_wave_AMR_SC_shockdetector.par). The physics is that of
 # Sound_wave_AMR_SC_reflux.par (two levels, subcycling, RK4, reflux) with
-# the derivative shock detector on. The run writes an openPMD checkpoint at
+# the derivative shock detector on. The run asks for an openPMD checkpoint at
 # iteration 5, where the two levels are on different clocks (3 and 5/2
-# coarse steps), and continues to iteration 8 as the uninterrupted baseline
-# for the recover run.
+# coarse steps). CarpetX postpones it to iteration 6, where the clocks agree.
+# The run continues to iteration 8 as the uninterrupted baseline for the
+# recover run, whose stored checkpoint is from iteration 5.
 #
 # The grid differs from the base: 16 coarse cells in y and z instead of 8,
 # and a refined box centred on the origin. A mid-cycle checkpoint holds the
