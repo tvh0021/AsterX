@@ -100,6 +100,13 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
                 "use_resistive needs IMEX32L, IMEX42L or ARK436L2SA",
                 method);
+  // "light" replaces ODESolvers_PostStep on the stage base by a group that syncs the
+  // AsterX state only; the state of an evolved spacetime would stay invalid.
+  if (CCTK_EQUALS(ext_keyword("imex_stage_base_poststep", "ODESolvers"), "light") &&
+      CCTK_IsThornActive("Z4cow"))
+    CCTK_VERROR("RESISTIVE-REFUSE-LIGHT-Z4COW: ODESolvers::imex_stage_base_poststep = "
+                "\"light\" with an evolved spacetime (Z4cow): nothing syncs the "
+                "Z4cow variables on the stage base; use \"full\"");
   // Stage count, weights and the explicit-first-stage fact come from ODESolvers (gpu4 K003).
   if (!CCTK_IsFunctionAliased("ODESolvers_IMEXNumStages") ||
       !CCTK_IsFunctionAliased("ODESolvers_IMEXFirstStageExplicit") ||
@@ -220,12 +227,8 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
-// gpu4 phase A0 scaffold: the parameters exist with v1 defaults and no behaviour, so a
-// non-default value is refused rather than silently ignored (hofv_ghost_faceB_pv is
-// implemented by phase B2, resistive_stage_diag by phase D1 and
-// hofv_ghost_conversion by phase C2, metric_interp_order and hofv_source_quadrature by
-// phase E1, and none is refused any more at its implemented values). Applies whether or not
-// use_resistive is set.
+// Checks of metric_interp_order and hofv_source_quadrature at non-default values,
+// whether or not use_resistive is set.
 extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -233,12 +236,15 @@ extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
   // source.cxx and source_body.inc, S7, S12 in rhs.cxx) and at the cell-centre, face and
   // edge metric call sites of the HOFV path (E2: prim2con, con2prim, flux face metric and
   // floors, rhs, computeBfromA, edge EMF, resistive cell_metric callers). The Lorenz-gauge
-  // metric (CalcFstag) stays 2nd order (ledger K006), so it is accepted with a warning.
+  // metric (CalcFstag, ledger K006) and the initial-data check (AsterX_CheckPrims) stay
+  // 2nd order, so it is accepted with a warning.
   if (metric_interp_order == 4)
     CCTK_VWARN(CCTK_WARN_ALERT,
-               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 acts on every "
-               "metric interpolation of the HOFV path (gpu4 E1, E2); the Lorenz-gauge "
-               "metric in CalcFstag stays 2nd order (ledger K006)");
+               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 leaves two "
+               "metric interpolations at 2nd order: the Lorenz-gauge metric in "
+               "CalcFstag (ledger K006) and the initial-data check AsterX_CheckPrims. "
+               "It also drops to 2nd order where the 4-point 3-metric is not positive "
+               "definite, as next to a puncture");
   // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
   // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
   // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.

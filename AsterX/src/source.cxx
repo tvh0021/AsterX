@@ -168,16 +168,23 @@ geom_v2c(const GF3D2<const CCTK_REAL> &alp, const vec<GF3D2<const CCTK_REAL>, 3>
          const smat<GF3D2<const CCTK_REAL>, 3> &gf_g,
          const smat<GF3D2<const CCTK_REAL>, 3> &gf_k, const PointDesc &p) {
   if constexpr (MIO == 4) {
-    const array<CCTK_REAL, 4> ga = calc_interp4_grad4_v2c(alp, p);
-    const vec<array<CCTK_REAL, 4>, 3> gb(
-        [&](int i) ARITH_INLINE { return calc_interp4_grad4_v2c(gf_beta(i), p); });
-    const smat<array<CCTK_REAL, 4>, 3> gg(
-        [&](int i, int j) ARITH_INLINE { return calc_interp4_grad4_v2c(gf_g(i, j), p); });
+    // Values, gradients and K_ij drop to 2nd order together, at the cells where
+    // calc_metric_v2c<4> does (3-metric not positive definite).
+    const smat<CCTK_REAL, 3> g4 = calc_smat_v2c<4>(gf_g, p);
+    const bool o2 = !interp4_detail::positive_definite(
+        g4(0, 0), g4(0, 1), g4(0, 2), g4(1, 1), g4(1, 2), g4(2, 2));
+    const array<CCTK_REAL, 4> ga = calc_interp4_grad4_v2c(alp, p, o2);
+    const vec<array<CCTK_REAL, 4>, 3> gb([&](int i) ARITH_INLINE {
+      return calc_interp4_grad4_v2c(gf_beta(i), p, o2);
+    });
+    const smat<array<CCTK_REAL, 4>, 3> gg([&](int i, int j) ARITH_INLINE {
+      return calc_interp4_grad4_v2c(gf_g(i, j), p, o2);
+    });
     return cc_geom{
         ga[0],
         vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE { return gb(i)[0]; }),
         smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE { return gg(i, j)[0]; }),
-        calc_smat_v2c<4>(gf_k, p),
+        o2 ? calc_smat_v2c<2>(gf_k, p) : calc_smat_v2c<4>(gf_k, p),
         vec<CCTK_REAL, 3>([&](int k) ARITH_INLINE { return ga[k + 1]; }),
         vec<vec<CCTK_REAL, 3>, 3>([&](int k) ARITH_INLINE {
           return vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE { return gb(i)[k + 1]; });

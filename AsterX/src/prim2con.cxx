@@ -72,7 +72,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
         grid.nghostzones,
         [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           const smat<CCTK_REAL, 3> g =
-              mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+              mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
                        : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
                                             calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
                                             calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
@@ -113,7 +113,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         // Interpolate metric terms from vertices to center
         const smat<CCTK_REAL, 3> g =
-            mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+            mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
                      : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
                                           calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
                                           calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};

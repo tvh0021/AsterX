@@ -6,8 +6,8 @@
 // array in the outermost layer. v1 copies there (second order). At the
 // physical outer ghosts, where a ghost sync cannot reach, "onesided" uses in
 // each direction that leaves the array the one-sided second difference
-// 2 f0 - 5 f1 + 4 f2 - f3, which equals h^2 f'' + O(h^4) h^2, so the
-// correction stays O(h^4). Directions that stay inside the array use the
+// 2 f0 - 5 f1 + 4 f2 - f3 = h^2 f'' - (11/12) h^4 f'''' + ..., so the
+// conversion error stays O(h^4). Directions that stay inside the array use the
 // centred second difference. Points outside every physical outer ghost zone
 // that are outermost across an inter-process or periodic face are left to v1
 // (copy, then the group sync overwrites them).

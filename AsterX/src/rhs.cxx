@@ -295,7 +295,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
                 // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
                 const smat<CCTK_REAL, 3> K_lo =
-                    mi4 ? calc_smat_v2c<4>(gf_K, q)
+                    mi4 ? calc_curv4_v2c(gf_g, gf_K, q)
                         : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {
                             return calc_avg_v2c(gf_K(a, b), q);
                           });
@@ -332,7 +332,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
               CCTK_REAL alp_f = mi4 ? CCTK_REAL(0) : avg(alp);
               if (mi4) {
                 // S4 (gpu4 E2): 4-point transverse interpolation of the face metric
-                // (calc_interp4_v2f<k>, 2nd order in the outermost ghost layer).
+                // (2nd order in the outermost ghost layer and where not positive definite).
                 PointDesc pJ = p;
                 pJ.I = J;
                 const auto mf = k == 0 ? calc_interp4_metric_v2f<0>(alp, gf_beta, gf_g, pJ)

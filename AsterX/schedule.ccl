@@ -218,6 +218,7 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_StageDiag IN AsterX_Resistive_ImplicitStepGroup BEFORE AsterX_Resistive_ImplicitStep_Solve
       {
         LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
         READS: cons_vector_pv(interior) dEvec_pv(interior)
@@ -242,7 +243,7 @@ if (use_resistive)
         READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
-        READS: cons_vector_pv(interior) dEvec_pv(interior)
+        READS: cons_vector_pv(interior) dEvec_pv(everywhere) LOflag(interior)
         READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
         READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
         READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
@@ -259,7 +260,7 @@ if (use_resistive)
         READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
-        READS: cons_vector_pv(interior) dEvec_pv(interior)
+        READS: cons_vector_pv(interior) dEvec_pv(everywhere) LOflag(interior)
         READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
         READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
         READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
@@ -280,6 +281,7 @@ if (use_resistive)
         {
           LANG: C
           READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
+          READS: Jvec_cc(interior)
           WRITES: dEvec(interior) Jvec_cc(interior)
           SYNC: Jvec_cc
         } "Apply A_d of the stage increment to E and the stage current (e5)"
@@ -831,7 +833,7 @@ if (!use_resistive) {
 SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
 {
   LANG: C
-  READS: ADMBaseX::metric(interior)
+  READS: ADMBaseX::metric(everywhere)
   READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
   READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
   WRITES: cons_vector(interior) dB(interior)
@@ -842,7 +844,7 @@ SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   SCHEDULE AsterX_Prim2Con_Initial AS AsterX_Resistive_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   {
     LANG: C
-    READS: ADMBaseX::metric(interior)
+    READS: ADMBaseX::metric(everywhere)
     READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
     READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
     READS: Evec(interior)

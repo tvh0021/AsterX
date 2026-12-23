@@ -20,8 +20,8 @@ namespace Resistive {
 
 // metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
 // ideal con2prim and prim2con). mio = metric_interp_order (gpu4 E2, S3): 4 interpolates the
-// ten components with the 4-point calc_interp4_v2c stencil (2nd order in the outermost
-// ghost layer); any other value is the v1 8-vertex mean, unchanged.
+// ten components with the 4-point stencil (2nd order in the outermost ghost layer and
+// where the 3-metric is not positive definite); any other value is the v1 8-vertex mean.
 template <typename T>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
 cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,

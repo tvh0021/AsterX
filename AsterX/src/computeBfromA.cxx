@@ -551,7 +551,7 @@ extern "C" void AsterX_ComputeBFromdB(CCTK_ARGUMENTS) {
         metric g;
         if (mio == 4) {
           // gpu4 E2 (S3): 4-point vertex-to-centre interpolation.
-          const smat<CCTK_REAL, 3> g4 = calc_smat_v2c<4>(gf_g, p);
+          const smat<CCTK_REAL, 3> g4 = calc_gamma_v2c<4>(gf_g, p);
           g.gxx = g4(0, 0);
           g.gxy = g4(0, 1);
           g.gxz = g4(0, 2);

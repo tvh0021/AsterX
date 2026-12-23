@@ -75,6 +75,25 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     break;
   }
 
+  // The face-flux correction of hydro_correction_order differentiates the point fluxes
+  // of the (order - 2) / 2 neighbouring faces on each side, so the reconstruction runs
+  // that many faces into the ghost zones. Without the extra ghosts the stencil reads
+  // outside the array. use_ho_fv does not use hydro_correction_order.
+  const int nloop = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
+  {
+    const int need = reconstruction == reconstruction_t::Godunov ? 1
+                     : (reconstruction == reconstruction_t::minmod ||
+                        reconstruction == reconstruction_t::monocentral)
+                         ? 2
+                         : 3;
+    if (cctk_nghostzones[dir_i] < need + nloop)
+      CCTK_VERROR("AsterX: hydro_correction_order = %d with this reconstruction "
+                  "needs %d ghost zones in direction %d, but the grid has %d. "
+                  "Increase CarpetX::ghost_size or lower hydro_correction_order.",
+                  int(hydro_correction_order), need + nloop, dir_i,
+                  int(cctk_nghostzones[dir_i]));
+  }
+
   /* grid functions for fluxes */
   const vec<GF3D2<CCTK_REAL>, dim> fluxdenss{fxdens, fydens, fzdens};
   const vec<GF3D2<CCTK_REAL>, dim> fluxDEnts{fxDEnt, fyDEnt, fzDEnt};
@@ -191,7 +210,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
         // gf_theta(dir_i)(p.I) = 1.0;
       });
 
-  const int nloop = (hydro_correction_order - 2) / 2;
   // The loop body is fluxes_body.inc; each instantiation pastes it into its own
   // lambda, so the ideal lambda names nothing resistive.
   if constexpr (!resistive) {
@@ -306,9 +324,14 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           if (use_pplim && !ppl_atmo) {
             // Second step of the limiter: first-order Godunov states at Im, Ip, all-light-cone HLLE.
             const auto cell = [&](const auto &I) {
-              const vec<CCTK_REAL, 3> v{velx(I), vely(I), velz(I)};
+              // v and W from W v^i with the face metric: |v| < 1 for any metric, while
+              // 1 / sqrt(1 - v^2) of the cell velocity is NaN where the face metric
+              // gives v^2 >= 1 (steep metric gradients near a horizon).
+              const vec<CCTK_REAL, 3> z{zvec_x(I), zvec_y(I), zvec_z(I)};
+              const CCTK_REAL w = sqrt(1 + dot3(mf, z, z));
+              const vec<CCTK_REAL, 3> v{z(0) / w, z(1) / w, z(2) / w};
               return prim_vars(rho(I), eps(I), Ye(I), press(I), temperature(I),
-                               entropy(I), v, 1 / sqrt(1 - dot3(mf, v, v)),
+                               entropy(I), v, w,
                                {Bvecx(I), Bvecy(I), Bvecz(I)});
             };
             const prim_vars pm = cell(Im), pp = cell(Ip);
@@ -331,11 +354,11 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
             PointDesc pIm = p; // cell Im, for the 4th-order cell-centre metric (gpu4 E2)
             pIm.I = Im;
             const metric3 mc[2] = {
-                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, pIm)
+                {0, {0, 0, 0}, mio == 4 ? calc_gamma_v2c<4>(gf_g, pIm)
                                         : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p, Im);
                  }), {}, 0},
-                {0, {0, 0, 0}, mio == 4 ? calc_smat_v2c<4>(gf_g, p)
+                {0, {0, 0, 0}, mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
                                         : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
                    return calc_avg_v2c(gf_g(i, j), p);
                  }), {}, 0}};

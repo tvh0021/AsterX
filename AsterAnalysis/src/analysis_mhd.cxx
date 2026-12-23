@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 
+#include "aster_interp.hxx"
 #include "aster_utils.hxx"
 
 namespace AsterAnalysis {
@@ -19,6 +20,13 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   const bool use_v_vec = CCTK_EQUALS(recon_type, "v_vec");
+  /* E of a resistive run. The stored Evec of IMEX32L is off Ohm's law by O(dt)
+   * at alpha sigma dt >> 1. Ediag, E from Ohm's law, has no such error, but its
+   * current is the mean over the step, which is worse than Evec at
+   * alpha sigma dt << 1. On a moving star the errors cross at sigma dt = 0.7.
+   * Ideal runs use E = -v x B, which the expressions below assume unless noted. */
+  const bool resistive = use_resistive;
+  const CCTK_REAL sigma_dt = conductivity_sigma * CCTK_DELTA_TIME;
 
   /* handy aliases for grid functions */
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -26,6 +34,9 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Avec{Avec_x, Avec_y, Avec_z};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Bvec{Bvecx, Bvecy, Bvecz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_vel{velx, vely, velz};
+
+  /* metric_interp_order = 4: the metric of con2prim, from which Bvec, Evec and w_lorentz come */
+  const int mio = metric_interp_order;
 
   /* inverse grid spacings (assumed uniform) */
   const CCTK_REAL idx = 1.0 / CCTK_DELTA_SPACE(0);
@@ -36,12 +47,12 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         /* ---- metric averages at cell center ---- */
-        const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
-        const vec<CCTK_REAL, 3> beta_avg(
-            [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
+        const metric_pt<CCTK_REAL> m_avg =
+            mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p)
+                     : calc_metric_v2c<2>(alp, gf_beta, gf_g, p);
+        const CCTK_REAL alp_avg = m_avg.alp;
+        const vec<CCTK_REAL, 3> beta_avg = m_avg.beta;
+        const smat<CCTK_REAL, 3> g_avg = m_avg.g;
         const CCTK_REAL detg = calc_det(g_avg);
         const CCTK_REAL sqrt_detg = sqrt(detg);
 
@@ -87,15 +98,40 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         /* b^mu: b^0 and b^i */
         const CCTK_REAL bs0 =
             w_lorentz(p.I) * calc_contraction(B_up, v_low) / alp_avg;
-        const vec<CCTK_REAL, 3> bs =
+        vec<CCTK_REAL, 3> bs =
             (B_up / w_lorentz(p.I) + alp_avg * bs0 * velshift);
 
-        /* inverse Beta and magnetization */
-        mhd_press_ratio(p.I) = b2small(p.I) / (2.0 * press(p.I));
-        mhd_energy_ratio(p.I) = b2small(p.I) / (2.0 * rho(p.I));
+        /* E of a resistive run: E^i, E_i, E x B, (E^2 + B^2)/2, and
+         * b^i = W (B - v x E)^i - b^0 beta^i with its square b2. */
+        const auto cross = [](const vec<CCTK_REAL, 3> &a,
+                              const vec<CCTK_REAL, 3> &b) ARITH_INLINE {
+          return vec<CCTK_REAL, 3>{a(1) * b(2) - a(2) * b(1),
+                                   a(2) * b(0) - a(0) * b(2),
+                                   a(0) * b(1) - a(1) * b(0)};
+        };
+        vec<CCTK_REAL, 3> E_up{0, 0, 0}, E_low{0, 0, 0}, ExB{0, 0, 0};
+        CCTK_REAL U_em = 0, b2 = b2small(p.I);
+        if (resistive) {
+          E_up = alp_avg * sigma_dt >= 1
+                     ? vec<CCTK_REAL, 3>{Ediagx(p.I), Ediagy(p.I), Ediagz(p.I)}
+                     : vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
+          E_low = calc_contraction(g_avg, E_up);
+          ExB = cross(E_low, B_low) / sqrt_detg;
+          U_em = 0.5 * (calc_contraction(E_up, E_low) + B2big);
+          bs = w_lorentz(p.I) * (B_up - cross(v_low, E_low) / sqrt_detg);
+          b2 = calc_contraction(calc_contraction(g_avg, bs), bs) -
+               pow2(alp_avg * bs0);
+          bs = bs - bs0 * beta_avg;
+        }
 
-        /* EM energy integrand: (B^2 - 0.5 b^2) * √γ */
-        magnetic_energy(p.I) = (B2big - 0.5 * b2small(p.I)) * sqrt_detg;
+        /* inverse Beta and magnetization */
+        mhd_press_ratio(p.I) = b2 / (2.0 * press(p.I));
+        mhd_energy_ratio(p.I) = b2 / (2.0 * rho(p.I));
+
+        /* EM energy integrand: (E^2 + B^2)/2 * √γ = (B^2 - 0.5 b^2) * √γ for
+         * the ideal E */
+        magnetic_energy(p.I) =
+            (resistive ? U_em : B2big - 0.5 * b2) * sqrt_detg;
 
         /* Kinetic energy: 0.5*(ρ + ρ ε + p) v^2 * W * √γ */
         const CCTK_REAL rhoH = rho(p.I) + rho(p.I) * eps(p.I) + press(p.I);
@@ -129,9 +165,18 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         const CCTK_REAL bstlow =
             bs0 * (-pow2(alp_avg) + beta2) + calc_contraction(bs, beta_avg_low);
 
-        /* ---- Poynting flux S^i ---- */
+        /* ---- Poynting flux S^i = -alpha T^i_t (electromagnetic part) ---- */
         const vec<CCTK_REAL, 3> S =
-            -alp_avg * (b2small(p.I) * u * utlow - bs * bstlow);
+            resistive
+                ? vec<CCTK_REAL, 3>(
+                      alp_avg * (alp_avg * ExB +
+                                 (calc_contraction(ExB, beta_avg_low) / alp_avg -
+                                  2 * U_em) *
+                                     beta_avg +
+                                 calc_contraction(E_up, beta_avg_low) * E_up +
+                                 calc_contraction(B_up, beta_avg_low) * B_up))
+                : vec<CCTK_REAL, 3>(
+                      -alp_avg * (b2 * u * utlow - bs * bstlow));
         poynting_flux_x(p.I) = S(0);
         poynting_flux_y(p.I) = S(1);
         poynting_flux_z(p.I) = S(2);
@@ -140,10 +185,13 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
 
         /* ---- alternative Poynting (E x B) ---- */
         const vec<CCTK_REAL, 3> vtilde_low = alp_avg * v_low - beta_avg_low;
-        const vec<CCTK_REAL, 3> E{
+        vec<CCTK_REAL, 3> E{
             -(vtilde_low(1) * B_low(2) - vtilde_low(2) * B_low(1)),
             -(vtilde_low(2) * B_low(0) - vtilde_low(0) * B_low(2)),
             -(vtilde_low(0) * B_low(1) - vtilde_low(1) * B_low(0))};
+        /* The same coordinate-frame field, √γ (α E + β x B), from the resistive E */
+        if (resistive)
+          E = sqrt_detg * alp_avg * E_up + cross(beta_avg_low, B_low);
         const vec<CCTK_REAL, 3> S_alt{E(1) * B_up(2) - E(2) * B_up(1),
                                       E(2) * B_up(0) - E(0) * B_up(2),
                                       E(0) * B_up(1) - E(1) * B_up(0)};
@@ -167,7 +215,7 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
         }
 
         const CCTK_REAL Wtot =
-            rho(p.I) * (1.0 + eps(p.I)) + press(p.I) + b2small(p.I);
+            rho(p.I) * (1.0 + eps(p.I)) + press(p.I) + b2;
         auto lambda_MRI = [&](CCTK_REAL bi, CCTK_REAL bi_low,
                               CCTK_REAL &lambda) {
           const CCTK_REAL va = sqrt(bi * bi_low / Wtot);
@@ -243,6 +291,7 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
   const CCTK_REAL idz = 1.0 / CCTK_DELTA_SPACE(2);
 
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
+  const int mio = metric_interp_order;
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
@@ -251,9 +300,8 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
         // const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
         // const vec<CCTK_REAL, 3> beta_avg(
         //     [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
-        const smat<CCTK_REAL, 3> g_avg([&](int i, int j) ARITH_INLINE {
-          return calc_avg_v2c(gf_g(i, j), p);
-        });
+        const smat<CCTK_REAL, 3> g_avg = mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
+                                                  : calc_gamma_v2c<2>(gf_g, p);
         const CCTK_REAL detg = calc_det(g_avg);
         const CCTK_REAL sqrt_detg = sqrt(detg);
 

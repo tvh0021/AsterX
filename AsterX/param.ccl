@@ -140,13 +140,8 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
 } 1
 
 # ----- resistive GRMHD (v1).
-# use_resistive, initial_E_type and resistive_charge_mode are restricted (below) so that
-# AsterSeeds and the suite thorns can share them.
-
-CCTK_REAL conductivity_sigma "Constant electrical conductivity sigma (non-finite refused, > 1e8 warns)" STEERABLE=recover
-{
-  0:* :: "non-negative"
-} 0.0
+# use_resistive, conductivity_sigma, initial_E_type and resistive_charge_mode are restricted
+# (below) so that AsterAnalysis, AsterSeeds and the suite thorns can share them.
 
 CCTK_REAL resistive_glm_kappa "GLM damping kappa_E of Psi_E (0 allowed for the undamped arm; the bound on alpha (K + kappa_E) dt is checked on the mesh)" STEERABLE=recover
 {
@@ -173,7 +168,7 @@ BOOLEAN resistive_stiffness_continuation "Use stiffness continuation in the impl
 {
 } "yes"
 
-BOOLEAN resistive_use_speed_switch "Blend E flux speeds with the stiffness switch" STEERABLE=recover
+BOOLEAN resistive_use_speed_switch "Where sigma dt is large, blend the HLLE speeds of the fluid, B, Q and edge-EMF fluxes from the light cone to the ideal fast speeds. The E flux keeps the light cone unless resistive_E_flux_speeds = shared_fan" STEERABLE=recover
 {
 } "no"
 
@@ -241,8 +236,8 @@ BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): r
 {
 } no
 
-# ----- gpu4 phase A0 scaffold. Declared with v1 defaults and no behaviour behind them;
-# AsterX_CheckGpu4Params refuses every non-default value until the named phase lands.
+# ----- Fourth-order (gpu4) options. The defaults are the version 1 behaviour;
+# AsterX_CheckGpu4Params checks the combinations.
 
 BOOLEAN resistive_stage_diag "gpu4 D1: before each implicit solve, reduce and print (RESISTIVE-STAGEDIAG) the maximum stage-base excursion |E + v x B| (per cell relative to max(|E|, |B|), absolute, and the field scale), the fixed-E pre-check outcomes and the stage-base recovery outcomes" STEERABLE=never
 {
@@ -258,12 +253,6 @@ KEYWORD hofv_ghost_conversion "gpu4 C2 (S2): treatment of the PV <-> cell-averag
   "onesided" :: "gpu4 C2: in the outermost layer at physical outer faces use the one-sided second difference 2f0 - 5f1 + 4f2 - f3 in the direction that leaves the array (fourth order); inter-process and periodic ghosts stay as in v1 (copy, then sync)"
 } "local"
 
-CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S7, S12): order of the metric interpolation to cells, faces and edges (E1 source terms, E2 flux, prim2con, con2prim, rhs, B, edge EMF and resistive call sites; the Lorenz-gauge metric stays 2nd order)" STEERABLE=never
-{
-  2 :: "Second order (v1)"
-  4 :: "Fourth order (gpu4 E1, E2; 2nd order in the outermost ghost layer)"
-} 2
-
 KEYWORD hofv_source_quadrature "gpu4 E1 (S6) and D2 (S19): quadrature of the HOFV source terms (requires use_ho_fv when not product)" STEERABLE=never
 {
   "product" :: "v1: product of cell-average factors"
@@ -275,6 +264,11 @@ restricted:
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never
 {
 } no
+
+CCTK_REAL conductivity_sigma "Constant electrical conductivity sigma (non-finite refused, > 1e8 warns)" STEERABLE=recover
+{
+  0:* :: "non-negative"
+} 0.0
 
 KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
 {
@@ -292,6 +286,12 @@ KEYWORD resistive_charge_mode "How the charge density enters Ohm's law" STEERABL
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
 {
 } no
+
+CCTK_INT metric_interp_order "gpu4 E1/E2 (S3 to S5, S7, S12): order of the metric interpolation to cells, faces and edges (E1 source terms, E2 flux, prim2con, con2prim, rhs, B, edge EMF and resistive call sites; the Lorenz-gauge metric and AsterX_CheckPrims stay 2nd order)" STEERABLE=never
+{
+  2 :: "Second order (v1)"
+  4 :: "Fourth order (gpu4 E1, E2; 2nd order in the outermost ghost layer and where the 4-point metric is not positive definite)"
+} 2
 
 BOOLEAN shock_pv_fallback "In HO FV scheme, disable 4th order cell/face averaging when shocks are detected?" STEERABLE=never
 {

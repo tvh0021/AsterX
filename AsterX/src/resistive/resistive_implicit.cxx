@@ -99,6 +99,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   const bool ho = use_ho_fv, fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_E = ho ? vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                                  : vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_Eavg{cgf(dEx), cgf(dEy), cgf(dEz)};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
@@ -120,10 +121,21 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
           }
           R += lap / 24; // (e1)
         }
+        vec<CCTK_REAL, 3> J = conduction_current(m, v, W, sigma, em);
+        if (ho) {
+          // The rest r = calE - A_d(calE_pv) that the point values leave out: the linear part
+          // (B = 0) of the same source (see AsterX_Resistive_ImplicitStep_Solve).
+          const bool theta_c = LOflag(p.I) == 0 || !fb;
+          vec<CCTK_REAL, 3> r;
+          for (int c = 0; c < 3; ++c)
+            r(c) = (gf_Eavg(c)(p.I) - hofv_cell_avg_Ad(gf_E(c), p, theta_c)) / m.sqrtg;
+          const em_state er{r, vec<CCTK_REAL, 3>{0, 0, 0}};
+          R += implicit_rhs_E(m, v, W, sigma, er);
+          J += conduction_current(m, v, W, sigma, er);
+        }
         dExrhs(p.I) = R(0);
         dEyrhs(p.I) = R(1);
         dEzrhs(p.I) = R(2);
-        const vec<CCTK_REAL, 3> J = conduction_current(m, v, W, sigma, em);
         Jbar_condx(p.I) += bw * J(0);
         Jbar_condy(p.I) += bw * J(1);
         Jbar_condz(p.I) += bw * J(2);
@@ -137,6 +149,21 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // where it takes the frozen-velocity (c6) field (see explicit_stage0 below).
 // Jbar_cond += b_imp[m] sigma W [E_* + v x B - b v (E_*.v)] / (1 + lambda), lambda =
 // K W, b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h) (b8).
+//
+// HOFV with a_imp[0][0] == 0 (IMEX42L, ARK436L2SA): the point values are a truncated
+// inverse of A_d. After n = n_conspv_iters passes the base satisfies
+//   calE_* = A_d(calE_*,pv) + r,   |r| <= eps^(n+1) |calE_*|,
+// with eps = 1/3 (2D) or 1/2 (3D) at the grid frequency. The solve sees calE_*,pv only, so
+// r would keep its value while the rest of calE_* relaxes. The explicit stage 0 puts a term
+// of size sigma dt |E + v x B| into calE_*, so r reaches the next step multiplied by about
+// eps^(n+1) sigma dt and grows without bound once that exceeds 1 (2D, n = 5: sigma dt of
+// about 1e3). r therefore takes the linear part of the same implicit solve at the solved
+// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond and Jvec_cc. Stage 0
+// has the matching explicit source. The solve splits the cell average into A_d(point values)
+// and r, and A_d does not commute with a varying Ohm coefficient, so the stages still differ
+// from one linear operator by O(h^2) times r. That leaves a small floor of low order in time
+// with n = 1 (KNOWN-LIMITATIONS-resistive.md, section 6). It is not seen with n >= 2.
+// IMEX32L has no stage-0 term and is unchanged.
 extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Solve;
   DECLARE_CCTK_PARAMETERS;
@@ -187,10 +214,12 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const int mio = metric_interp_order; // gpu4 E2 (S3)
   // (e4)-(e6): under HOFV the base is the point values and the stage increment delta p goes
   // to dEvec_imp_tmp only (AsterX_Resistive_ImplicitStep_Write applies A_d); sigma = 0 skips.
-  const bool ho = use_ho_fv;
+  const bool ho = use_ho_fv, fb = shock_pv_fallback;
+  const bool relax_rest = ho && explicit_stage0;
   using GFc = GF3D2<const CCTK_REAL>;
   const vec<GFc, 3> gf_E = ho ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                               : vec<GFc, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
+  const vec<GFc, 3> gf_Eavg{cgf(dEx), cgf(dEy), cgf(dEz)};
   const vec<GFc, 5> gf_U = ho ? vec<GFc, 5>{cgf(dens_pv), cgf(tau_pv), cgf(momx_pv), cgf(momy_pv), cgf(momz_pv)}
                               : vec<GFc, 5>{cgf(dens), cgf(tau), cgf(momx), cgf(momy), cgf(momz)};
   grid.loop_int_device<1, 1, 1>(
@@ -262,9 +291,27 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         }
         const CCTK_REAL lambda = K * W;
         const CCTK_REAL b = 1 / (1 + lambda / (W * W));
-        const vec<CCTK_REAL, 3> J =
+        vec<CCTK_REAL, 3> J =
             (sigma * W / (1 + lambda)) *
             (Es + cross_up(m, v, dB / s) - (b * dot3(m, Es, v)) * v);
+        if (relax_rest) {
+          // dEvec_pv is set in every ghost cell, so A_d needs no one-sided closure here.
+          const bool theta_c = LOflag(p.I) == 0 || !fb;
+          vec<CCTK_REAL, 3> r;
+          for (int c = 0; c < 3; ++c)
+            r(c) = gf_Eavg(c)(p.I) - hofv_cell_avg_Ad(gf_E(c), p, theta_c);
+          const vec<CCTK_REAL, 3> dr =
+              efield_fixed_velocity(m, v, W, vec<CCTK_REAL, 3>{0, 0, 0}, r, lambda) - r;
+          dEx(p.I) += dr(0);
+          dEy(p.I) += dr(1);
+          dEz(p.I) += dr(2);
+          if (evolved) { // ImplicitStep_Write adds the part of delta p
+            Jccx(p.I) = -dr(0) / h;
+            Jccy(p.I) = -dr(1) / h;
+            Jccz(p.I) = -dr(2) / h;
+          }
+          J += (sigma * W / (1 + lambda) / s) * (r - (b * dot3(m, r, v)) * v);
+        }
         Jbar_condx(p.I) += bw * J(0);
         Jbar_condy(p.I) += bw * J(1);
         Jbar_condz(p.I) += bw * J(2);
@@ -272,7 +319,8 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
 }
 
 // (e5), row 273 under HOFV: calE += A_d(delta p) where that is nonzero; the evolved
-// stage current is the cell average -A_d(delta p)/h.
+// stage current is the cell average -A_d(delta p)/h, plus the current of the relaxed rest
+// that the solve stored in Jvec_cc (methods with a_imp[0][0] == 0).
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
@@ -280,6 +328,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved"), fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz}, J{Jccx, Jccy, Jccz};
+  const bool relax_rest = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
   const auto &pd = CarpetX::ghext->patchdata.at(grid.patch);
   const auto &gd = *pd.leveldata.at(grid.level).groupdata.at(gi);
@@ -295,7 +344,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
           if (a != 0)
             E(c)(p.I) += a;
           if (evolved)
-            J(c)(p.I) = -a / h;
+            J(c)(p.I) = relax_rest ? J(c)(p.I) - a / h : -a / h;
         }
       });
 }
@@ -309,12 +358,14 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
 //   excursion_abs / field_scale: max over cells of |E + v x B| and of max(|E|, |B|), so
 //     that excursion_abs / field_scale is the excursion relative to the global field
 //     scale (the per-cell ratio is dominated by cells near zeros of both fields);
-//   inadmissible: cells whose base fails the fixed-E admissibility pre-check of the solve
-//     (C04: U_f(E_*) > sqrt(D^2 + S_f^2));
+//   inadmissible: cells whose base fails the admissibility pre-check of the solve
+//     (stage_base_admissible: U_f > sqrt(D^2 + S_f^2) at E_*, or at the seed-velocity
+//     field when the method takes its first stage explicitly);
 //   no_ideal_root: of those, the cells where the ideal-MHD recovery of the totals also
 //     fails, which the solve sends to its last resort without a Newton attempt (K013(2));
 //   base_c2p_failed / base_c2p_adjusted: resistive_c2p_outcome of the stage-base
 //     recovery under "full" (-1 under "light", which runs no recovery on the base).
+// Excised cells are left out of every entry: the solve does not run there.
 // Writes nothing on the grid; StageDiagReport reduces and prints one line per stage.
 namespace {
 enum stage_diag_slot : int { sd_exc = 0, sd_exc_abs, sd_scale, sd_inadm, sd_noideal, sd_c2pfail, sd_c2padj, sd_n };
@@ -339,8 +390,11 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_StageDiag;
   DECLARE_CCTK_PARAMETERS;
   require_stage_kind("AsterX_Resistive_StageDiag", *resistive_imex_stage, false);
+  const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  const CCTK_REAL h = CCTK_DELTA_TIME;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation)};
+                      bool(resistive_stiffness_continuation),
+                      ODESolvers_IMEXImplicitDiagonal(0) == 0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   const CCTK_REAL kg = (eos->gamma - 1) / eos->gamma;
   CCTK_REAL *const a = stage_diag_acc();
@@ -356,6 +410,9 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+        if (excise && (m.alp < alp_thresh ||
+                       (use_mask && AsterUtils::calc_avg_v2c(aster_mask_vc, p) != 1.0)))
+          return;
         const CCTK_REAL s = m.sqrtg;
         const vec<CCTK_REAL, 3> E{gf_E(0)(p.I) / s, gf_E(1)(p.I) / s, gf_E(2)(p.I) / s};
         const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
@@ -373,9 +430,11 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
         // The pre-check of stage_solve (resistive_implicit.hxx), on the same base.
         const stage_problem pb{gf_U(0)(p.I) / s, (gf_U(1)(p.I) + gf_U(0)(p.I)) / s,
                                vec<CCTK_REAL, 3>{gf_U(2)(p.I), gf_U(3)(p.I), gf_U(4)(p.I)} / s,
-                               B, E, 0, kg};
-        const CCTK_REAL Uf0 = pb.U_tot - 0.5 * (dot3(m, pb.Es, pb.Es) + dot3(m, pb.B, pb.B));
-        if (!fixedE_admissible(m, pb.D, Uf0, pb.S - cross_lo(m, pb.Es, pb.B))) {
+                               B, E, h * m.alp * sigma, kg};
+        stage_point pt_seed;
+        if (ip.explicit_stiff_stage0)
+          pt_seed = stage_eval(m, pb, seed.w_lor * seed.vel);
+        if (!stage_base_admissible(m, pb, ip, pt_seed)) {
           atomics::Add(a + sd_inadm, CCTK_REAL(1));
           prim_vars pv = seed;
           cons_vars cv(s * pb.D, s * pb.S, s * (pb.U_tot - pb.D), s * pb.D * seed.Ye, 0,
