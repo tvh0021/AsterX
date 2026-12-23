@@ -719,6 +719,7 @@ CarpetX/TestInterpolate
 CarpetX/TestNorms
 CarpetX/TestODESolvers
 CarpetX/TestODESolvers2
+CarpetX/TestODESolversIMEX
 CarpetX/TestProlongate
 CarpetX/TestSymmetries
 CarpetX/TmunuBaseX
