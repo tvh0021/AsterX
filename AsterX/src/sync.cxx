@@ -66,7 +66,9 @@ void SyncGhostsOnly(const cGH *const cctkGH, const std::vector<int> &groups) {
 // example a linear part) must therefore wrap every SYNC, prolongation and
 // regrid of Avec_x/y/z, not only this routine, as the suite does with PerA_Sub
 // (BEFORE) and PerA_Add (AFTER): subtract the jump before and add it back
-// after, or the sync erases the jump across the seam.
+// after, or the sync erases the jump across the seam. Restriction from a
+// finer level that ends on a periodic boundary also gives the copy on the
+// other side the restricted value, which removes the jump there.
 extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   if (!(use_resistive && use_ho_fv))
