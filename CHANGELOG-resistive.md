@@ -2,15 +2,17 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
-## Unreleased (branch `resistive/next`)
+## 1.2.0 (tag `resistive/v1.2.0`), 2026-12-23
 
-Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 1.1.0 behaviour. The fixes marked "also ideal" below reach runs without resistive mode.
+Changes since 1.1.0. Pins: AsterX at the tag, CarpetX `f869a64ce` and SpacetimeX `6295b052`. The tests ran on AsterX `822a6a48`, CarpetX `23c728657` and SpacetimeX `173f809e`, and the Mac build differs from these only in documentation, one comment and test files. The AsterX tag differs from its tested commit in documentation and in one thornlist line (it adds `CarpetX/TestODESolversIMEX` to `scripts/asterx.th`), the CarpetX tag only in README files, and the SpacetimeX tag holds the same files. After the release, `resistive/v1` of AsterX and CarpetX moves to the release commits, and development continues on `resistive/next`. All new parameters default to their 1.1.0 behaviour. The fixes marked "also ideal" below reach runs without resistive mode. Apart from the opt-in fourth-order settings below, the evolved charge mode is unchanged.
+
+The acceptance suite has 63 tests: 49 active and 14 archived. The 49 are the 40 tests of 1.1.0 and 9 new ones for fourth order. 48 pass, 27 on a GPU cluster build and 24 on a Mac (Apple silicon), with three tests passing on both. One fourth-order test fails: it meets its convergence limits on the GPU build, but its comparison of one and eight ranks was not run there; on the Mac build the two agree exactly. README-resistive.md, section "Acceptance suite", gives the details. Result of the 14 archived tests on the 1.2.0 code: 11 pass, 1 fails and 2 had not finished at the release. The one that fails compares the compiled code of ideal-mode routines with 1.1.0 and reports the rewrite of the source-term file; the owner accepted that result.
 
 ### Added
 
 - Fourth-order IMEX integrator `ODESolvers::method = "ARK436L2SA"` (Kennedy & Carpenter ARK4(3)6L[2]SA, 6 stages, explicit stage 0, stiffly accurate implicit part) in CarpetX `ODESolvers`, admitted by AsterX resistive mode with GLM damping bounds (warn 3.40, refuse 4.20). `IMEX32L` remains recommended for second-order runs and `IMEX42L` stays available through 1.x.
 - Opt-in fourth-order resistive HOFV upgrades:
-  - `AsterX::metric_interp_order = 4` (default `2`): fourth-order vertex-to-cell, vertex-to-face and vertex-to-edge metric interpolation at HOFV call sites (prints `RESISTIVE-WARN-METRIC-PARTIAL` at start-up).
+  - `AsterX::metric_interp_order = 4` (default `2`): fourth-order vertex-to-cell, vertex-to-face and vertex-to-edge metric interpolation, with or without `use_ho_fv` and `use_resistive`; the Lorenz-gauge metric and the initial-data check stay second order (prints `RESISTIVE-WARN-METRIC-PARTIAL` at start-up).
   - `AsterX::hofv_source_quadrature = "pointwise"` (default `"product"`): split pointwise HOFV source quadrature and the fourth-order correction of the charge-cleaning (GLM) source (refused when `use_ho_fv = no`).
   - `AsterX::hofv_ghost_faceB_pv = yes` and `AsterX::hofv_ghost_conversion = "onesided"` (defaults `no` and `"local"`): one-sided fourth-order physical outer ghost stencils with single-owner inter-box boundary synchronization (`AsterX_SyncPhysicaldB`).
   - `AsterX::resistive_stage_diag` (default `no`): per-stage implicit solve diagnostic hook.
@@ -27,7 +29,7 @@ Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 
 
 ### Fixed
 
-- Growth of the vector potential in periodic boxes on GPUs (CarpetX, also ideal). A ghost point on a periodic boundary plane that is also outside the domain in a second direction could take its value from either stored copy of the boundary point, depending on the order of the GPU threads. With the generalized Lorenz gauge this made A and Ψ grow from rounding errors until B was lost. Such a ghost point now always takes the copy on its own side. In a forced reproduction on a CPU (oblique charged wave, 32 cells, conductivity 1e8) A grew by 4.7% per step and the run stopped at step 1065; with the fix it does not grow in 1500 steps. The ghost fill of a periodic domain now takes 2, 4 or 8 passes for face-, edge- and vertex-centred fields. New CarpetX tests: `TestSymmetries/periodic_jump` and `periodic_jump_boxes`.
+- Growth of the vector potential in periodic boxes on GPUs (CarpetX, also ideal). A ghost point on a periodic boundary plane that is also outside the domain in a second direction could take its value from either stored copy of the boundary point, depending on the order of the GPU threads. With the generalized Lorenz gauge this made A and Ψ grow from rounding errors until B was lost. Such a ghost point now always takes the copy on its own side. In a forced reproduction on a CPU (oblique charged wave, 32 cells, conductivity 1e8) A grew by 4.7% per step and the run stopped at step 1065; with the fix it does not grow in 1500 steps. On CPUs the fix changes the ideal output of a periodic run at rounding level: the suite's Alfvén-wave run differs from 1.1.0 by at most 5.3e-15. The ghost fill of a periodic domain now takes 2, 4 or 8 passes for face-, edge- and vertex-centred fields. New CarpetX tests: `TestSymmetries/periodic_jump` and `periodic_jump_boxes`.
 - `IMEX42L` and `ARK436L2SA` with `use_ho_fv = yes` at high conductivity. The stage solve works on point values of E, and the part of the cell average that the conversion to point values leaves out was never relaxed. It grew without bound once σ times the time step was about 1e3 or more. That part now takes the linear part of the same implicit solve, the explicit first stage has the matching source, and `Ediag` and `QJoule` include its current. `IMEX32L` and second-order runs are unchanged.
 - NaN in the resistive flux near a black-hole horizon. The velocity limiter computed W from the velocity and the metric at the face, which fails where that metric gives a speed above 1. It now starts from W v of the cell (`zvec`).
 - `AsterX::metric_interp_order = 4` next to a puncture or inside a horizon. The 4-point interpolation can return a metric that is not positive definite. Such a point now uses the 2-point mean, and the source terms use second-order gradients and the 2-point extrinsic curvature there. AsterAnalysis now uses the same metric as the evolution when this parameter is 4.
@@ -45,6 +47,10 @@ Changes on `resistive/next` ahead of 1.1.0. All new parameters default to their 
 - Z4c stopped at start-up with its default `calc_ADMRHS_vars = yes` because three ADMBaseX groups had no storage (SpacetimeX). PoissonX had the same defect for one variable. That variable was also declared as a real number while the schedule reads it as an integer, so the initial guess was never set and the example stopped at its first synchronisation. Both are fixed and `poissonx.par` runs to completion.
 - The CarpetX test thorns `TestSubcyclingMC` and `TestSubcyclingMC2` compile again. TwoPuncturesX wrote `puncture_u` without storage and stopped at start-up with `keep_u_around = no` (SpacetimeX).
 - `carpetx.th` lists `TestODESolversIMEX`, and `spacetimex.th` lists Z4cow.
+
+### Known limits
+
+- See KNOWN-LIMITATIONS-resistive.md for the limits of 1.2.0, and its section 7 for limits of 1.1.0 and earlier that this release removes. `AsterX::resistive_use_speed_switch` stays off by default: with it on, long black-hole torus runs stopped (section 5 there). A fix is planned for 1.2.1.
 
 ## 1.1.0 (tag `resistive/v1.1.0`), 2026-12-21
 
@@ -86,7 +92,7 @@ Outside the suite, excision ran for 10 steps on a 2-level Kerr-Schild M87 setup 
 
 ### Known limits
 
-- See KNOWN-LIMITATIONS-resistive.md for the limits of 1.1.0, and its section 7 for limits of 1.0.1 that this release removes.
+- See KNOWN-LIMITATIONS-resistive.md for the limits of 1.1.0, and its section 8 for limits of 1.0.1 that this release removes.
 
 ## 1.0.1 (tag `resistive/v1.0.1`), 2026-12-18
 
