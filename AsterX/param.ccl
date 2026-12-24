@@ -232,6 +232,10 @@ BOOLEAN resistive_output_projection "Write the projected velocity and electric-f
 {
 } no
 
+BOOLEAN resistive_repair_tau_clamp "End-of-step repair: a dense cell whose totals fail only the admissibility test U_f > sqrt(D^2 + S_f^2) keeps D, S, E and B and gets the smallest rise of tau that passes it, in place of the atmosphere reset; the reset stays the fallback. The rise is added thermal energy, logged as RESISTIVE-TAU-CLAMP. Refused with resistive_repair_mode = all" STEERABLE=recover
+{
+} no
+
 BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): replace the flux-CT edge EMF on every interior edge by the upwind-CT EMF of Cheong 2022 eq. 85 (as use_ho_fv = yes does), with second-order quarter states of E from the symmetrized 2D reconstruction and the staggered B from the 1D reconstruction of reconstruction_method, which must be Godunov, minmod or monocentral (requires at least 2 ghost zones). No effect with use_ho_fv = yes. use_uct = yes stays refused at second order" STEERABLE=recover
 {
 } no

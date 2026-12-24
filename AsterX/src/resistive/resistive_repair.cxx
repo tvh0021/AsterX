@@ -416,6 +416,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
                  double(sum[k_rSx]), double(sum[k_rSy]), double(sum[k_rSz]));
   }
   if (cur_mode == m_final) {
+    if (resistive_repair_tau_clamp)
+      report_tau_clamp(int(cctk_iteration), sum[k_cT] + sum[k_rT]);
     // Every flagged/rfail cell in m_final was reset to atmosphere and marked adjusted above.
     *resistive_nflag_after_repair = 0;
     CCTK_INT *const cnt = stage_counters();
