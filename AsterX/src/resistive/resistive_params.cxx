@@ -196,6 +196,11 @@ void check_refusals(const bool startup) {
                   "not run the repair at the end of the step; the cap needs it",
                   resistive_repair_mode);
   }
+  if (resistive_repair_tau_clamp && !CCTK_EQUALS(resistive_repair_mode, "final"))
+    CCTK_VERROR("RESISTIVE-REFUSE-TAU-CLAMP-MODE: resistive_repair_tau_clamp = yes with "
+                "resistive_repair_mode = \"%s\": a failed cell is reset after the last "
+                "stage, before the clamp runs; use \"final\"",
+                resistive_repair_mode);
   if (excise) {
     const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
     const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);
@@ -282,6 +287,9 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
                  "RESISTIVE-WARN-UPWIND-CT-2ND-INACTIVE: resistive_upwind_ct_2nd = yes has "
                  "no effect with use_ho_fv = yes, which already takes the upwind-CT EMF");
   }
+  if (resistive_repair_tau_clamp)
+    CCTK_INFO("RESISTIVE-TAU-CLAMP active: a dense cell that fails the end-of-step "
+              "admissibility test gets the smallest admissible tau before the reset");
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of

@@ -92,12 +92,13 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // cut and the recovery was not closed. Recovery is re-run at the stored E (floors are
 // tests only); a failed cell takes the graded atmosphere with E and B kept, with no
 // further recovery. All interior cells then reset DEnt = D * entropy (step 4).
-// A below-cut cell is reset without counting toward the fail streak (an exception to the fail-streak rule:
-// vacuum cells would trip the limit). Failed recoveries count, and so do stage flags from
-// one stage: stage 0 for IMEX32L and IMEX42L (the v1 rule, unchanged), and the first
-// implicit stage, stage 1, for ARK436L2SA, whose explicit stage 0 never flags (gpu4 D1).
-// IMEX42L's stage 0 is explicit too, so under it only failed recoveries count. That is the
-// v1 behaviour; counting IMEX42L stage flags is a post-v1 question (main line, 2026-12-12).
+// Fail streak: only the final mode updates it, once per step. A cell above the cut adds one
+// step if the recovery re-run here fails, or if one stage solve flagged the cell: stage 0,
+// or under ARK436L2SA, whose stage 0 is explicit, the first implicit stage (stage 1). Any
+// other step sets the streak to 0, and so does a below-cut or an excised cell (vacuum would
+// trip the limit). A failure of the last PostStep recovery and the flags of the other stages
+// only cause the re-run. IMEX42L's stage 0 is explicit and never flags a cell, so under it
+// only the failed re-run counts.
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairCells;
   DECLARE_CCTK_PARAMETERS;
@@ -416,6 +417,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
                  double(sum[k_rSx]), double(sum[k_rSy]), double(sum[k_rSz]));
   }
   if (cur_mode == m_final) {
+    if (resistive_repair_tau_clamp)
+      report_tau_clamp(int(cctk_iteration), sum[k_cT] + sum[k_rT]);
     // Every flagged/rfail cell in m_final was reset to atmosphere and marked adjusted above.
     *resistive_nflag_after_repair = 0;
     CCTK_INT *const cnt = stage_counters();

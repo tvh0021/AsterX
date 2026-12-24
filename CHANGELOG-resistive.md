@@ -2,6 +2,26 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
+## 1.2.1
+
+Changes since 1.2.0: one new option in AsterX, off by default. With the option off, results do not change.
+
+### Added
+
+- `AsterX::resistive_repair_tau_clamp` (default `no`), the tau clamp. At the end of each step the repair recovers the fluid state of the flagged and failed cells again, and resets a cell that still fails to the atmosphere. One cause of a failure in a dense cell is an energy too low for its mass, momentum, E and B. With the option on, such a cell keeps mass, momentum, E and B, and its conserved energy tau is raised to just above the smallest admissible value. The margin is the internal energy of the atmosphere pressure, or 1e-12 of the two energies compared in the test if that is larger. If the recovery still fails, the cell takes the reset as before. Vacuum cells always take the reset. The option also acts with `AsterX::use_ho_fv = yes`.
+  - When to switch it on: in a black-hole run with excision that stops with `RESISTIVE-FAIL-STREAK`. The option can be changed at a restart, so the run can continue from its last checkpoint. Leave it off otherwise.
+  - What it costs: the added energy is fluid energy that the equations do not give. In the torus run it was tested on (spin 0.9375, conductivity 1e4, speed switch on, stopped at 243.0 M without the option), the run went from 200 M to 400 M with no reset. The clamp added 5e-7 of the domain's energy in two cells inside the horizon and did not act after 299 M. KNOWN-LIMITATIONS-resistive.md, section 5, gives the limits.
+  - Log lines: every step prints `RESISTIVE-TAU-CLAMP` with the number of clamped cells (`n_clamp`), the energy added (`dT`), the failed dense cells left to the reset (`n_left`; a cell whose energy is not finite is reset without being counted), the totals since the start or restart (`cum_clamp`, `cum_dT`), the largest and smallest coordinate radius of the clamped cells (`r_max`, `r_min`; -1 if there are none) and the energy added by clamp and magnetization cap together (`dT_clamp_cap`). A step that clamps also prints one of the cells in `RESISTIVE-TAU-CLAMP-CELL`. As in `RESISTIVE-REPAIR`, the counts and energies include coarse cells that lie under a finer level. With `AsterX::use_ho_fv = yes` the energies are sums of point values; the change of the cell averages differs from them by 1/24 of the cell's change for each neighbour that differs from the cell in its use of the shock fallback.
+  - `RESISTIVE-REFUSE-TAU-CLAMP-MODE` refuses the option with `AsterX::resistive_repair_mode = "all"`, which resets a failed cell before the clamp runs.
+
+### Tests
+
+- The two archived tests that had not finished when 1.2.0 was released, the Balsara 5 shock tube and a convergence study of a vortex, both pass on the 1.2.0 code. Of the 14 archived tests 13 now pass; the one that fails is the comparison of compiled code described under 1.2.0.
+
+### Known limits
+
+- `AsterX::resistive_use_speed_switch` stays off by default, and long black-hole runs should keep it off. The tau clamp handles the failing cells; what starts the failures was not established.
+
 ## 1.2.0 (tag `resistive/v1.2.0`), 2026-12-23
 
 Changes since 1.1.0. Pins: AsterX at the tag, CarpetX `f869a64ce` and SpacetimeX `6295b052`. The tests ran on AsterX `822a6a48`, CarpetX `23c728657` and SpacetimeX `173f809e`, and the Mac build differs from these only in documentation, one comment and test files. The AsterX tag differs from its tested commit in documentation and in one thornlist line (it adds `CarpetX/TestODESolversIMEX` to `scripts/asterx.th`), the CarpetX tag only in README files, and the SpacetimeX tag holds the same files. After the release, `resistive/v1` of AsterX and CarpetX moves to the release commits, and development continues on `resistive/next`. All new parameters default to their 1.1.0 behaviour. The fixes marked "also ideal" below reach runs without resistive mode. Apart from the opt-in fourth-order settings below, the evolved charge mode is unchanged.

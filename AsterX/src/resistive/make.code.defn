@@ -2,7 +2,7 @@
 
 # Source files in this directory
 SRCS = resistive_params.cxx resistive_init.cxx resistive_implicit.cxx resistive_repair.cxx resistive_diagnostics.cxx \
-       resistive_charge_evolved.cxx resistive_edge_emf.cxx
+       resistive_charge_evolved.cxx resistive_edge_emf.cxx resistive_tau_clamp.cxx
 
 # Subdirectories containing source files
 SUBDIRS =
