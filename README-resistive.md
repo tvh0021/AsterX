@@ -22,7 +22,7 @@ The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is
 
 ## Upgrading from 1.2.0
 
-1.2.1 adds one option, `AsterX::resistive_repair_tau_clamp`, off by default; with it off, results do not change. Switch it on in a black-hole run with excision that stops with `RESISTIVE-FAIL-STREAK`. You can do so at a restart from the last checkpoint. A dense cell whose energy is too low for the recovery then gets the smallest energy that the recovery accepts, in place of the reset to the atmosphere. The added energy is logged at every step in the `RESISTIVE-TAU-CLAMP` line. Read the limits in KNOWN-LIMITATIONS-resistive.md, section 5, first.
+1.2.1 adds one option, `AsterX::resistive_repair_tau_clamp`, off by default; with it off, results do not change. Switch it on in a black-hole run with excision that stops with `RESISTIVE-FAIL-STREAK`. You can do so at a restart from the last checkpoint. A dense cell whose energy is too low for the recovery then gets an energy just above the smallest admissible one, in place of the reset to the atmosphere. The added energy is logged at every step in the `RESISTIVE-TAU-CLAMP` line. Read the limits in KNOWN-LIMITATIONS-resistive.md, section 5, first.
 
 ## Upgrading from 1.1.0
 
