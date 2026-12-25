@@ -324,12 +324,13 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
 // The point values of the stage base come from cell averages that include those ghost cells,
 // so A_d(delta p) next to the face undoes that conversion only if the ghost cell takes the
 // increment of the same solve. Up to v1.2.1 the increment was extrapolated from the interior
-// instead. That left a fixed fraction of an error of calE_* behind (about 0.15 per face, 0.3
-// where two such faces meet), which IMEX42L and ARK436L2SA multiply by about sigma dt in the
-// next step: such runs stopped within a few steps at large sigma dt.
+// instead. That left a fixed fraction of an error of calE_* behind: about 0.15 next to one
+// such face; where two meet, about 0.3 for an error that is uniform along the edge and about
+// 0.4 for one that varies along it. IMEX42L and ARK436L2SA multiply what is left by about
+// sigma dt in the next step: such runs stopped within a few steps at large sigma dt.
 // The solve follows AsterX_Resistive_ImplicitStep_Solve, also where it fails: delta p = 0
-// under methods with an implicit first stage, the (c6) field otherwise. It is not counted or
-// flagged. The ghosts are written as scratch and not declared (see outer_scratch in
+// under methods with an implicit first stage, the (c6) field otherwise. It is not counted (neither
+// flagged nor cap_hits). The ghosts are written as scratch and not declared (see outer_scratch in
 // resistive_charge_evolved.cxx).
 extern "C" void AsterX_Resistive_ImplicitStep_SolveGhosts(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_SolveGhosts;

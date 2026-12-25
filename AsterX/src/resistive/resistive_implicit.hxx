@@ -285,6 +285,9 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
     at = stage_continuation(m, pb, w_grid, ip);
     res.rung = 2;
   }
+  // Iterations of the attempt returned here only. An earlier start that ran into max_iter and
+  // was replaced leaves no trace, so cap_hits = 0 means that no returned attempt of an
+  // interior cell reached the limit, not that no attempt did.
   res.iters = at.iters;
   res.resid = at.pt.Fnorm / pb.U_tot;
   if (!at.ok) {
