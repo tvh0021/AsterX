@@ -153,11 +153,6 @@ CCTK_REAL resistive_imp_tol "Relative tolerance of the implicit stage solve" STE
   (0:* :: "positive"
 } 1e-12
 
-CCTK_INT resistive_imp_max_iter "Maximum iterations of the implicit stage solve" STEERABLE=recover
-{
-  1:* :: "at least 1"
-} 30
-
 KEYWORD resistive_imp_fallback "Terminal action after the full recovery chain fails (both settings run the chain)" STEERABLE=recover
 {
   "abort" :: "stop with RESISTIVE-RECOVERY-FAILED"
