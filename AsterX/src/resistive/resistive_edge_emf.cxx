@@ -163,8 +163,8 @@ extern "C" void AsterX_Resistive_CalcEdgeEMF2nd(CCTK_ARGUMENTS) {
       ppm_eta2, ppm_eps, ppm_eps_shock, ppm_small, ppm_omega1, ppm_omega2, enhanced_ppm_C2,
       weno_eps, bool(weno_mp), mp5_alpha};
   const reconstruction_t rec = recon_of(reconstruction_method);
-  // reconstruction_method is steerable; AsterX_CheckResistiveRuntimeParams refuses the
-  // methods that reach three cells (RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON) before this runs.
+  // reconstruction_method is steerable. The schedule calls this routine only for the three
+  // methods below, so the stop catches a run that was steered to another method.
   if (rec != reconstruction_t::Godunov && rec != reconstruction_t::minmod &&
       rec != reconstruction_t::monocentral)
     CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON: reconstruction_method = \"%s\"",

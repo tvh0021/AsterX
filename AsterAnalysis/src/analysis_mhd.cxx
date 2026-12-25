@@ -35,8 +35,8 @@ extern "C" void AsterAnalysis_MHD(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Bvec{Bvecx, Bvecy, Bvecz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_vel{velx, vely, velz};
 
-  /* metric_interp_order = 4: the metric of con2prim, from which Bvec, Evec and w_lorentz come */
-  const int mio = metric_interp_order;
+  /* fourth-order resistive runs: the metric of con2prim, from which Bvec, Evec and w_lorentz come */
+  const int mio = use_ho_fv && use_resistive ? 4 : 2;
 
   /* inverse grid spacings (assumed uniform) */
   const CCTK_REAL idx = 1.0 / CCTK_DELTA_SPACE(0);
@@ -291,7 +291,7 @@ extern "C" void AsterAnalysis_HOFV(CCTK_ARGUMENTS) {
   const CCTK_REAL idz = 1.0 / CCTK_DELTA_SPACE(2);
 
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
-  const int mio = metric_interp_order;
+  const int mio = use_ho_fv && use_resistive ? 4 : 2;
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
