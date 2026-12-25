@@ -1,7 +1,7 @@
-// resistive_repair_tau_clamp, off by default: the smallest rise of tau that makes the totals
+// Tau clamp: the smallest rise of tau that makes the totals
 // of a failed dense cell admissible, ahead of the end-of-step repair (resistive_repair.cxx).
 // AsterX_Resistive_TauClamp runs once per step, after ODESolvers and before
-// AsterX_Resistive_EndOfStepRepair, and is scheduled only when the option is set. It finds
+// AsterX_Resistive_EndOfStepRepair. It finds
 // the dense cells whose recovery the repair is about to fail (same tests, same seed) and
 // changes only their stored tau. The repair kernel itself is unchanged: it recovers such a
 // cell again from the new totals, writes its primitives and applies the magnetization cap as

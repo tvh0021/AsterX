@@ -264,9 +264,6 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_VINFO("RESISTIVE-FLUX-CT recon=%s: every edge keeps the flux-CT EMF; the upwind-CT "
                "EMF at second order needs Godunov, minmod or monocentral",
                reconstruction_method);
-  if (resistive_repair_tau_clamp)
-    CCTK_INFO("RESISTIVE-TAU-CLAMP active: a dense cell that fails the end-of-step "
-              "admissibility test gets the smallest admissible tau before the reset");
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of

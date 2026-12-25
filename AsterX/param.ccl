@@ -178,10 +178,6 @@ BOOLEAN resistive_output_projection "Compute the diagnostic arrays: the projecte
 {
 } no
 
-BOOLEAN resistive_repair_tau_clamp "End-of-step repair: a dense cell whose totals fail only the admissibility test U_f > sqrt(D^2 + S_f^2) keeps D, S, E and B and gets the smallest rise of tau that passes it, in place of the atmosphere reset; the reset stays the fallback. The rise is added thermal energy, logged as RESISTIVE-TAU-CLAMP" STEERABLE=recover
-{
-} no
-
 # ----- Fourth-order (gpu4) options. The defaults are the version 1 behaviour;
 # AsterX_CheckGpu4Params checks the combinations.
 
