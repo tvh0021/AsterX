@@ -94,12 +94,18 @@ Reaching 30 is not a failure by itself: the next step of the chain takes over. *
 |---|---|
 | 30,000 random admissible states, conductivity times time step from 1e-3 to 1e8 | The largest number of iterations of an accepted attempt is 28 at Gamma = 4/3, 27 at 5/3 and 17 at 2. No state is left unsolved |
 | The same states with a limit of 50 | 28, 27 and 40. The state that takes 40 iterations is solved from another start, in at most 17, when the limit is 30 |
-| Second-order tests of the suite: decay of E at conductivity 0 to 1e8, Alfven waves, excision, mesh refinement, restart, blast wave | No solve used all 30, except in the test that prepares cells which cannot be solved |
-| Fourth-order tests of the suite, 143 GPU runs with the limit at 30 | No solve used all 30 |
-| Magnetically arrested torus, second order, conductivity 1e4, caps 100 and 200 | A median of 24 solves per step used all 30, at most 167, out of 16.8 million cells, over the first 769 M |
-| The same torus for 50 M, conductivity 1e6, caps 100 and 1000 | A median of 70 solves per step, at most 83 |
+| Second-order tests of the suite: decay of E at conductivity 0 to 1e8, Alfven waves, excision, mesh refinement, restart, blast wave | No returned interior attempt used all 30, except in the test that prepares cells which cannot be solved |
+| Fourth-order tests of the suite, 143 GPU runs with the limit at 30 | No returned interior attempt used all 30 |
+| Magnetically arrested torus, second order, conductivity 1e4, caps 100 and 200 | In a median of 24 solves per step, at most 167, out of 16.8 million cells, the returned attempt used all 30, over the first 769 M |
+| The same torus for 50 M, conductivity 1e6, caps 100 and 1000 | The same for a median of 70 solves per step, at most 83 |
 
-`cap_hits` in `RESISTIVE-COUNTERS` counts the solves whose returned attempt used all iterations. The log does not hold the number of iterations of the other solves, so it cannot say how close to 30 a normal solve comes, and a limit below 30 was not tested.
+These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTERS` lines. It counts the interior cells in which the attempt that the solver returned used all iterations. A zero therefore means that no returned interior attempt reached the limit, not that no attempt did. Not counted are:
+
+- an attempt from the current velocity (step 2) that used all 30 and was then replaced by the ideal-MHD start or the continuation, and a failed value of K inside the continuation;
+- the ideal-MHD recoveries of steps 1 and 3;
+- the solves in the first ghost layer at fourth order (section 5).
+
+A solve that fails for good is counted in `flagged`, whether or not its last attempt reached the limit. The log does not hold the number of iterations of the other solves, so it cannot say how close to 30 a normal solve comes, and a limit below 30 was not tested.
 
 Published solvers use tolerances of 1e-10 to 1e-14 with different error measures, and report 2 to 10 iterations for moderate fields and up to about 70 at high conductivity (section 12). Their iterations are not the same as ours, so the numbers do not carry over.
 
@@ -116,11 +122,11 @@ The solve gives the change of the point value of E in each cell. The formula abo
 - **Periodic faces and faces with a CarpetX boundary condition** get it from the synchronisation.
 - **Faces where a scheduled routine fills the ghost cells** have no such source. There the code runs the same solve in the first layer of ghost cells (`AsterX_Resistive_ImplicitStep_SolveGhosts`).
 
-Up to v1.2.1 the change was extrapolated from the interior at the second kind of face. About 0.15 of an error in the last cell then stayed behind per face, and about 0.3 where two such faces meet. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about sigma times the time step in the next step, so such runs stopped within a few steps when that product was large.
+Up to v1.2.1 the change was extrapolated from the interior at the second kind of face. A part of an error in the last cell then stayed behind: about 0.15 of it next to one such face, and where two such faces meet about 0.3 of an error that is uniform along the edge and about 0.4 of one that varies along it. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about sigma times the time step in the next step, so such runs stopped within a few steps when that product was large.
 
 The conversion back reads only the neighbours across the faces of a cell, so the ghost cells at edges and corners need no solve. A ghost cell in which the solve fails follows the rule of step 5 in section 2. It is not counted in the log, and it does not stop a run with `resistive_imp_fallback = "abort"`.
 
-The test for this is a charged vortex at rest, which is an exact solution, on 32 x 32 cells, with the exact values written into the ghost cells by a routine. The table gives the largest change of E in the corner cells, which should be zero up to the error of the scheme:
+The test for this is a charged vortex at rest, which is an exact solution, on 32 x 32 cells, with the exact values written into the ghost cells by a routine. The routine also writes the ghosts of the periodic z faces, and it has to: once one outer face has neither a symmetry nor a CarpetX boundary condition, a CarpetX sync leaves the ghosts of all outer faces invalid, the periodic ones included. A repeat in which the z ghosts of E kept their periodic values gave the same errors with the fixed code. The table gives the largest change of E in the corner cells, which should be zero up to the error of the scheme:
 
 | Integrator | sigma times time step | v1.2.1 | Next version |
 |---|---|---|---|
@@ -179,7 +185,7 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 
 | Run | What the clamp did |
 |---|---|
-| Magnetically arrested torus, conductivity 1e4, caps 100 and 200, 1,000 M (run 154358) | It acted on 123 cells at step 1 and on up to 31 cells per step after that, about 25 on average over the first 769 M. After step 2 every printed cell lay next to the excised region, inside the horizon. The energy added from step 2 to 1,000 M is 0.99% of the electromagnetic energy that passed through the horizon. 9 cells were reset at step 1 and none later |
+| Magnetically arrested torus, conductivity 1e4, caps 100 and 200, 1,000 M (run 154358) | It acted on 123 cells at step 1 and on up to 31 cells per step after that, about 25 on average over the first 769 M. After step 2 every printed cell lay next to the excised region, inside the horizon. Over steps 1 to 20,800, that is up to 650 M, it raised the stored energy tau by 85.2, which is 0.99% of the electromagnetic energy that passed through the horizon in that time (8,575). 9 cells were reset at step 1 and none later |
 | The same torus for 50 M with caps 100 and 1000, conductivity 1e6 | A median of 48 cells per step and 17.5 units of energy, against 23 cells and 5.2 units with caps 100 and 200 at 1e4. On one step (step 45) it clamped 14 cells beyond 2 M, the farthest at 29.7 M; otherwise all cells lay within 2 M. 9 cells were reset at step 1 and none later |
 | Earlier torus at conductivity 1e6 without the clamp | One cell on the polar axis just outside the horizon failed on 8 steps in a row, and the run stopped after about 3,280 steps |
 
@@ -214,7 +220,7 @@ b^2 is the ideal-MHD expression. After the raise, the velocity along B is reduce
 
 **Why they are not on by default.** A run that does not need them would get mass and heat added without asking. In a standard magnetized blast wave the surrounding gas has b^2/rho = 100 from the start. With both caps built in, they acted on every step of that test, and the density changed by more than 1% in 10% of the cells, by a factor of 3.5 in the worst one.
 
-A second-order run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. With `AsterX::use_ho_fv = yes` the caps are refused (`RESISTIVE-REFUSE-CAP-HOFV`).
+A run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. With `AsterX::use_ho_fv = yes` the caps are refused (`RESISTIVE-REFUSE-CAP-HOFV`), and the message says so. A flow that needs the caps therefore has to run at second order in this release.
 
 Evidence: log lines `RESISTIVE-CAP` and `RESISTIVE-FAIL-STREAK`; project test records (not public), jobs 156222, 156285 and 156432 and the blast-wave runs.
 
@@ -228,17 +234,21 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 
 | Tag | When | What it says |
 |---|---|---|
-| `RESISTIVE-COUNTERS` | after each stage of the integrator, and once at the end of the step | `flagged`: solves that failed for good. `adjusted`: cells whose recovery met a floor, and cells below the atmosphere cut. `cap_hits`: solves whose returned attempt used all `resistive_imp_max_iter` iterations; this has nothing to do with the caps of section 9 |
-| `RESISTIVE-TAU-CLAMP` | every step | `n_clamp`, `dT`: cells clamped and energy added. `n_left`: failed dense cells left to the reset, without those whose energy is not finite. `cum_clamp`, `cum_dT`: totals since the start or restart. `r_max`, `r_min`: largest and smallest coordinate radius of the clamped cells, -1 if none. `dT_clamp_cap`: energy added by clamp and caps together |
+| `RESISTIVE-COUNTERS` | after each stage of the integrator, and once at the end of the step | `flagged`: solves that failed for good. `adjusted`: cells whose recovery met a floor, and cells below the atmosphere cut. `cap_hits`: interior cells whose returned attempt used all `resistive_imp_max_iter` iterations; section 4 says what it leaves out. It has nothing to do with the caps of section 9 |
+| `RESISTIVE-TAU-CLAMP` | every step | `n_clamp`, `dT`: cells clamped and the change of tau (see below the table). `n_left`: failed dense cells left to the reset, without those whose energy is not finite. `cum_clamp`, `cum_dT`: totals since the start or restart. `r_max`, `r_min`: largest and smallest coordinate radius of the clamped cells, -1 if none. `dT_clamp_cap`: change of tau by clamp and caps together |
 | `RESISTIVE-TAU-CLAMP-CELL` | steps that clamp | one of the clamped cells: position, `D`, `q_before` (U_f minus sqrt(D^2 + S_f^2) before the clamp) and `dtau` |
-| `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the mass `dD`, energy `dT` and momentum `dS` added |
+| `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S |
 | `RESISTIVE-CAP`, `RESISTIVE-CAP-REGRID`, `RESISTIVE-CAP-RESTRICT` | with a cap on: every step; after a regrid or restriction only if a cell was capped | `n_cap`, `dD`, `dT`, `dS` for recovered cells. The same with `_reset` for cells that took the capped drift state in place of the atmosphere at rest; there the amounts are the difference between these two states |
-| `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a second-order run | both caps are off |
+| `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off. At fourth order it adds that this release refuses them there |
 | `RESISTIVE-FAIL-STREAK` | stops the run | section 10 |
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
 
 The counts and sums include coarse cells that lie under a finer level.
+
+**What the logged amounts are.** `dD`, `dT` and `dS` are signed sums of (new minus old value) times the cell volume, for the stored (densitized) conserved quantities D, tau and S. They can cancel between cells. tau leaves out the rest mass, and it contains the kinetic energy of the gas. So `dT` is not the heat that a repair adds: a cap can raise the pressure of a cell while its tau falls, because the cap also slows the gas along B and limits its speed. In run 154358, up to 650 M, `dT` sums to +85.2 for the clamp and to -786.4 for the caps.
+
+**Excised cells are not in these sums.** At the end of every step the repair overwrites D, tau and S of each excised cell with the fixed state of the hole's interior and leaves the cell before any sum is taken. The mass, energy and momentum that this adds or removes is not logged.
 
 ## 12. What the literature supports
 
@@ -252,7 +262,7 @@ The counts and sums include coarse cells that lie under a finer level.
 | Reset of failed cells to the atmosphere | established | Dionysopoulou et al. 2013; Ripperda et al. 2019 |
 | Repair only at the end of the step | none found; published codes recover after every substep | Dionysopoulou et al. 2013; Radice et al. 2014 (arXiv:1312.5004) |
 | b^2/rho at most 100 | established, also for a resistive run | Ripperda et al. 2020 (arXiv:2003.04330); Athena++ in Porth et al. 2019 (arXiv:1904.04923), Sec. IV.1.1 |
-| b^2/(2p) at most 1000 | established for ideal codes; the one resistive run used 10 | Porth et al. 2019, Sec. IV.1.1 (converted from b^2/u); Ripperda et al. 2020 |
+| b^2/(2p) at most 1000 | established for ideal codes; the one resistive run used 10 | Athena++ in Porth et al. 2019, Sec. IV.1.1, which states beta > 1e-3 (beta = 2p/b^2); H-AMR, iharm3D and KORAL in the same paper limit b^2/u, which we convert to 1125, 3750 and 1.5e5; Ripperda et al. 2020 |
 | Stop after 8 failures in a row | none found | |
 
 "None found" means that a search of the resistive relativistic MHD papers above and of the web did not find it. It does not prove that nobody has done it.
