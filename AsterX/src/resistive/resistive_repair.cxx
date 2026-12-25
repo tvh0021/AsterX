@@ -2,10 +2,9 @@
 // the EndOfStepRepair group, whose kernel is RepairCells). The atmosphere reset keeps E and B; a fail streak is counted;
 // the repair has five steps with no recovery after the reset; counters and a repair log are kept.
 // Second order only; the HOFV dependent writes are added elsewhere. One group (kernel, report, outer BC,
-// Tmunu refresh) is scheduled at the end of step ("final"), regrid, restrict and, for
-// resistive_repair_mode = "all", after every PostStep; SetRepairMode, scheduled directly in
-// each bin ahead of the group, records which one runs (a routine inside a group only sees the
-// group name as its "where").
+// Tmunu refresh) is scheduled at the end of step ("final"), regrid and restrict; SetRepairMode,
+// scheduled directly in each bin ahead of the group, records which one runs (a routine inside a
+// group only sees the group name as its "where").
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -30,7 +29,9 @@ using namespace Loop;
 using namespace Resistive;
 
 namespace {
-enum repair_mode : int { m_final = 0, m_regrid = 1, m_restrict = 2, m_stage = 3 };
+enum repair_mode : int { m_final = 0, m_regrid = 1, m_restrict = 2 };
+// Consecutive failing steps of one cell above the density cut that stop the run.
+constexpr int fail_streak_limit = 8;
 int cur_mode = m_final; // set by AsterX_Resistive_SetRepairMode
 // Accumulators (process-local, device-visible); the global report reduces and clears them.
 enum acc_slot : int {
@@ -83,12 +84,11 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
   const char *const where = CCTK_ScheduleQueryCurrentFunction(cctkGH)->where;
   cur_mode = strcasestr(where, "postregrid")     ? m_regrid
          : strcasestr(where, "postrestrict") ? m_restrict
-         : strcasestr(where, "poststep")     ? m_stage
                                              : m_final;
 }
 
 // The cell kernel. A cell is repaired when the last PostStep recovery failed, when a stage
-// solve flagged it this step (final and stage modes), or when it lies below the atmosphere
+// solve flagged it this step (final mode), or when it lies below the atmosphere
 // cut and the recovery was not closed. Recovery is re-run at the stored E (floors are
 // tests only); a failed cell takes the graded atmosphere with E and B kept, with no
 // further recovery. All interior cells then reset DEnt = D * entropy (step 4).
@@ -105,7 +105,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = acc();
   const int mode = cur_mode;
-  const CCTK_REAL limit = resistive_fail_streak_limit;
+  const CCTK_REAL limit = fail_streak_limit;
   int ptype;
   const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
   const bool ark = pmethod && ptype == PARAMETER_KEYWORD &&
@@ -116,8 +116,6 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
          first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
       ++first_imp;
   const int streak_bit = 1 << first_imp;
-  if (CCTK_EQUALS(resistive_fail_streak_action, "relax_E_to_ohm"))
-    CCTK_ERROR("RESISTIVE-NOT-IMPLEMENTED: resistive_fail_streak_action = \"relax_E_to_ohm\" (v1.1)");
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -198,7 +196,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             out0 == int(c2p_fixedE_outcome::adjusted) && rho(p.I) <= atmo.rho_cut;
         const bool need = below ? out0 != 0
                                 : out0 == int(c2p_fixedE_outcome::failed) || atmo0 ||
-                                      ((mode == m_final || mode == m_stage) && sflag > 0);
+                                      (mode == m_final && sflag > 0);
         const vec<CCTK_REAL, 3> E{gE(0)(p.I) / s, gE(1)(p.I) / s, gE(2)(p.I) / s};
         const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
         bool rfail = false;
@@ -302,9 +300,9 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         }
         if (cap_on) {
           // A cell the kernel does not repair carries the PostStep
-          // recovery of the end-of-step totals; final and stage modes cap it. Outcome,
+          // recovery of the end-of-step totals; the final mode caps it. Outcome,
           // con2prim_flag and the streak are not touched.
-          if (!need && (mode == m_final || mode == m_stage)) {
+          if (!need && mode == m_final) {
             prim_vars pv(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
                          entropy(p.I), {velx(p.I), vely(p.I), velz(p.I)}, w_lorentz(p.I), B);
             if (magnetization_cap(*eos_3p, m, cap_sigma, cap_ibeta, vw_lim, pv)) {
@@ -388,10 +386,6 @@ extern "C" void AsterX_Resistive_RepairApplyHO(CCTK_ARGUMENTS) {
 extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairReport;
   DECLARE_CCTK_PARAMETERS;
-  // The stage repair inside PostStep keeps its accumulators for the next regrid,
-  // restrict or final report, which logs its resets and acts on its failures.
-  if (cur_mode == m_stage)
-    return;
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = acc();
   CCTK_REAL loc[k_n], sum[k_n];
@@ -400,8 +394,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
     a[i] = 0;
   }
   MPI_Allreduce(loc, sum, k_n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  static const char *const tag[] = {"", "-REGRID", "-RESTRICT", ""};
-  if (sum[k_nreset] > 0 && cur_mode != m_stage)
+  static const char *const tag[] = {"", "-REGRID", "-RESTRICT"};
+  if (sum[k_nreset] > 0)
     CCTK_VINFO("RESISTIVE-REPAIR%s it=%d n_reset=%d dD=%.17g dT=%.17g dS=(%.17g, %.17g, %.17g)",
                tag[cur_mode], int(cctk_iteration), int(sum[k_nreset]), double(sum[k_dD]),
                double(sum[k_dT]), double(sum[k_dSx]), double(sum[k_dSy]), double(sum[k_dSz]));
@@ -436,13 +430,13 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
       if (loc[k_have] > 0)
         CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d streak=%d >= %d in %d cells; one at "
                     "(x, y, z) = (%.17g, %.17g, %.17g), |E| = %.17g, |B| = %.17g",
-                    int(cctk_iteration), int(loc[k_streak]), int(resistive_fail_streak_limit),
+                    int(cctk_iteration), int(loc[k_streak]), fail_streak_limit,
                     int(sum[k_nlimit]), double(loc[k_x]), double(loc[k_y]),
                     double(loc[k_z]), double(loc[k_E]), double(loc[k_B]));
       CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d >= %d in %d cells", int(cctk_iteration),
-                  int(resistive_fail_streak_limit), int(sum[k_nlimit]));
+                  fail_streak_limit, int(sum[k_nlimit]));
     }
-  } else if (cur_mode != m_stage && sum[k_nfail] > 0 &&
+  } else if (sum[k_nfail] > 0 &&
              CCTK_EQUALS(resistive_imp_fallback, "abort"))
     CCTK_VERROR("RESISTIVE-RECOVERY-FAILED: %d cells failed the recovery after %s at "
                 "iteration %d",

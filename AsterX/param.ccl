@@ -168,12 +168,6 @@ BOOLEAN resistive_stiffness_continuation "Use stiffness continuation in the impl
 {
 } "yes"
 
-KEYWORD resistive_repair_mode "When the end-of-step repair resets cells" STEERABLE=recover
-{
-  "final" :: "only cells still failing after the last stage"
-  "all" :: "every flagged stage (test only, for comparison with the final mode)"
-} "final"
-
 BOOLEAN resistive_charge_ejump_trigger "Switch the charge face value to low order on large E jumps" STEERABLE=recover
 {
 } "no"
@@ -186,17 +180,6 @@ CCTK_REAL resistive_charge_ejump_threshold "E-jump trigger threshold (strict J_f
 BOOLEAN resistive_charge_diag_arrays "Allocate the Ediag_fluxdiv and Ediag_glm charge-diagnostic arrays" STEERABLE=never
 {
 } "no"
-
-CCTK_INT resistive_fail_streak_limit "Consecutive failing steps of one cell that trigger resistive_fail_streak_action" STEERABLE=recover
-{
-  1:* :: "at least 1"
-} 8
-
-KEYWORD resistive_fail_streak_action "Action at resistive_fail_streak_limit" STEERABLE=recover
-{
-  "abort" :: "stop with RESISTIVE-FAIL-STREAK"
-  "relax_E_to_ohm" :: "relax E to the Ohm value and warn"
-} "abort"
 
 CCTK_REAL resistive_sigma_max "Ceiling on b^2/rho applied by the resistive end-of-step repair; 1e100 = off" STEERABLE=recover
 {
@@ -212,7 +195,7 @@ BOOLEAN resistive_output_projection "Write the projected velocity and electric-f
 {
 } no
 
-BOOLEAN resistive_repair_tau_clamp "End-of-step repair: a dense cell whose totals fail only the admissibility test U_f > sqrt(D^2 + S_f^2) keeps D, S, E and B and gets the smallest rise of tau that passes it, in place of the atmosphere reset; the reset stays the fallback. The rise is added thermal energy, logged as RESISTIVE-TAU-CLAMP. Refused with resistive_repair_mode = all" STEERABLE=recover
+BOOLEAN resistive_repair_tau_clamp "End-of-step repair: a dense cell whose totals fail only the admissibility test U_f > sqrt(D^2 + S_f^2) keeps D, S, E and B and gets the smallest rise of tau that passes it, in place of the atmosphere reset; the reset stays the fallback. The rise is added thermal energy, logged as RESISTIVE-TAU-CLAMP" STEERABLE=recover
 {
 } no
 

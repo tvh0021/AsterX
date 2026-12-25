@@ -173,25 +173,11 @@ void check_refusals(const bool startup) {
   }
   // The magnetization cap of the end-of-step repair.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
-  if (cap_on) {
-    if (use_ho_fv)
-      CCTK_VERROR("RESISTIVE-REFUSE-CAP-HOFV: resistive_sigma_max = %.17g, "
-                  "resistive_inv_beta_max = %.17g with use_ho_fv = yes (the HOFV carry "
-                  "of the repair is untested with the cap)",
-                  double(resistive_sigma_max), double(resistive_inv_beta_max));
-    // Both keywords schedule the repair kernel at the end of the step (schedule.ccl,
-    // AsterX_Resistive_EndOfStepRepair AT CCTK_EVOL); any other value is refused.
-    if (!CCTK_EQUALS(resistive_repair_mode, "final") &&
-        !CCTK_EQUALS(resistive_repair_mode, "all"))
-      CCTK_VERROR("RESISTIVE-REFUSE-CAP-REPAIR-MODE: resistive_repair_mode = \"%s\" does "
-                  "not run the repair at the end of the step; the cap needs it",
-                  resistive_repair_mode);
-  }
-  if (resistive_repair_tau_clamp && !CCTK_EQUALS(resistive_repair_mode, "final"))
-    CCTK_VERROR("RESISTIVE-REFUSE-TAU-CLAMP-MODE: resistive_repair_tau_clamp = yes with "
-                "resistive_repair_mode = \"%s\": a failed cell is reset after the last "
-                "stage, before the clamp runs; use \"final\"",
-                resistive_repair_mode);
+  if (cap_on && use_ho_fv)
+    CCTK_VERROR("RESISTIVE-REFUSE-CAP-HOFV: resistive_sigma_max = %.17g, "
+                "resistive_inv_beta_max = %.17g with use_ho_fv = yes (the HOFV carry "
+                "of the repair is untested with the cap)",
+                double(resistive_sigma_max), double(resistive_inv_beta_max));
   if (excise) {
     const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
     const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);

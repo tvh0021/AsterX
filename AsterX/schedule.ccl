@@ -372,8 +372,8 @@ if (use_resistive)
   }
 
   # Repair, diagnostics and output projection.
-  # One group holds the repair, scheduled at the end of step, regrid and restrict (and after every PostStep for
-  # resistive_repair_mode = "all"). SetRepairMode runs in each bin first: a routine inside a group only sees the group name.
+  # One group holds the repair, scheduled at the end of step, regrid and restrict. SetRepairMode runs in each bin first:
+  # a routine inside a group only sees the group name.
   SCHEDULE AsterX_Resistive_RepairCells IN AsterX_Resistive_EndOfStepRepair
   {
     LANG: C
@@ -503,17 +503,6 @@ if (use_resistive)
   SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep
   {
   } "Repair, report, boundary and Tmunu refresh"
-  if (CCTK_Equals(resistive_repair_mode, "all"))
-  {
-    SCHEDULE AsterX_Resistive_SetRepairMode IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim BEFORE AsterX_Resistive_EndOfStepRepair
-    {
-      LANG: C
-      OPTIONS: global
-    } "Repair after every PostStep (test only)"
-    SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim BEFORE AsterX_Resistive_ApplyOuterBC
-    {
-    } "Repair, report, boundary and Tmunu refresh"
-  }
 
   SCHEDULE AsterX_Resistive_ResetStage AT CCTK_POST_RECOVER_VARIABLES
   {
