@@ -22,7 +22,7 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `resistive_fail_streak_action` | `"abort"` | At `resistive_fail_streak_limit`, which stays, the run always stops with `RESISTIVE-FAIL-STREAK`. The other value, `"relax_E_to_ohm"`, was never implemented | Delete the line |
 | `resistive_charge_ejump_trigger` | `no` | A jump in E no longer switches the charge flux to low order. Shock faces and faces whose stencil leaves the box still use the low-order form (HOFV) | Delete the line |
 | `resistive_charge_ejump_threshold` | `0.25` | Nothing; it belonged to the trigger above | Delete the line |
-| `resistive_stiffness_continuation` | `yes` | The implicit solve always has this fallback, which raises the stiffness in steps | Delete the line |
+| `resistive_stiffness_continuation` | `yes` | The implicit solve always has this fallback, which lowers the stiffness until a solve succeeds and raises it back in steps | Delete the line |
 | `resistive_charge_diag_arrays` | `no` | `resistive_output_projection` also computes `Ediag_fluxdiv` and `Ediag_glm` | `AsterX::resistive_output_projection = yes` if you want the arrays; else delete the line |
 | `resistive_stage_diag` | `no` | `debug_mode` also prints the `RESISTIVE-STAGEDIAG` line before each implicit solve | `AsterX::debug_mode = yes` at the start of the run if you want the log line; else delete the line |
 | `resistive_upwind_ct_2nd` | `no` | Second-order resistive runs use upwind constrained transport with Godunov, minmod or monocentral reconstruction. Other reconstructions keep flux-CT and print `RESISTIVE-FLUX-CT` | Delete the line. `ReconX::reconstruction_method` decides |
