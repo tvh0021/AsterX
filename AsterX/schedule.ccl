@@ -122,6 +122,20 @@ if (use_resistive)
     WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
   } "Zero the HOFV point values and charge mask initially"
 
+  # Scalars are set in global routines: a local routine does not run on a rank without a box.
+  SCHEDULE AsterX_Resistive_ResetStage IN AsterX_InitialGroup BEFORE AsterX_InitElectricField
+  {
+    LANG: C
+    OPTIONS: global
+    WRITES: resistive_imex_stage(everywhere)
+  } "Define the stage index initially"
+  SCHEDULE AsterX_Resistive_ResetCounters IN AsterX_InitialGroup BEFORE AsterX_InitElectricField
+  {
+    LANG: C
+    OPTIONS: global
+    WRITES: resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+  } "Define the stage and repair counters initially"
+
   # Evec is an input only for test_specific initial data (writes are poisoned).
   if (CCTK_Equals(initial_E_type, "test_specific"))
   {
@@ -132,7 +146,6 @@ if (use_resistive)
       READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior) Evec(interior)
       WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
       WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
       SYNC: dEvec Evec dEvec_pv
     } "Set the initial electric field from the initial data"
   }
@@ -145,7 +158,6 @@ if (use_resistive)
       READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
       WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
       WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
       SYNC: dEvec Evec dEvec_pv
     } "Set the initial electric field (ideal or zero)"
   }
