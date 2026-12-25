@@ -243,6 +243,11 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_VINFO("RESISTIVE-FLUX-CT recon=%s: every edge keeps the flux-CT EMF; the upwind-CT "
                "EMF at second order needs Godunov, minmod or monocentral",
                reconstruction_method);
+  if (!use_ho_fv && !(resistive_sigma_max < 1e100) && !(resistive_inv_beta_max < 1e100))
+    CCTK_INFO("RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are off. A "
+              "run with a nearly empty, strongly magnetized region (black-hole accretion, jet, "
+              "magnetosphere) needs AsterX::resistive_sigma_max = 100 and "
+              "AsterX::resistive_inv_beta_max = 1000: see section \"Caps\" of README-resistive.md");
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of
