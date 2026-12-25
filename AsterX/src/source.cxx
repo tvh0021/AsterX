@@ -375,14 +375,17 @@ extern "C" void AsterX_SourceTerms(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SourceTerms;
   DECLARE_CCTK_PARAMETERS;
 
-  const bool pw = resistive_ho();
+  if (resistive_ho()) {
+    SourceTerms<4, true>(CCTK_PASS_CTOC);
+    return;
+  }
   /* order of finite differencing */
   switch (local_spatial_order) {
   case 2:
-    pw ? SourceTerms<2, true>(CCTK_PASS_CTOC) : SourceTerms<2, false>(CCTK_PASS_CTOC);
+    SourceTerms<2, false>(CCTK_PASS_CTOC);
     break;
   case 4:
-    pw ? SourceTerms<4, true>(CCTK_PASS_CTOC) : SourceTerms<4, false>(CCTK_PASS_CTOC);
+    SourceTerms<4, false>(CCTK_PASS_CTOC);
     break;
   default:
     CCTK_VERROR("local_spatial_order must be set to 2 or 4.");

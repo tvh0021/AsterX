@@ -2,7 +2,7 @@
 // Overwrites the interior Ex, Ey, Ez that the shared AsterX_CalcAuxTermsForAvecPsiRHS left
 // on its flux-CT path. E^m is reconstructed to each edge with the symmetrized 2D sweep, the
 // staggered B with the ideal 1D reconstruction, and the metric is edge-interpolated.
-// AsterX_Resistive_CalcEdgeEMF2nd (second order, opt-in) applies the same EMF on every
+// AsterX_Resistive_CalcEdgeEMF2nd (second order) applies the same EMF on every
 // interior edge with the second-order 4x4 edge reconstruction.
 
 #include <cctk.h>

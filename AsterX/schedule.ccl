@@ -1271,7 +1271,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   # vector (the HydroBaseX primitives the solve seeds from, Evec, fluxes, Tmunu) valid
   # with their previous-stage values. Linear routines only: the metric at the stage time,
   # ghost sync and outer boundary conditions of every evolved group, B from A, the point
-  # values of the stage base and the E-jump charge mask. No recovery, floors, repair,
+  # values of the stage base and the charge mask. No recovery, floors, repair,
   # primitive boundary conditions or Tmunu. AsterX_LightSync is scheduled directly in
   # ODESolvers_PreImplicitStep so that test thorns can wrap it as they wrap AsterX_Sync
   # in ODESolvers_PostStep.

@@ -1,10 +1,7 @@
 #ifndef ASTERX_RESISTIVE_CHARGE_HXX
 #define ASTERX_RESISTIVE_CHARGE_HXX
 
-// Derived-charge face divergences and the E-jump sensor and trigger
-// (charge bookkeeping, HOFV trigger; equation set (a14-d), (e11)).
-
-#include <cmath>
+// Derived-charge face divergences (charge bookkeeping; equation set (a14-d)).
 
 #include "resistive_types.hxx"
 
