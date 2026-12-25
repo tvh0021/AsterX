@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## Unreleased (proposed for v1.2.2)
 
-Changes since 1.2.1: 17 AsterX parameters are removed, and no parameter is added.
+Changes since 1.2.1: 17 AsterX parameters are removed and none is added, one fault of the fourth-order implicit step is fixed, and one start-up message is new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
 
 Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
 
@@ -22,15 +22,26 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `resistive_fail_streak_action` | `"abort"` | At `resistive_fail_streak_limit`, which stays, the run always stops with `RESISTIVE-FAIL-STREAK`. The other value, `"relax_E_to_ohm"`, was never implemented | Delete the line |
 | `resistive_charge_ejump_trigger` | `no` | A jump in E no longer switches the charge flux to low order. Shock faces and faces whose stencil leaves the box still use the low-order form (HOFV) | Delete the line |
 | `resistive_charge_ejump_threshold` | `0.25` | Nothing; it belonged to the trigger above | Delete the line |
-| `resistive_stiffness_continuation` | `yes` | The implicit solve always has this fallback, which lowers the stiffness until a solve succeeds and raises it back in steps | Delete the line |
+| `resistive_stiffness_continuation` | `yes` | The implicit solve always has this fallback, which lowers the stiffness until a solve succeeds and raises it back in steps (METHODS-resistive.md, section 3) | Delete the line |
 | `resistive_charge_diag_arrays` | `no` | `resistive_output_projection` also computes `Ediag_fluxdiv` and `Ediag_glm` | `AsterX::resistive_output_projection = yes` if you want the arrays; else delete the line |
 | `resistive_stage_diag` | `no` | `debug_mode` also prints the `RESISTIVE-STAGEDIAG` line before each implicit solve | `AsterX::debug_mode = yes` at the start of the run if you want the log line; else delete the line |
 | `resistive_upwind_ct_2nd` | `no` | Second-order resistive runs use upwind constrained transport with Godunov, minmod or monocentral reconstruction. Other reconstructions keep flux-CT and print `RESISTIVE-FLUX-CT` | Delete the line. `ReconX::reconstruction_method` decides |
-| `resistive_repair_tau_clamp` | `no` | The tau clamp is always on | Delete the line |
+| `resistive_repair_tau_clamp` | `no` | The tau clamp is always on (METHODS-resistive.md, section 7) | Delete the line |
 | `hofv_ghost_faceB_pv` | `no` | Resistive HOFV runs always use point values of face B in the physical outer ghost zones. Ideal runs do not | Delete the line |
 | `hofv_ghost_conversion` | `"local"` | Resistive HOFV runs always use the one-sided fourth-order conversion in the physical outer ghost zones. Ideal runs do not | Delete the line |
 | `hofv_source_quadrature` | `"product"` | Resistive HOFV runs always use the pointwise quadrature. Ideal runs use the product form | Delete the line |
 | `metric_interp_order` | `2` | Resistive HOFV runs interpolate the metric at fourth order, all other runs at second order | Delete the line. An ideal run or a second-order run that set `4` has no replacement and goes back to second order |
+
+### Fixed
+
+- **Fourth-order runs next to ghost cells that a scheduled routine fills.** With `AsterX::use_ho_fv = yes`, the implicit step solves for point values of E and turns the change back into cell averages. At an outer face with neither a symmetry nor a CarpetX boundary condition, 1.2.0 and 1.2.1 extrapolated that change into the ghost cells. About 0.15 of an error of E in the last cell then stayed behind per face and stage, and about 0.3 where two such faces meet. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about conductivity times time step in the next step, so the error grew from step to step and the run stopped. In our test, a charged vortex on 32 x 32 cells, that happened after 3 to 9 steps with `ARK436L2SA` at a product of 94 to 3e3, and after 5 to 11 steps with `IMEX42L` at 312 to 3e3. The code now solves the same stage in the first ghost layer of such a face.
+  - Affected: runs with `use_ho_fv = yes`, one of these two integrators, and ghost cells set by a routine of your own. With `IMEX32L` the leftover error grew only slowly, by about the same small amount in each step.
+  - Not affected, and unchanged bit for bit: second-order runs, periodic boxes, and boxes with a CarpetX boundary condition on every outer face. If you set boundary conditions per variable (`CarpetX::neumann_x_vars` and similar) and not with `CarpetX::boundary_x`, a face counts as covered only if the list names `AsterX::dEvec_imp_tmp`.
+  - With the fix the same test runs all its 16 steps with both integrators at products of 3e3 and 3e4, and the error in the corner cells stays at 3e-8. Numbers: METHODS-resistive.md, section 5.
+
+### New start-up message
+
+- A second-order resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. It names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000` and the section "Caps" of README-resistive.md, which says which runs need them. It is a message only; results do not change.
 
 ### Deprecated
 

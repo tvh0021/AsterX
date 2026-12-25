@@ -26,15 +26,16 @@ The next version is not released yet; v1.2.2 is the proposed number. This sectio
 
 The next version removes 17 AsterX parameters. A parameter file that still sets one of them stops in Cactus at start. CHANGELOG-resistive.md, section "Unreleased", lists them with the line to write instead; in most cases you delete the line.
 
-The results of a run on the old defaults can change in three ways:
+The results of a run on the old defaults can change in four ways:
 
 - Second-order runs with Godunov, minmod or monocentral reconstruction use upwind constrained transport. They used flux-CT. Any other reconstruction keeps flux-CT, and the run prints `RESISTIVE-FLUX-CT` at start-up.
+- Fourth-order runs whose ghost cells are filled by a scheduled routine, and not by a CarpetX boundary condition, no longer blow up at high conductivity with `IMEX42L` or `ARK436L2SA` (CHANGELOG-resistive.md, "Fixed").
 - The tau clamp of the end-of-step repair is always on. A dense cell that fails the recovery because its energy is too low gets an energy just above the smallest admissible one, in place of the reset to the atmosphere. The added energy is logged at every step in the `RESISTIVE-TAU-CLAMP` line. KNOWN-LIMITATIONS-resistive.md, section 5, gives the limits.
 - Runs with `AsterX::use_ho_fv = yes` always use fourth-order metric interpolation, pointwise sources, and point values of B on the faces and one-sided conversions in the outer ghost zones.
 
 The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. Two diagnostics moved: `AsterX::resistive_output_projection` also writes `Ediag_fluxdiv` and `Ediag_glm`, and `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
 
-A resistive run needs the lines under "Enable and run". For an accretion flow, also set the two ceilings of the magnetization cap (section "Magnetization cap" below). They are off by default. Use this pair:
+A resistive run needs the lines under "Enable and run". For an accretion flow, or any run with a nearly empty, strongly magnetized region, also set the two ceilings (section "Caps" below). They are off by default. Use this pair:
 
 ```
 AsterX::resistive_sigma_max = 100
@@ -245,6 +246,25 @@ AsterX::conductivity_sigma = 1e6
 - `ODESolvers::method`: must be `IMEX32L`, `IMEX42L` or `ARK436L2SA`. The default RK2 is refused.
 - `AsterX::conductivity_sigma`: zero or positive, default 0.0. Leave the line out and the run uses zero conductivity without a message, which is a different physical problem. The value 1e6 is the one the first-run check used; choose yours for your problem.
 
+### Caps (black-hole accretion, jets, magnetospheres)
+
+**A run with a nearly empty, strongly magnetized region needs two more lines.** Such regions are the funnel of an accreting black hole, a jet, or a magnetosphere. Write:
+
+```
+AsterX::resistive_sigma_max = 100
+AsterX::resistive_inv_beta_max = 1000
+```
+
+- `AsterX::resistive_sigma_max` is a ceiling on b²/ρ. Where a cell exceeds it, the code adds mass.
+- `AsterX::resistive_inv_beta_max` is a ceiling on b²/(2p). Where a cell exceeds it, the code adds pressure, that is, heat.
+- Without them the primitive recovery fails in that region. A magnetically arrested torus with both off stopped at 37.7 M with `RESISTIVE-FAIL-STREAK`; with these two lines the same torus, at conductivity 1e6, ran its planned 50 M.
+- They are off by default because they add mass and heat, which a run that does not need them should not get without asking. The standard magnetized blast wave of our tests has b²/ρ = 100 in the surrounding gas, exactly the ceiling; with both caps built in, the density changed by more than 1% in a tenth of its cells.
+- They cannot be used with `AsterX::use_ho_fv = yes`; such a run is refused with `RESISTIVE-REFUSE-CAP-HOFV`.
+
+From the next version on, a second-order resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. The source of the two values is under "Upgrading from 1.2.1"; how the caps work is under "Magnetization cap" below and in METHODS-resistive.md, section 9.
+
+### Start the run
+
 ```bash
 export OMP_NUM_THREADS=1
 mpirun -np 1 --bind-to none "$CACTUS/exe/cactus_<config>" my-resistive.par > run.out 2> run.err
@@ -285,17 +305,18 @@ Two optional ceilings act in the resistive end-of-step repair. `AsterX::resistiv
 
 ## Advanced settings
 
-You do not need these two in a normal run. Both can be changed at a restart.
+You do not need these three in a normal run. All can be changed at a restart. METHODS-resistive.md describes the solve and the repair that they belong to.
 
 | Setting | Default | What it limits | When to change it |
 |---|---|---|---|
-| `AsterX::resistive_imp_max_iter` | 30 | The Newton iterations of one attempt to solve the implicit stage in one cell. An attempt that reaches the limit is not yet a failure: the solver tries another starting guess, and then lowers the stiffness until a solve succeeds and raises it back in steps. Only if these fail too is the cell flagged and left to the end-of-step repair. The limit also holds for the ideal-MHD recovery inside the solve | Raise it, for example to 50, if `cap_hits` in the `RESISTIVE-COUNTERS` log lines is large or grows. It counts the solves whose returned attempt used all iterations; a failed step on the way back up in stiffness is not counted. In the fourth-order tests of the suite, which set 50, none of the 143 GPU runs reached even 30. In a magnetically arrested torus at second order and conductivity 1e4, a median of 24 solves per step reached 30 over the first 769 M, on a grid of 17 million cells, and the run finished its 1,000 M. A higher limit was not tried there, and there is no number for a fourth-order torus yet |
+| `AsterX::resistive_imp_tol` | 1e-12 | The error that the implicit solve accepts: the momentum residual divided by the total energy of the cell | Lower it, for example to 1e-14, for convergence tests in which the error of the scheme itself becomes that small. No accretion run needed another value |
+| `AsterX::resistive_imp_max_iter` | 30 | The Newton iterations of one attempt to solve the implicit stage in one cell. An attempt that reaches the limit is not yet a failure: the solver tries another starting guess, and then lowers the stiffness until a solve succeeds and raises it back in steps. Only if these fail too is the cell flagged and left to the end-of-step repair. The limit also holds for the ideal-MHD recovery inside the solve | 30 has not needed to be raised in any of our tests, but it is not proven that 30 is always enough. Raise it, for example to 50, if `cap_hits` in the `RESISTIVE-COUNTERS` log lines is large or grows. It counts the solves whose returned attempt used all iterations; a failed step on the way back up in stiffness is not counted. In the fourth-order tests of the suite, 143 GPU runs with the limit at 30 had no solve that used all 30 (most of these tests ask for 50). In a magnetically arrested torus at second order and conductivity 1e4, a median of 24 solves per step reached 30 over the first 769 M, on a grid of 17 million cells, and the run finished its 1,000 M. A higher limit was not tried there, and there is no number for a fourth-order torus yet |
 | `AsterX::resistive_fail_streak_limit` | 8 | The number of consecutive steps on which one cell above the atmosphere density cut may fail the recovery. At the limit the run stops with `RESISTIVE-FAIL-STREAK` | Lower it to stop earlier when you look for the cause of a failure. A higher limit lets the run go on with a cell that is reset at every step |
 
 ## Documentation
 
 - Start: "AsterX for Einstein Toolkit users", "Get the code and build", "Turn it on", "Convert an ideal parfile", "Run a first problem".
-- Method: "How it is built" and the methods pages.
+- Method: "How it is built" and the methods pages; METHODS-resistive.md in this repository for the implicit solve and the end-of-step repair of the next version, at the level of a method paper.
 - Reference: parameters, variables, schedule, functions, files, messages, notation.
 - Project: "Known limits", "Versions", "References".
 - Site: https://tvh0021.github.io/asterx-resistive-docs/
