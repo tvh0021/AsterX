@@ -4,9 +4,9 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## Unreleased (proposed for v1.2.2)
 
-Changes since 1.2.1: 19 AsterX parameters are removed, and no parameter is added.
+Changes since 1.2.1: 17 AsterX parameters are removed, and no parameter is added.
 
-Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max` and `AsterX::resistive_inv_beta_max`.
+Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
 
 ### Removed parameters
 
@@ -19,8 +19,7 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `resistive_speed_switch_p` | `2.0` | Nothing; it shaped the speed switch | Delete the line |
 | `resistive_E_flux_speeds` | `"light_cone"` | The E flux uses light-cone speeds | Delete the line |
 | `resistive_repair_mode` | `"final"` | The repair runs at the end of the step, after a regrid and after restriction | Delete the line |
-| `resistive_fail_streak_limit` | `8` | The limit is fixed at 8 consecutive failing steps of one cell | Delete the line |
-| `resistive_fail_streak_action` | `"abort"` | The run stops with `RESISTIVE-FAIL-STREAK`. The other value, `"relax_E_to_ohm"`, was never implemented | Delete the line |
+| `resistive_fail_streak_action` | `"abort"` | At `resistive_fail_streak_limit`, which stays, the run always stops with `RESISTIVE-FAIL-STREAK`. The other value, `"relax_E_to_ohm"`, was never implemented | Delete the line |
 | `resistive_charge_ejump_trigger` | `no` | A jump in E no longer switches the charge flux to low order. Shock faces and faces whose stencil leaves the box still use the low-order form (HOFV) | Delete the line |
 | `resistive_charge_ejump_threshold` | `0.25` | Nothing; it belonged to the trigger above | Delete the line |
 | `resistive_stiffness_continuation` | `yes` | The implicit solve always has this fallback, which raises the stiffness in steps | Delete the line |
@@ -32,7 +31,6 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `hofv_ghost_conversion` | `"local"` | Resistive HOFV runs always use the one-sided fourth-order conversion in the physical outer ghost zones. Ideal runs do not | Delete the line |
 | `hofv_source_quadrature` | `"product"` | Resistive HOFV runs always use the pointwise quadrature. Ideal runs use the product form | Delete the line |
 | `metric_interp_order` | `2` | Resistive HOFV runs interpolate the metric at fourth order, all other runs at second order | Delete the line. An ideal run or a second-order run that set `4` has no replacement and goes back to second order |
-| `resistive_imp_max_iter` | `30` | The limit is always 30 iterations | Delete the line |
 
 ### Deprecated
 
@@ -40,9 +38,9 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 
 ### What changes for a run on the old defaults
 
-- A second-order resistive run with Godunov (the default), minmod or monocentral reconstruction takes the electric field on the cell edges from upwind constrained transport, not flux-CT. It needs at least 2 ghost zones and stops with `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS` if it has fewer.
+- A second-order resistive run with Godunov (the default), minmod or monocentral reconstruction takes the electric field on the cell edges from upwind constrained transport. In 1.2.1 it took the plain average of the face fluxes (flux-CT) unless `resistive_upwind_ct_2nd = yes` was set, so the magnetic field, and with it the whole solution, differs from 1.2.1 on the same file. For a file that already set it to `yes`, nothing changes here. The run needs at least 2 ghost zones and stops with `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS` if it has fewer.
 - The end-of-step repair raises the energy tau of a dense cell whose energy is too low, where it used to reset the cell to the atmosphere. The reset stays the fallback. Results change only in runs in which such a cell appears. Every resistive run prints one `RESISTIVE-TAU-CLAMP` line per step.
-- A resistive HOFV run uses point values of face B and one-sided conversions in the physical outer ghost zones, pointwise sources and fourth-order metric interpolation. Start-up prints `RESISTIVE-HOFV active`. The metric in the Lorenz gauge and in the initial-data check stays at second order.
+- A resistive HOFV run uses point values of face B and one-sided conversions in the physical outer ghost zones, pointwise sources and fourth-order metric interpolation. Start-up prints `RESISTIVE-HOFV active`. The metric in the Lorenz gauge and in the initial-data check stays at second order. Runs with `use_ho_fv = no` are not touched: they keep the second-order metric interpolation and the product form of the sources, the defaults of 1.2.1.
 
 The other removals do not change the results of a run on the old defaults. Ideal runs on the old defaults do not change.
 

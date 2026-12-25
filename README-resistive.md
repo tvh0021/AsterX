@@ -24,7 +24,7 @@ The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is
 
 The next version is not released yet; v1.2.2 is the proposed number. This section describes it. The rest of this file describes 1.2.1: where it names one of the removed parameters, use this section and the changelog instead.
 
-The next version removes 19 AsterX parameters. A parameter file that still sets one of them stops in Cactus at start. CHANGELOG-resistive.md, section "Unreleased", lists them with the line to write instead; in most cases you delete the line.
+The next version removes 17 AsterX parameters. A parameter file that still sets one of them stops in Cactus at start. CHANGELOG-resistive.md, section "Unreleased", lists them with the line to write instead; in most cases you delete the line.
 
 The results of a run on the old defaults can change in three ways:
 
@@ -34,12 +34,14 @@ The results of a run on the old defaults can change in three ways:
 
 The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. Two diagnostics moved: `AsterX::resistive_output_projection` also writes `Ediag_fluxdiv` and `Ediag_glm`, and `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
 
-A resistive run needs the lines under "Enable and run". For an accretion flow, also set the two ceilings of the magnetization cap (section "Magnetization cap" below). They are off by default. These values are the ones of the torus runs to 300 M:
+A resistive run needs the lines under "Enable and run". For an accretion flow, also set the two ceilings of the magnetization cap (section "Magnetization cap" below). They are off by default. Use this pair:
 
 ```
 AsterX::resistive_sigma_max = 100
-AsterX::resistive_inv_beta_max = 200
+AsterX::resistive_inv_beta_max = 1000
 ```
+
+Athena++ uses the same pair for the torus of the code comparison of Porth et al. 2019 (arXiv:1904.04923, Sec. IV.1.1) and in its public torus parameter file, at adiabatic index 13/9, the index of our torus runs. With AsterX the pair has run a torus for 50 M so far. The torus runs to 300 M and 1,000 M that this file reports used 100 and 200; we found no publication that uses 200.
 
 No other resistive line is needed. The grid needs at least two ghost zones (`CarpetX::ghost_size = 2` or more; the CarpetX default is one) with the three reconstructions named above, and three with `AsterX::use_ho_fv = yes`; the run stops with a message otherwise. A refined run without subcycling also needs `CarpetX::do_reflux = no`.
 
@@ -280,6 +282,15 @@ Read KNOWN-LIMITATIONS-resistive.md before you rely on a result. It gives eviden
 ## Magnetization cap
 
 Two optional ceilings act in the resistive end-of-step repair. `AsterX::resistive_sigma_max` bounds the magnetization b²/ρ: where it is exceeded, the density is raised to b²/`resistive_sigma_max`. `AsterX::resistive_inv_beta_max` bounds b²/(2p): where it is exceeded, the pressure is raised to b²/(2 `resistive_inv_beta_max`). In a cell the recovery solved, the cap makes one pass, like the ceilings in Con2PrimFactory: it raises the density or pressure from the entering b², updates the velocity along B, which leaves b² unchanged up to round-off, and then limits W v to `Con2PrimFactory::vw_lim`. If that last limit acts on a velocity with a component across B, b² grows (b² = B²(1 − v⊥²), and the limit shrinks v⊥) and the ratios can end well above the ceilings: a constructed cell entering at W = 16 with `vw_lim = 8` ends about four times above both. In a cell the repair resets, the drift speed is limited first, so the ceilings hold there. Both default to 1e100, which keeps the cap off. With the cap on, each repair reports the number of capped cells and the conserved mass, energy and momentum it added in a `RESISTIVE-CAP` line. Turning the cap on together with the fourth-order option (`AsterX::use_ho_fv`) is refused at start-up with the tag `RESISTIVE-REFUSE-CAP-HOFV`. The black-hole torus runs to 300 M used `resistive_sigma_max = 100` and `resistive_inv_beta_max = 200`. The earlier torus runs, which stopped on the polar axis at conductivity 1e6 and near the outer boundary at conductivity 100, used 100 and 10.
+
+## Advanced settings
+
+You do not need these two in a normal run. Both can be changed at a restart.
+
+| Setting | Default | What it limits | When to change it |
+|---|---|---|---|
+| `AsterX::resistive_imp_max_iter` | 30 | The Newton iterations of one attempt to solve the implicit stage in one cell. An attempt that reaches the limit is not yet a failure: the solver tries another starting guess and then raises the stiffness in steps. Only if these fail too is the cell flagged and left to the end-of-step repair. The limit also holds for the ideal-MHD recovery inside the solve | Raise it, for example to 50, if `cap_hits` in the `RESISTIVE-COUNTERS` log lines is large or grows. It counts the solves whose last attempt used all iterations. In the fourth-order tests of the suite, which set 50, none of the 143 GPU runs reached even 30. In a magnetically arrested torus at second order and conductivity 1e4, a median of 24 solves per step reached 30 over the first 769 M, on a grid of 17 million cells, and the run finished its 1,000 M. A higher limit was not tried there, and there is no number for a fourth-order torus yet |
+| `AsterX::resistive_fail_streak_limit` | 8 | The number of consecutive steps on which one cell above the atmosphere density cut may fail the recovery. At the limit the run stops with `RESISTIVE-FAIL-STREAK` | Lower it to stop earlier when you look for the cause of a failure. A higher limit lets the run go on with a cell that is reset at every step |
 
 ## Documentation
 

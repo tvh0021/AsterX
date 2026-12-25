@@ -4,7 +4,7 @@ Read this before you rely on 1.2.1. The items follow the order in which a new us
 
 ## Next version (unreleased, proposed for v1.2.2)
 
-The next version removes 19 parameters (CHANGELOG-resistive.md, section "Unreleased"). The numbered sections below describe 1.2.1 and earlier versions. Items there that name a removed parameter do not apply to the next version as written; this section says what holds instead.
+The next version removes 17 parameters (CHANGELOG-resistive.md, section "Unreleased"). The numbered sections below describe 1.2.1 and earlier versions. Items there that name a removed parameter do not apply to the next version as written; this section says what holds instead.
 
 - **Upwind constrained transport at second order depends on the reconstruction.** With `ReconX::reconstruction_method` = `Godunov` (the default), `minmod` or `monocentral`, a second-order resistive run uses it. It then needs at least 2 ghost zones, and a change to another reconstruction during the run stops the run. A run that starts with any other reconstruction, such as `ppm`, keeps flux-CT, prints `RESISTIVE-FLUX-CT` at start-up and goes on. Flux-CT gives each of the four face fluxes around an edge a weight of 1/4, also the flux of an excised cell at a face where the light cone points toward that cell.
   Evidence: messages `RESISTIVE-UPWIND-CT-2ND`, `RESISTIVE-FLUX-CT`, `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS` and `RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON`; `AsterX_Resistive_CalcEdgeEMF2nd` in `AsterX/schedule.ccl`.
@@ -12,8 +12,6 @@ The next version removes 19 parameters (CHANGELOG-resistive.md, section "Unrelea
   Evidence: log line `RESISTIVE-TAU-CLAMP`.
 - **The speed switch is gone.** All resistive fluxes use light-cone wave speeds. The items of section 5 on runs with the switch off apply, among them the stronger diffusion of the magnetic field.
   Evidence: CHANGELOG-resistive.md, section "Unreleased".
-- **Two limits are fixed numbers.** A cell that fails the resistive recovery on 8 consecutive steps stops the run, and an implicit stage solve ends after 30 iterations. In `RESISTIVE-COUNTERS`, `cap_hits` counts the solves that reached the 30 iterations.
-  Evidence: messages `RESISTIVE-FAIL-STREAK` and `RESISTIVE-COUNTERS`.
 - **Ideal runs and second-order runs interpolate the metric at second order.** Fourth-order metric interpolation, pointwise sources and fourth-order outer ghost zones act only with both `AsterX::use_resistive = yes` and `AsterX::use_ho_fv = yes`. An ideal run with `use_ho_fv = yes` keeps the second-order forms, and no setting changes that.
   Evidence: `resistive_ho` and `metric_order` in `AsterX/src/hofv_options.hxx`.
 - **Parts of the metric stay at second order in a fourth-order run.** These are the metric in the Lorenz-gauge terms, the metric in the initial-data check, the outermost ghost layer, and points where the 4-point interpolation gives a metric that is not positive definite, as next to a puncture. The `RESISTIVE-HOFV active` line at start-up names all but the ghost layer.
