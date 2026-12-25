@@ -1224,10 +1224,9 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_PVSolve BEFORE AsterX_Resistive_Con2Prim
     {
       LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: dEvec_pv(everywhere) LOflag(everywhere)
+      READS: LOflag(everywhere)
       WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "E-jump charge mask on the faces (a16-e)"
+    } "Low-order charge mask on the shock faces (a16-e)"
   }
   else
   {
@@ -1342,10 +1341,9 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     SCHEDULE AsterX_Resistive_SetQfaceLow AS AsterX_Resistive_SetQfaceLowLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Resistive_PVSolve
     {
       LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: dEvec_pv(everywhere) LOflag(everywhere)
+      READS: LOflag(everywhere)
       WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "E-jump charge mask on the faces of the stage base (a16-e)"
+    } "Low-order charge mask on the shock faces of the stage base (a16-e)"
   }
   else
   {

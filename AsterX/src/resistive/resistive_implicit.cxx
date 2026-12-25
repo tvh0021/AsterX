@@ -206,7 +206,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   // unchanged bit for bit.
   const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation), explicit_stage0};
+                      true, explicit_stage0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -393,7 +393,7 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   const CCTK_REAL h = CCTK_DELTA_TIME;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation),
+                      true,
                       ODESolvers_IMEXImplicitDiagonal(0) == 0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   const CCTK_REAL kg = (eos->gamma - 1) / eos->gamma;

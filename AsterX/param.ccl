@@ -164,19 +164,6 @@ KEYWORD resistive_imp_fallback "Terminal action after the full recovery chain fa
   "backup_chain" :: "reset the cell and continue"
 } "backup_chain"
 
-BOOLEAN resistive_stiffness_continuation "Use stiffness continuation in the implicit solve" STEERABLE=recover
-{
-} "yes"
-
-BOOLEAN resistive_charge_ejump_trigger "Switch the charge face value to low order on large E jumps" STEERABLE=recover
-{
-} "no"
-
-CCTK_REAL resistive_charge_ejump_threshold "E-jump trigger threshold (strict J_f > threshold)" STEERABLE=recover
-{
-  (0:* :: "positive"
-} 0.25
-
 BOOLEAN resistive_charge_diag_arrays "Allocate the Ediag_fluxdiv and Ediag_glm charge-diagnostic arrays" STEERABLE=never
 {
 } "no"
