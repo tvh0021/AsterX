@@ -349,7 +349,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
       });
 }
 
-// gpu4 D1 stage diagnostic (resistive_stage_diag = yes, DESIGN 3.4, gates T-kick and
+// gpu4 D1 stage diagnostic (debug_mode = yes, DESIGN 3.4, gates T-kick and
 // T-2): on the stage base an implicit solve is about to read, before the solve.
 //   excursion: max over cells of |E + v x B| / max(|E|, |B|), the distance of the base
 //     field from the ideal-Ohm field -v x B at the seed velocity v (HydroBaseX::vel; the

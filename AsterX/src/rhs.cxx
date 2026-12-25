@@ -217,7 +217,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Ediag split: -Ediag_fluxdiv + Ediag_glm = -D_k F_E + S_{E,glm}.
     using namespace Resistive;
     const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
-    const bool diag = resistive_charge_diag_arrays;
+    const bool diag = resistive_output_projection;
     const CCTK_REAL kappa_E = resistive_glm_kappa;
     const vec<GF3D2<const CCTK_REAL>, dim> gf_fQ{fxQ, fyQ, fzQ};
     const vec<GF3D2<const CCTK_REAL>, dim> gf_fPsiE{fxPsiE, fyPsiE, fzPsiE};

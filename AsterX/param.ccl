@@ -122,7 +122,7 @@ CCTK_STRING regrid_groups "Groups used for calculating regrid error" STEERABLE=a
   .* :: "List of full group names"
 } "HydroBaseX::rho"
 
-BOOLEAN debug_mode "Print debug information if set to yes" STEERABLE=always
+BOOLEAN debug_mode "Print debug information if set to yes. With use_resistive = yes at the start of the run, also print one RESISTIVE-STAGEDIAG line before each implicit solve: the distance of the stage base from ideal Ohm |E + v x B|, the fixed-E pre-check and the stage-base recovery outcomes" STEERABLE=always
 {
 } no
 
@@ -164,10 +164,6 @@ KEYWORD resistive_imp_fallback "Terminal action after the full recovery chain fa
   "backup_chain" :: "reset the cell and continue"
 } "backup_chain"
 
-BOOLEAN resistive_charge_diag_arrays "Allocate the Ediag_fluxdiv and Ediag_glm charge-diagnostic arrays" STEERABLE=never
-{
-} "no"
-
 CCTK_REAL resistive_sigma_max "Ceiling on b^2/rho applied by the resistive end-of-step repair; 1e100 = off" STEERABLE=recover
 {
   (0:* :: "must be positive"
@@ -178,7 +174,7 @@ CCTK_REAL resistive_inv_beta_max "Ceiling on b^2/(2 press) applied by the resist
   (0:* :: "must be positive"
 } 1.0e100
 
-BOOLEAN resistive_output_projection "Write the projected velocity and electric-field diagnostics vel_proj, Evec_proj, prims_proj" STEERABLE=never
+BOOLEAN resistive_output_projection "Compute the diagnostic arrays: the projected velocity, electric field and primitives (vel_proj, Evec_proj, prims_proj) and the split of the E update into flux divergence and GLM part (Ediag_fluxdiv, Ediag_glm)" STEERABLE=never
 {
 } no
 
@@ -192,10 +188,6 @@ BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): r
 
 # ----- Fourth-order (gpu4) options. The defaults are the version 1 behaviour;
 # AsterX_CheckGpu4Params checks the combinations.
-
-BOOLEAN resistive_stage_diag "gpu4 D1: before each implicit solve, reduce and print (RESISTIVE-STAGEDIAG) the maximum stage-base excursion |E + v x B| (per cell relative to max(|E|, |B|), absolute, and the field scale), the fixed-E pre-check outcomes and the stage-base recovery outcomes" STEERABLE=never
-{
-} no
 
 BOOLEAN hofv_ghost_faceB_pv "gpu4 B2 (S1): point values of face B also at physical outer ghosts, all ghost layers (one-sided transverse Laplacian in the outermost layer)" STEERABLE=never
 {

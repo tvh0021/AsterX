@@ -87,13 +87,9 @@ if (use_resistive)
     STORAGE: Jflux_x Jflux_y Jflux_z Jvec_cc
   }
 
-  if (resistive_charge_diag_arrays)
-  {
-    STORAGE: Ediag_fluxdiv Ediag_glm
-  }
-
   if (resistive_output_projection)
   {
+    STORAGE: Ediag_fluxdiv Ediag_glm
     STORAGE: vel_proj Evec_proj prims_proj resistive_proj_nfail
   }
 
@@ -213,7 +209,7 @@ if (use_resistive)
     } "Resistive implicit stage solve"
 
     # gpu4 D1: the stage diagnostic (gates T-kick, T-2) on the stage base the solve reads.
-    if (resistive_stage_diag)
+    if (debug_mode)
     {
       SCHEDULE AsterX_Resistive_StageDiag IN AsterX_Resistive_ImplicitStepGroup BEFORE AsterX_Resistive_ImplicitStep_Solve
       {
@@ -1753,7 +1749,7 @@ if (!use_resistive) {
   # diagnostic arrays take the split of the E update into flux divergence and GLM parts. Only HOFV reads Ex/Ey/Ez ghosts.
   if (use_ho_fv) {
     if (CCTK_Equals(resistive_charge_mode, "evolved")) {
-      if (resistive_charge_diag_arrays) {
+      if (resistive_output_projection) {
         SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
           LANG: C
           READS: AsterMasks::aster_mask_vc(everywhere)
@@ -1782,7 +1778,7 @@ if (!use_resistive) {
           INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
         } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
       }
-    } else if (resistive_charge_diag_arrays) {
+    } else if (resistive_output_projection) {
       SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
         LANG: C
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
@@ -1806,7 +1802,7 @@ if (!use_resistive) {
       } "Update the RHS of the hydro and electric field equations with the flux contributions"
     }
   } else if (CCTK_Equals(resistive_charge_mode, "evolved")) {
-    if (resistive_charge_diag_arrays) {
+    if (resistive_output_projection) {
       SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
         LANG: C
         READS: AsterMasks::aster_mask_vc(everywhere)
@@ -1833,7 +1829,7 @@ if (!use_resistive) {
         WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior)
       } "Update the RHS of the hydro and electric field, charge and GLM equations with the flux contributions"
     }
-  } else if (resistive_charge_diag_arrays) {
+  } else if (resistive_output_projection) {
     SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
       LANG: C
       READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
