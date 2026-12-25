@@ -41,7 +41,6 @@ INCLUDES HEADER: resistive/resistive_charge.hxx IN resistive_charge.hxx
 INCLUDES HEADER: resistive/resistive_implicit.hxx IN resistive_implicit.hxx
 INCLUDES HEADER: resistive/resistive_c2p.hxx IN resistive_c2p.hxx
 INCLUDES HEADER: resistive/resistive_flux.hxx IN resistive_flux.hxx
-INCLUDES HEADER: resistive/resistive_speed_switch.hxx IN resistive_speed_switch.hxx
 INCLUDES HEADER: resistive/resistive_sources.hxx IN resistive_sources.hxx
 INCLUDES HEADER: resistive/resistive_edge_emf.hxx IN resistive_edge_emf.hxx
 INCLUDES HEADER: resistive/resistive_projection.hxx IN resistive_projection.hxx

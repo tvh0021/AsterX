@@ -32,7 +32,6 @@
 #include "resistive_projection.hxx"
 #include "resistive_recon1d.hxx"
 #include "resistive_sources.hxx"
-#include "resistive_speed_switch.hxx"
 #include "resistive_types.hxx"
 
 namespace AsterX {
@@ -172,14 +171,6 @@ void check_refusals(const bool startup) {
       CCTK_VERROR("RESISTIVE-REFUSE-GHOSTS: %d ghost zones; use_ho_fv needs 3",
                   int(g));
   }
-  if (resistive_speed_switch_p <= 0)
-    CCTK_VERROR("RESISTIVE-REFUSE-SPEEDSWITCH p: resistive_speed_switch_p = "
-                "%.17g must be > 0",
-                double(resistive_speed_switch_p));
-  if (resistive_speed_switch_pi0 <= 0)
-    CCTK_VERROR("RESISTIVE-REFUSE-SPEEDSWITCH pi0: resistive_speed_switch_pi0 = "
-                "%.17g must be > 0",
-                double(resistive_speed_switch_pi0));
   // The magnetization cap of the end-of-step repair.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
   if (cap_on) {

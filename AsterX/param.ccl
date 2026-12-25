@@ -168,26 +168,6 @@ BOOLEAN resistive_stiffness_continuation "Use stiffness continuation in the impl
 {
 } "yes"
 
-BOOLEAN resistive_use_speed_switch "Where sigma dt is large, blend the HLLE speeds of the fluid, B, Q and edge-EMF fluxes from the light cone to the ideal fast speeds. The E flux keeps the light cone unless resistive_E_flux_speeds = shared_fan" STEERABLE=recover
-{
-} "no"
-
-CCTK_REAL resistive_speed_switch_pi0 "Speed switch scale Pi_0 (<= 0 refused)" STEERABLE=recover
-{
-  *:* :: "any value; AsterX_CheckResistiveParams refuses <= 0 with RESISTIVE-REFUSE-SPEEDSWITCH"
-} 1.0
-
-CCTK_REAL resistive_speed_switch_p "Speed switch exponent p (<= 0 refused)" STEERABLE=recover
-{
-  *:* :: "any value; AsterX_CheckResistiveParams refuses <= 0 with RESISTIVE-REFUSE-SPEEDSWITCH"
-} 2.0
-
-KEYWORD resistive_E_flux_speeds "Wave speeds of the E flux" STEERABLE=recover
-{
-  "light_cone" :: "light-cone speeds"
-  "shared_fan" :: "fluid fan shared with the hydro flux (test only)"
-} "light_cone"
-
 KEYWORD resistive_repair_mode "When the end-of-step repair resets cells" STEERABLE=recover
 {
   "final" :: "only cells still failing after the last stage"

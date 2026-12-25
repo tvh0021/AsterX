@@ -22,7 +22,6 @@
 #include "resistive/resistive_c2p.hxx"
 #include "resistive/resistive_flux.hxx"
 #include "resistive/resistive_grid.hxx"
-#include "resistive/resistive_speed_switch.hxx"
 
 namespace AsterX {
 using namespace std;
@@ -226,8 +225,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     // Evolved charge (a14-e, a16-e): faces also carry Q V^k and the GLM flux, from
     // reconstructed undensitized q = Q/s_c and psi_E = Psi_E/s_c densitized with s_f.
     const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
-    const bool sw = resistive_use_speed_switch;
-    const bool shared = CCTK_EQUALS(resistive_E_flux_speeds, "shared_fan");
     const vec<GF3D2<const CCTK_REAL>, dim> gf_Evecs{Evecx, Evecy, Evecz};
     const vec<vec<GF3D2<CCTK_REAL>, dim>, dim> fluxEs{
         {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
@@ -258,20 +255,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           const metric3 mf{alp_avg, betas_avg, g_avg, calc_inv(g_avg, detg_avg),
                            sqrtg};
           const auto lam = lightcone_speeds(dir_i, mf);
-          // (a13), D29: theta blends the light-cone bounds toward the ideal fast speeds.
-          auto lamb = lam;
-          if (sw) {
-            CCTK_REAL lp = lambda(0)(0), lm = lp;
-            for (int s = 0; s < 8; ++s) {
-              lp = fmax(lp, lambda(s / 4)(s % 4));
-              lm = fmin(lm, lambda(s / 4)(s % 4));
-            }
-            const CCTK_REAL th = blend_theta(
-                speed_switch_pi(conductivity_sigma, p.DX[dir_i],
-                                fmax(w_lorentz_rc(0), w_lorentz_rc(1)), mf.gup(dir_i, dir_i)),
-                resistive_speed_switch_pi0, resistive_speed_switch_p);
-            lamb = {th * lam[0] + (1 - th) * lm, th * lam[1] + (1 - th) * lp};
-          }
           const CCTK_REAL a2cfl_r = 6 * CCTK_DELTA_TIME / p.DX[dir_i];
           const auto rc = [&](const GF3D2<const CCTK_REAL> &gf) {
             return useLO ? reconstruct_loworder(gf, p, false, false)
@@ -299,27 +282,18 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
                  em_state{{Es_rc2(0)(f), Es_rc2(1)(f), Es_rc2(2)(f)},
                           {Bs_rc(0)(f), Bs_rc(1)(f), Bs_rc(2)(f)}},
                  q_rc(f), psi_rc(f), F[f], U[f]);
-          face_state H = hll_flux(F[0], F[1], U[0], U[1], lam[0], lam[1]);
-          if (sw) { // fluid, B and Q on the blended fan; E per resistive_E_flux_speeds; Psi_E light cone
-            face_state Hf = hll_flux(F[0], F[1], U[0], U[1], lamb[0], lamb[1]);
-            if (!shared)
-              Hf.Econs = H.Econs;
-            Hf.psiE = H.psiE;
-            H = Hf;
-          }
+          const face_state H = hll_flux(F[0], F[1], U[0], U[1], lam[0], lam[1]);
           const CCTK_REAL ap_r = lam[1] > 0 ? lam[1] : CCTK_REAL(0);
           const CCTK_REAL am_r = lam[0] < 0 ? -lam[0] : CCTK_REAL(0);
-          const CCTK_REAL apb = lamb[1] > 0 ? lamb[1] : CCTK_REAL(0);
-          const CCTK_REAL amb = lamb[0] < 0 ? -lamb[0] : CCTK_REAL(0);
           // Passive scalars ride on the D flux: F(D X) = F_D X per side, HLL as D.
           const auto passive = [&](const vec<CCTK_REAL, 2> &X) {
             return hll_component(F[0].D * X(0), F[1].D * X(1), U[0].D * X(0),
-                                 U[1].D * X(1), apb, amb);
+                                 U[1].D * X(1), ap_r, am_r);
           };
           CCTK_REAL fDEnt = passive(entropy_rc), fDYe = passive(Ye_rc);
           // GLM part of the HLL E flux, alpha_f gamma_f^{k.} s_f psi-hat (linear split).
           CCTK_REAL psihat = hll_component(psi_rc(0), psi_rc(1), CCTK_REAL(0),
-                                           CCTK_REAL(0), shared ? apb : ap_r, shared ? amb : am_r);
+                                           CCTK_REAL(0), ap_r, am_r);
           face_state Hb = H;
           if (use_pplim && !ppl_atmo) {
             // Second step of the limiter: first-order Godunov states at Im, Ip, all-light-cone HLLE.
@@ -433,9 +407,9 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
             fluxPsiEs(dir_i)(p.I) = Hb.psiE;
             psiEhats(dir_i)(p.I) = psihat;
           }
-          // (a11), (a13): the face speed grids hold the (blended) bounds the UCT edges read.
-          ap_face(dir_i)(p.I) = apb;
-          am_face(dir_i)(p.I) = amb;
+          // (a11): the face speed grids hold the light-cone bounds the UCT edges read.
+          ap_face(dir_i)(p.I) = ap_r;
+          am_face(dir_i)(p.I) = am_r;
         });
   }
 }
