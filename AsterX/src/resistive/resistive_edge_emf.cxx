@@ -102,7 +102,7 @@ void edge_emf(CCTK_ARGUMENTS, const reconstruction_t rec_HO, const reconstructio
       });
 }
 
-// Second order (resistive_upwind_ct_2nd): the Cheong eq. 85 EMF on every interior i-edge,
+// Second order (Godunov, minmod, monocentral): the Cheong eq. 85 EMF on every interior i-edge,
 // the index set of the flux-CT loop of AsterX_CalcAuxTermsForAvecPsiRHS, so that no face
 // mixes flux-CT and upwind-CT edges. E^m comes from reconstruct_edge_2d_sym_2nd on the 4x4
 // block of cells p.I - 2 .. p.I + 1 along j and k, the staggered B from the 1D reconstruction

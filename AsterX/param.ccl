@@ -182,10 +182,6 @@ BOOLEAN resistive_repair_tau_clamp "End-of-step repair: a dense cell whose total
 {
 } no
 
-BOOLEAN resistive_upwind_ct_2nd "Second-order resistive runs (use_ho_fv = no): replace the flux-CT edge EMF on every interior edge by the upwind-CT EMF of Cheong 2022 eq. 85 (as use_ho_fv = yes does), with second-order quarter states of E from the symmetrized 2D reconstruction and the staggered B from the 1D reconstruction of reconstruction_method, which must be Godunov, minmod or monocentral (requires at least 2 ghost zones). No effect with use_ho_fv = yes. use_uct = yes stays refused at second order" STEERABLE=recover
-{
-} no
-
 # ----- Fourth-order (gpu4) options. The defaults are the version 1 behaviour;
 # AsterX_CheckGpu4Params checks the combinations.
 

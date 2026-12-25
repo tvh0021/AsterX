@@ -1673,11 +1673,15 @@ SCHEDULE AsterX_Resistive_CalcEdgeEMF IN AsterX_FluxGroup AFTER (AsterX_CalcAuxT
 } "Upwind-CT edge EMF of resistive GRMHD (Cheong 2022 eq. 85)"
 }
 
-# Resistive second order, opt-in (resistive_upwind_ct_2nd): the Cheong eq. 85 edge EMF with
-# second-order quarter states replaces the flux-CT value that AsterX_CalcAuxTermsForAvecPsiRHS
+# Resistive second order with a reconstruction that the edge EMF supports (Godunov, minmod,
+# monocentral; the others keep flux-CT): the Cheong eq. 85 edge EMF with second-order quarter
+# states replaces the flux-CT value that AsterX_CalcAuxTermsForAvecPsiRHS
 # wrote, on every interior edge, so that no face mixes flux-CT and upwind-CT edges. Ex/Ey/Ez
 # are read on the interior because an edge with an unset face speed keeps its flux-CT value.
-if (use_resistive && !use_ho_fv && resistive_upwind_ct_2nd) {
+if (use_resistive && !use_ho_fv &&
+    (CCTK_EQUALS(reconstruction_method, "Godunov") ||
+     CCTK_EQUALS(reconstruction_method, "minmod") ||
+     CCTK_EQUALS(reconstruction_method, "monocentral"))) {
 SCHEDULE AsterX_Resistive_CalcEdgeEMF2nd IN AsterX_FluxGroup AFTER (AsterX_CalcAuxTermsForAvecPsiRHS AsterX_RestrictAuxTermsForAvecPsiRHS)
 {
   LANG: C
