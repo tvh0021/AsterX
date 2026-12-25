@@ -99,13 +99,15 @@ Reaching 30 is not a failure by itself: the next step of the chain takes over. *
 | Magnetically arrested torus, second order, conductivity 1e4, caps 100 and 200 | In a median of 24 solves per step, at most 167, out of 16.8 million cells, the returned attempt used all 30, over the first 769 M |
 | The same torus for 50 M, conductivity 1e6, caps 100 and 1000 | The same for a median of 70 solves per step, at most 83 |
 
-These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTERS` lines. It counts the interior cells in which the attempt that the solver returned used all iterations. A zero therefore means that no returned interior attempt reached the limit, not that no attempt did. Not counted are:
+These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTERS` lines. For each interior cell the counter uses one number: the iteration count of the attempt that the solver returns, whether that attempt was accepted or failed. Every attempt that was discarded on the way is left out. A zero therefore means that no returned interior attempt reached the limit, not that no attempt did. For example:
 
-- an attempt from the current velocity (step 2) that used all 30 and was then replaced by the ideal-MHD start or the continuation, and a failed value of K inside the continuation;
-- the ideal-MHD recoveries of steps 1 and 3;
-- the solves in the first ghost layer at fourth order (section 5).
+- An attempt from the current velocity (step 2) or from the ideal-MHD velocity (step 3) that used all 30 and was replaced by a later start is not counted.
+- If all 12 lowered values of K in the continuation fail, the solver returns the last failed attempt. It is counted if it used all 30; the others are not.
+- If a lowered value of K succeeds but the way back up fails, the solver returns the last successful attempt. The failed attempts on the way up are not counted.
 
-A solve that fails for good is counted in `flagged`, whether or not its last attempt reached the limit. The log does not hold the number of iterations of the other solves, so it cannot say how close to 30 a normal solve comes, and a limit below 30 was not tested.
+The counter also leaves out the ideal-MHD recoveries of steps 1 and 3 and the solves in the first ghost layer at fourth order (section 5).
+
+A solve that fails for good is always counted in `flagged`. It is counted in `cap_hits` too only if the attempt it returns used all 30. The log does not hold the number of iterations of the other solves, so it cannot say how close to 30 a normal solve comes, and a limit below 30 was not tested.
 
 Published solvers use tolerances of 1e-10 to 1e-14 with different error measures, and report 2 to 10 iterations for moderate fields and up to about 70 at high conductivity (section 12). Their iterations are not the same as ours, so the numbers do not carry over.
 

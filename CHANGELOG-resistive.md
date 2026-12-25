@@ -41,7 +41,7 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 
 ### New start-up message
 
-- A resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. At second order the message names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`. With `AsterX::use_ho_fv = yes` it says that this release refuses the caps at fourth order (`RESISTIVE-REFUSE-CAP-HOFV`), so a flow that needs them has to run at second order. Both messages point to the section "Caps" of README-resistive.md, which says which runs need them. They are messages only; results do not change.
+- A resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. At second order the message names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`. With `AsterX::use_ho_fv = yes` it says that this release refuses the caps at fourth order, so a flow that needs them has to run at second order. It names that refusal `REFUSE-CAP-HOFV`; a run that is refused for setting a cap prints the full tag, `RESISTIVE-REFUSE-CAP-HOFV`. Both messages point to the section "Caps" of README-resistive.md, which says which runs need them. They are messages only; results do not change.
 
 ### Deprecated
 
