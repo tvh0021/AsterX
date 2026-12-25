@@ -319,6 +319,89 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
       });
 }
 
+// Stage increment delta p in the first ghost layer of a face with neither a symmetry nor a
+// CarpetX boundary condition, where a scheduled routine sets the ghost cells of the state.
+// The point values of the stage base come from cell averages that include those ghost cells,
+// so A_d(delta p) next to the face undoes that conversion only if the ghost cell takes the
+// increment of the same solve. Up to v1.2.1 the increment was extrapolated from the interior
+// instead. That left a fixed fraction of an error of calE_* behind (about 0.15 per face, 0.3
+// where two such faces meet), which IMEX42L and ARK436L2SA multiply by about sigma dt in the
+// next step: such runs stopped within a few steps at large sigma dt.
+// The solve follows AsterX_Resistive_ImplicitStep_Solve, also where it fails: delta p = 0
+// under methods with an implicit first stage, the (c6) field otherwise. It is not counted or
+// flagged. The ghosts are written as scratch and not declared (see outer_scratch in
+// resistive_charge_evolved.cxx).
+extern "C" void AsterX_Resistive_ImplicitStep_SolveGhosts(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_SolveGhosts;
+  DECLARE_CCTK_PARAMETERS;
+  static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
+  const auto &pd = CarpetX::ghext->patchdata.at(grid.patch);
+  const auto &gd = *pd.leveldata.at(grid.level).groupdata.at(gi);
+  int uncov = 0; // bit 2 d + (1 at the upper face)
+  for (int k = 0; k < 6; ++k)
+    if (pd.symmetries[k % 2][k / 2] == CarpetX::symmetry_t::none && gd.boundaries[k % 2][k / 2] == CarpetX::boundary_t::none)
+      uncov |= 1 << k;
+  if (uncov == 0)
+    return;
+  const CCTK_REAL sigma = conductivity(conductivity_sigma);
+  const CCTK_REAL h = CCTK_DELTA_TIME;
+  const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
+                      true, explicit_stage0};
+  const auto *const eos = EOSX::global_eos_3p_ig;
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_order(); // gpu4 E2 (S3)
+  const auto scratch = [](const GF3D2<const CCTK_REAL> &X) {
+    return GF3D2<CCTK_REAL>(X.layout, const_cast<CCTK_REAL *>(X.ptr));
+  };
+  const vec<GF3D2<CCTK_REAL>, 3> dp{scratch(dEx_imp_tmp), scratch(dEy_imp_tmp), scratch(dEz_imp_tmp)};
+  grid.loop_bnd_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        int dir = -1, nbnd = 0;
+        for (int d = 0; d < 3; ++d)
+          if (p.NI[d] != 0) {
+            dir = d;
+            ++nbnd;
+          }
+        // A_d reads the face neighbours only.
+        if (nbnd != 1 || !(uncov & (1 << (2 * dir + (p.NI[dir] > 0)))) ||
+            p.I[dir] != p.I0[dir] + p.NI[dir])
+          return;
+        if (sigma == 0) {
+          for (int c = 0; c < 3; ++c)
+            dp(c)(p.I) = 0;
+          return;
+        }
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+        const CCTK_REAL s = m.sqrtg;
+        CCTK_REAL mask_local = use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;
+        if (m.alp < alp_thresh)
+          mask_local = 0.0;
+        const vec<CCTK_REAL, 3> Ecs{dEx_pv(p.I), dEy_pv(p.I), dEz_pv(p.I)};
+        const vec<CCTK_REAL, 3> dB{dBx(p.I), dBy(p.I), dBz(p.I)};
+        const vec<CCTK_REAL, 3> S{momx_pv(p.I), momy_pv(p.I), momz_pv(p.I)};
+        const vec<CCTK_REAL, 3> Es = Ecs / s;
+        const CCTK_REAL K = h * m.alp * sigma;
+        vec<CCTK_REAL, 3> E_new;
+        if (excise && mask_local != 1.0) {
+          const prim_vars pv_bh = bh_interior_state(*eos, m, Es, dB / s, S, rho_BH, eps_BH,
+                                                    vwlim_BH, Ye_atmo);
+          E_new = efield_fixed_velocity(m, pv_bh.vel, pv_bh.w_lor, dB / s, Es, K * pv_bh.w_lor);
+        } else {
+          const stage_base base{dens_pv(p.I), tau_pv(p.I), S, dB, Ecs};
+          const prim_vars seed(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
+                               entropy(p.I), vec<CCTK_REAL, 3>{velx(p.I), vely(p.I), velz(p.I)},
+                               w_lorentz(p.I),
+                               vec<CCTK_REAL, 3>{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)});
+          const stage_result res = implicit_stage_solve(m, base, K, ip, seed, *eos);
+          E_new = res.status == stage_status::failed && !explicit_stage0 ? Es : res.E;
+        }
+        for (int c = 0; c < 3; ++c)
+          dp(c)(p.I) = s * (E_new(c) - Es(c));
+      });
+}
+
 // (e5), row 273 under HOFV: calE += A_d(delta p) where that is nonzero; the evolved
 // stage current is the cell average -A_d(delta p)/h, plus the current of the relaxed rest
 // that the solve stored in Jvec_cc (methods with a_imp[0][0] == 0).
@@ -330,18 +413,11 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz}, J{Jccx, Jccy, Jccz};
   const bool relax_rest = ODESolvers_IMEXImplicitDiagonal(0) == 0;
-  static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
-  const auto &pd = CarpetX::ghext->patchdata.at(grid.patch);
-  const auto &gd = *pd.leveldata.at(grid.level).groupdata.at(gi);
-  int uncov = 0;
-  for (int k = 0; k < 6; ++k)
-    if (pd.symmetries[k % 2][k / 2] == CarpetX::symmetry_t::none && gd.boundaries[k % 2][k / 2] == CarpetX::boundary_t::none)
-      uncov |= 1 << k;
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool theta_c = LOflag(p.I) == 0 || !fb;
         for (int c = 0; c < 3; ++c) {
-          const CCTK_REAL a = hofv_cell_avg_Ad(dp(c), p, theta_c, uncov);
+          const CCTK_REAL a = hofv_cell_avg_Ad(dp(c), p, theta_c);
           if (a != 0)
             E(c)(p.I) += a;
           if (evolved)

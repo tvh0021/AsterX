@@ -341,24 +341,21 @@ struct stage0_charge_glm_rhs {
 template <typename T>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::remove_const_t<T>
 hofv_cell_avg_Ad(const Loop::GF3D2<T> &gf, const Loop::PointDesc &p,
-                 const Arith::vect<int, Loop::dim> &I, bool theta_c, int uncov = 0) {
+                 const Arith::vect<int, Loop::dim> &I, bool theta_c) {
   const std::remove_const_t<T> c0 = gf(I);
   if (!theta_c)
     return c0;
   std::remove_const_t<T> lap = 0;
-  for (int j = 0; j < 3; ++j) {
-    const int b = p.BI[j];
-    lap += (b && (uncov & (1 << (2 * j + (b > 0))))) ? c0 - 2 * gf(I - b * p.DI[j]) + gf(I - 2 * b * p.DI[j])
-                                                     : gf(I + p.DI[j]) - 2 * c0 + gf(I - p.DI[j]);
-  }
+  for (int j = 0; j < 3; ++j)
+    lap += gf(I + p.DI[j]) - 2 * c0 + gf(I - p.DI[j]);
   return c0 + lap / 24; // (e1): 1/24
 }
 
 template <typename T>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::remove_const_t<T>
 hofv_cell_avg_Ad(const Loop::GF3D2<T> &gf, const Loop::PointDesc &p,
-                 bool theta_c, int uncov = 0) {
-  return hofv_cell_avg_Ad(gf, p, p.I, theta_c, uncov);
+                 bool theta_c) {
+  return hofv_cell_avg_Ad(gf, p, p.I, theta_c);
 }
 
 // Stage-0 evolved-path Qcons_rhs = D^c_i(dEvec_rhs)^i and psi_E_rhs == 0 (a14-e, e8).

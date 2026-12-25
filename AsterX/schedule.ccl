@@ -254,6 +254,16 @@ if (use_resistive)
         LANG: C
         OPTIONS: global
       } "Refill periodic dEvec_imp_tmp ghosts when outer faces lack a symmetry or BC"
+      SCHEDULE AsterX_Resistive_ImplicitStep_SolveGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_RefillImpTmpGhosts BEFORE AsterX_Resistive_ImplicitStep_Write
+      {
+        LANG: C
+        READS: AsterMasks::aster_mask_vc(everywhere)
+        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+        READS: dB(everywhere) w_lorentz(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
+        READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere)
+        READS: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere) HydroBaseX::Bvec(everywhere)
+        READS: dEvec_imp_tmp(interior)
+      } "Stage increment in the first ghost layer of faces without a symmetry or BC"
       if (CCTK_Equals(resistive_charge_mode, "evolved"))
       {
         SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE (AsterX_Resistive_AdvanceStage AsterX_Resistive_BuildImplicitJFlux)
