@@ -102,13 +102,9 @@ struct stage_base {
   vec<CCTK_REAL, 3> S_lo, Bcons, Econs_star;
 };
 
-// Iteration limit of the implicit stage solve. A cell that reaches it goes on to the next
-// starting guess of the recovery chain.
-constexpr int newton_max_iter = 30;
-
 struct imp_params {
   CCTK_REAL tol = 1e-12;
-  int max_iter = newton_max_iter;
+  int max_iter = 30;
   bool continuation = true;
   // The method takes the stiff source explicitly at stage 0 (a_imp[0][0] == 0: IMEX42L,
   // ARK436L2SA), so intermediate bases E_* carry a stage-0 term of size sigma dt |r|,

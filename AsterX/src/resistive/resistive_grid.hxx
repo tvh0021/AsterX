@@ -88,7 +88,7 @@ cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {
 
 // Stage counters, process-local, in device-accessible memory: [0] cells flagged by the
 // stage solve, [1] adjusted con2prim outcomes, [2] cap hits (a stage solve whose last
-// Newton attempt used newton_max_iter iterations). Kernels add with atomics::Add;
+// Newton attempt used resistive_imp_max_iter iterations). Kernels add with atomics::Add;
 // AsterX_Resistive_AdvanceStage reduces, prints and resets.
 enum counter : int { cnt_flagged = 0, cnt_adjusted = 1, cnt_cap_hits = 2, n_counters = 3 };
 CCTK_INT *stage_counters();

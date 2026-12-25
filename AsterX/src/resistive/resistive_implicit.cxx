@@ -206,7 +206,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   // Methods with a_imp[0][0] != 0 (IMEX32L) leave explicit_stiff_stage0 false and are
   // unchanged bit for bit.
   const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
-  const imp_params ip{resistive_imp_tol, newton_max_iter,
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
                       true, explicit_stage0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
@@ -393,7 +393,7 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
   require_stage_kind("AsterX_Resistive_StageDiag", *resistive_imex_stage, false);
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   const CCTK_REAL h = CCTK_DELTA_TIME;
-  const imp_params ip{resistive_imp_tol, newton_max_iter,
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
                       true,
                       ODESolvers_IMEXImplicitDiagonal(0) == 0};
   const auto *const eos = EOSX::global_eos_3p_ig;

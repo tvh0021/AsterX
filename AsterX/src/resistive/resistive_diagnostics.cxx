@@ -104,7 +104,7 @@ extern "C" void AsterX_Resistive_OutputProjection(CCTK_ARGUMENTS) {
   if (!copy_all)
     a[j_active] = 1;
   const CCTK_REAL dt = CCTK_DELTA_TIME;
-  const imp_params ip{resistive_imp_tol, newton_max_iter};
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter)};
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};

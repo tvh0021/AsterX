@@ -31,8 +31,6 @@ using namespace Resistive;
 
 namespace {
 enum repair_mode : int { m_final = 0, m_regrid = 1, m_restrict = 2 };
-// Consecutive failing steps of one cell above the density cut that stop the run.
-constexpr int fail_streak_limit = 8;
 int cur_mode = m_final; // set by AsterX_Resistive_SetRepairMode
 // Accumulators (process-local, device-visible); the global report reduces and clears them.
 enum acc_slot : int {
@@ -106,7 +104,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = acc();
   const int mode = cur_mode;
-  const CCTK_REAL limit = fail_streak_limit;
+  const CCTK_REAL limit = resistive_fail_streak_limit;
   int ptype;
   const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
   const bool ark = pmethod && ptype == PARAMETER_KEYWORD &&
@@ -430,11 +428,11 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
       if (loc[k_have] > 0)
         CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d streak=%d >= %d in %d cells; one at "
                     "(x, y, z) = (%.17g, %.17g, %.17g), |E| = %.17g, |B| = %.17g",
-                    int(cctk_iteration), int(loc[k_streak]), fail_streak_limit,
+                    int(cctk_iteration), int(loc[k_streak]), int(resistive_fail_streak_limit),
                     int(sum[k_nlimit]), double(loc[k_x]), double(loc[k_y]),
                     double(loc[k_z]), double(loc[k_E]), double(loc[k_B]));
       CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d >= %d in %d cells", int(cctk_iteration),
-                  fail_streak_limit, int(sum[k_nlimit]));
+                  int(resistive_fail_streak_limit), int(sum[k_nlimit]));
     }
   } else if (sum[k_nfail] > 0 &&
              CCTK_EQUALS(resistive_imp_fallback, "abort"))
