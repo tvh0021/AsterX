@@ -1,10 +1,10 @@
 #ifndef ASTERX_HOFV_GHOST_HXX
 #define ASTERX_HOFV_GHOST_HXX
 
-// gpu4 C2 (S2), hofv_ghost_conversion = "onesided". The point value <-> cell
+// gpu4 C2 (S2), fourth-order resistive runs only. The point value <-> cell
 // average conversion uses the 1/24 Laplacian, whose centred stencil leaves the
 // array in the outermost layer. v1 copies there (second order). At the
-// physical outer ghosts, where a ghost sync cannot reach, "onesided" uses in
+// physical outer ghosts, where a ghost sync cannot reach, this conversion uses in
 // each direction that leaves the array the one-sided second difference
 // 2 f0 - 5 f1 + 4 f2 - f3 = h^2 f'' - (11/12) h^4 f'''' + ..., so the
 // conversion error stays O(h^4). Directions that stay inside the array use the

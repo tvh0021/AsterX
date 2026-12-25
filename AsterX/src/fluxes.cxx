@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cmath>
 
+#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "eigenvalues.hxx"
 #include "fluxes.hxx"
@@ -119,7 +120,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   const bool Bstag_fallback = use_ho_fv && shock_Bstag_fallback;
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3, S4)
+  const int mio = metric_order(); // gpu4 E2 (S3, S4)
 
   /* grid functions for Upwind CT */
   const vec<GF3D2<CCTK_REAL>, dim> vbar_j{vbar_y_xface, vbar_z_yface,

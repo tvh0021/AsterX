@@ -4,6 +4,7 @@
 #include <cctk_Arguments.h>
 #include <cctk_Parameters.h>
 
+#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "hofv_ghost.hxx"
 #include "hofv_ghost_sync.hxx"
@@ -81,7 +82,7 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
       });
 
   // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
-  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const bool onesided = resistive_ho();
   const vect<bool, dim> per = HofvGhost::periodic_dirs();
   const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
@@ -158,7 +159,7 @@ extern "C" void AsterX_SetCellAverage_Initial(CCTK_ARGUMENTS) {
       });
 
   // gpu4 C2: one-sided conversion at physical outer ghosts, else v1.
-  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const bool onesided = resistive_ho();
   const vect<bool, dim> per = HofvGhost::periodic_dirs();
   const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(
@@ -245,8 +246,7 @@ extern "C" void AsterX_SetConsIter(CCTK_ARGUMENTS) {
 
   // gpu4 S-ghost: the cell averages seed every pass, so their physical ghosts
   // must not depend on the box layout either.
-  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
-      HofvGhost::has_boundary_strip()) {
+  if (resistive_ho() && HofvGhost::has_boundary_strip()) {
     static const std::vector<int> averages = [&] {
       std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector")};
       if (use_resistive)
@@ -315,7 +315,7 @@ extern "C" void AsterX_SetPointValues(CCTK_ARGUMENTS) {
       });
 
   // gpu4 C2: one-sided deconvolution at physical outer ghosts, else v1.
-  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  const bool onesided = resistive_ho();
   const vect<bool, dim> per = HofvGhost::periodic_dirs();
   const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(grid.nghostzones, 1,
@@ -380,8 +380,7 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
   // gpu4 S-ghost: after every pass, including the last one, which con2prim
   // reads, give each physical ghost the value of its owning box. The next pass
   // then reads the same physical ghosts for every box layout.
-  if (CCTK_EQUALS(hofv_ghost_conversion, "onesided") &&
-      HofvGhost::has_boundary_strip())
+  if (resistive_ho() && HofvGhost::has_boundary_strip())
     HofvGhost::exchange_boundary_strip(groups);
 }
 /* END ITERATIVE POINT VALUED CONSERVATIVE VECTOR CALCULATION */

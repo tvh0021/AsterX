@@ -19,6 +19,7 @@
 
 #include <cstring>
 
+#include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
@@ -120,7 +121,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   // E06, (e13): under HOFV the repair reads and resets the point values (DEnt_pv included);
   // AsterX_Resistive_RepairApplyHO carries the change to the averages. dEvec is never written.
   const bool ho = use_ho_fv;

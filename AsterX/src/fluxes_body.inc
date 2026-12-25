@@ -3,7 +3,7 @@
      * computed from reconstructed variables */
 
     /* Interpolate metric components from vertices to faces */
-    // gpu4 E2 (S4): metric_interp_order = 4 uses the 4-point transverse interpolation
+    // gpu4 E2 (S4): mio = 4 uses the 4-point transverse interpolation
     // (v1 mean in the outermost ghost layer and where the 3-metric is not positive
     // definite).
     const CCTK_REAL alp_avg =

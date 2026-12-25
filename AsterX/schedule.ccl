@@ -9,7 +9,7 @@ STORAGE: Psi[timelevels]
 STORAGE: rhs_vector Avec_x_rhs Avec_y_rhs Avec_z_rhs Psi_rhs
 STORAGE: Tt_i_pv
 STORAGE: Tmunu_src_pv
-if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
+if (use_ho_fv && use_resistive) {
   STORAGE: hofv_src_pv
 }
 STORAGE: flux_x flux_y flux_z
@@ -36,23 +36,6 @@ STORAGE: dBx_stag_fa dBy_stag_fa dBz_stag_fa
 if(use_ho_fv) {
   STORAGE: cons_pv_iter
   STORAGE: dBstag_pv_iter
-}
-
-if (metric_interp_order != 2)
-{
-  SCHEDULE AsterX_CheckGpu4Params AT CCTK_PARAMCHECK
-  {
-    LANG: C
-    OPTIONS: global
-  } "Check non-default fourth-order HOFV parameters"
-}
-else if (!CCTK_EQUALS(hofv_source_quadrature, "product"))
-{
-  SCHEDULE AsterX_CheckGpu4Params AT CCTK_PARAMCHECK
-  {
-    LANG: C
-    OPTIONS: global
-  } "Check non-default fourth-order HOFV parameters"
 }
 
 # ----- Resistive GRMHD (v1): storage only when switched on, so an ideal run
@@ -703,8 +686,8 @@ if (mag_correction_order > 2) {
   } "Communicate cell centered dB between processes"
 }
 
-# gpu4 S-ghost: owner values for the physical ghosts of dB (S1 only)
-if (use_ho_fv && hofv_ghost_faceB_pv) {
+# gpu4 S-ghost: owner values for the physical ghosts of dB (fourth-order resistive runs)
+if (use_ho_fv && use_resistive) {
   SCHEDULE AsterX_SyncPhysicaldB IN AsterX_InitialGroup AFTER (AsterX_ComputedBFromdBstag AsterX_CommdB) BEFORE AsterX_ComputeBFromdB
   {
     LANG: C
@@ -1094,8 +1077,8 @@ if (mag_correction_order > 2) {
   } "Communicate cell centered dB between processes"
 }
 
-# gpu4 S-ghost: owner values for the physical ghosts of dB (S1 only)
-if (use_ho_fv && hofv_ghost_faceB_pv) {
+# gpu4 S-ghost: owner values for the physical ghosts of dB (fourth-order resistive runs)
+if (use_ho_fv && use_resistive) {
   SCHEDULE AsterX_SyncPhysicaldB IN AsterX_Con2PrimGroup AFTER (AsterX_ComputedBFromdBstag AsterX_CommdB) BEFORE AsterX_Con2Prim
   {
     LANG: C
@@ -1885,7 +1868,7 @@ SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
   } "Calculate the total (fluid and electromagnetic) stress-energy for the source terms"
 }
 
-if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
+if (use_ho_fv && use_resistive) {
   # gpu4 E1 (S6): pointwise source density into hofv_src_pv everywhere
   # (AsterX_SourceDensity), then its cell average on the interior (AsterX_SourceTerms).
   # Two scheduled functions, not two loops in one: CarpetX calls a function once per
@@ -1900,7 +1883,7 @@ if (CCTK_EQUALS(hofv_source_quadrature, "pointwise")) {
     READS: ADMBaseX::curv(everywhere)
     READS: Tt_i_pv(everywhere) Tmunu_src_pv(everywhere)
     WRITES: hofv_src_pv(everywhere)
-  } "Pointwise HOFV source density (pass 1 of hofv_source_quadrature = pointwise)"
+  } "Pointwise HOFV source density (pass 1 of the source quadrature)"
 
   SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_SourceDensity
   {

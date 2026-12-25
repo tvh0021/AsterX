@@ -19,6 +19,7 @@
 #include <cassert>
 #include <vector>
 
+#include "../hofv_options.hxx"
 #include "../sync.hxx"
 #include "resistive_charge.hxx"
 #include "resistive_grid.hxx"
@@ -284,7 +285,7 @@ extern "C" void AsterX_Resistive_PrepareChargeFlux(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   const bool ho = use_ho_fv;
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const CCTK_REAL s = cell_metric(alp, gf_beta, gf_g, p, mio).sqrtg;

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <limits>
 
+#include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "setup_eos.hxx"
@@ -99,7 +100,7 @@ extern "C" void AsterX_Resistive_TauClamp(CCTK_ARGUMENTS) {
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order;
+  const int mio = metric_order();
   // Under HOFV the point values are changed, like the repair does, and
   // AsterX_Resistive_RepairApplyHO carries the change to the averages.
   const bool ho = use_ho_fv;

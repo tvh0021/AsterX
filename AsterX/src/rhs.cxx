@@ -4,6 +4,7 @@
 #include <cctk_Parameters.h>
 #include <loop_device.hxx>
 
+#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "gauge_register.hxx"
 #include "resistive/resistive_charge.hxx"
@@ -232,11 +233,11 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Psi_E from Qcons_pv, psi_E_pv; calc_fd4_v2c_3d), then A_d; S_glm uses the masked face
     // metric and the point psi_E with no A_d.
     const bool ho = use_ho_fv, fb = shock_pv_fallback;
-    // S19 (gpu4 D2, ledger K014(9)): hofv_source_quadrature = "pointwise" adds the
-    // laplace_3d/24 product correction to the HOFV S_glm below; "product" keeps v1.
-    const bool glm_pw = evolved && ho && CCTK_EQUALS(hofv_source_quadrature, "pointwise");
-    const int mio = metric_interp_order; // gpu4 E2 (S3, S4)
-    const bool mi4 = mio == 4;           // S12 (gpu4 E1)
+    // S19 (gpu4 D2, ledger K014(9)): the laplace_3d/24 product correction
+    // of the HOFV S_glm below.
+    const bool glm_pw = evolved && ho;
+    const int mio = metric_order(); // gpu4 E2 (S3, S4)
+    const bool mi4 = mio == 4;      // S12 (gpu4 E1)
     using GFc = GF3D2<const CCTK_REAL>;
     const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                       : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
@@ -293,7 +294,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 Spsi = 0;
               } else {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
-                // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
+                // S12 (gpu4 E1): K_ij at 4th order in HOFV runs.
                 const smat<CCTK_REAL, 3> K_lo =
                     mi4 ? calc_curv4_v2c(gf_g, gf_K, q)
                         : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {

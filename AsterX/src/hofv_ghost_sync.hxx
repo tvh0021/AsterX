@@ -3,8 +3,8 @@
 
 // gpu4 S-ghost: one owner per physical outer ghost point for the S1/S2 solves.
 //
-// S1 (hofv_ghost_faceB_pv) and S2 (hofv_ghost_conversion = "onesided") compute
-// the physical outer ghosts locally, choosing each stencil from the bounds of
+// S1 (point values of face B) and S2 (one-sided conversion) compute the
+// physical outer ghosts locally, choosing each stencil from the bounds of
 // the local array. Where a box seam meets a physical boundary, a physical ghost
 // point lies in the valid tangential range of one box and in the outermost
 // tangential ghost layer of its neighbour. The two boxes then use different

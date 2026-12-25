@@ -19,7 +19,7 @@ namespace AsterX {
 namespace Resistive {
 
 // metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
-// ideal con2prim and prim2con). mio = metric_interp_order (gpu4 E2, S3): 4 interpolates the
+// ideal con2prim and prim2con). mio = metric_order() (gpu4 E2, S3): 4 interpolates the
 // ten components with the 4-point stencil (2nd order in the outermost ghost layer and
 // where the 3-metric is not positive definite); any other value is the v1 8-vertex mean.
 template <typename T>

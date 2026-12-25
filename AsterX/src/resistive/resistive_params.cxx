@@ -211,33 +211,6 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
-// Checks of metric_interp_order and hofv_source_quadrature at non-default values,
-// whether or not use_resistive is set.
-extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-
-  // gpu4 E1/E2: metric_interp_order = 4 is implemented in the source terms (E1: S3 in
-  // source.cxx and source_body.inc, S7, S12 in rhs.cxx) and at the cell-centre, face and
-  // edge metric call sites of the HOFV path (E2: prim2con, con2prim, flux face metric and
-  // floors, rhs, computeBfromA, edge EMF, resistive cell_metric callers). The Lorenz-gauge
-  // metric (CalcFstag, ledger K006) and the initial-data check (AsterX_CheckPrims) stay
-  // 2nd order, so it is accepted with a warning.
-  if (metric_interp_order == 4)
-    CCTK_VWARN(CCTK_WARN_ALERT,
-               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 leaves two "
-               "metric interpolations at 2nd order: the Lorenz-gauge metric in "
-               "CalcFstag (ledger K006) and the initial-data check AsterX_CheckPrims. "
-               "It also drops to 2nd order where the 4-point 3-metric is not positive "
-               "definite, as next to a puncture");
-  // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
-  // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
-  // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.
-  if (!CCTK_EQUALS(hofv_source_quadrature, "product") && !use_ho_fv)
-    CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\" requires use_ho_fv = yes "
-                    "(it is the HOFV cell-average quadrature of the source terms)",
-                    hofv_source_quadrature);
-}
-
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -251,6 +224,12 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   if (CCTK_EQUALS(flux_type, "LxF"))
     CCTK_INFO("flux_type = \"LxF\" is ignored: resistive fluxes use the "
               "light-cone HLLE solver (a11)");
+  if (use_ho_fv)
+    CCTK_INFO("RESISTIVE-HOFV active: point values and one-sided conversions in the physical "
+              "ghosts, pointwise source quadrature, fourth-order metric interpolation. The "
+              "metric stays at 2nd order in the Lorenz gauge (CalcFstag) and in "
+              "AsterX_CheckPrims, and where the 4-point 3-metric is not positive definite, "
+              "as next to a puncture");
   if (use_ho_fv && local_spatial_order != 4)
     CCTK_VINFO("use_ho_fv with local_spatial_order = %d: resistive HOFV uses "
                "fourth-order shift derivatives",

@@ -6,6 +6,7 @@
 
 #include <array>
 
+#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "hofv_ghost_sync.hxx"
 
@@ -21,7 +22,7 @@ using namespace Arith;
 using namespace AsterUtils;
 
 namespace {
-// gpu4 S1 (hofv_ghost_faceB_pv). Periodic directions, as CarpetX sets them
+// gpu4 S1. Periodic directions, as CarpetX sets them
 // (driver.cxx: periodic && periodic_<d>). CarpetX sets cctk_bbox on periodic
 // faces too, so loop_bnd also visits periodic ghosts; S1 leaves the points
 // that are ghosts only across periodic faces to AsterX_CommIndicator and
@@ -233,7 +234,7 @@ template <int dir> void SetStagIndicator(CCTK_ARGUMENTS) {
   // error that the reconstruction and the upwind-CT jumps read next to the
   // boundary (W7 REPORT sections 3, 8). Inter-process and periodic ghosts are
   // set by AsterX_CommIndicator.
-  if (hofv_ghost_faceB_pv) {
+  if (resistive_ho()) {
     const vect<bool, dim> per = faceB_periodic_dirs();
     grid.loop_bnd_device<face_centred[0], face_centred[1], face_centred[2]>(
         grid.nghostzones,
@@ -328,7 +329,7 @@ template <int dir> void ComputeStaggeredPointValB(CCTK_ARGUMENTS) {
   // gpu4 S1: physical outer ghosts in the outermost layer of a transverse
   // direction, which the loop above leaves as face averages. With these, all
   // ghost layers of every face-B component hold point values.
-  if (hofv_ghost_faceB_pv) {
+  if (resistive_ho()) {
     const vect<bool, dim> per = faceB_periodic_dirs();
     const vect<int, dim> lsh = grid.lsh;
     grid.loop_bnd_device<face_centred[0], face_centred[1], face_centred[2]>(
@@ -428,7 +429,7 @@ extern "C" void AsterX_SetdBstagIter(CCTK_ARGUMENTS) {
 
   // gpu4 S-ghost: the face averages seed the first pass, so their physical
   // ghosts must not depend on the box layout either.
-  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip()) {
+  if (resistive_ho() && HofvGhost::has_boundary_strip()) {
     static const std::vector<int> averages = {
         CCTK_GroupIndex("AsterX::dBx_stag_fa"),
         CCTK_GroupIndex("AsterX::dBy_stag_fa"),
@@ -490,7 +491,7 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
   // face-to-centre interpolation and the reconstruction read, give each
   // physical ghost the value of its owning box. The next pass then reads the
   // same physical ghosts for every box layout.
-  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip())
+  if (resistive_ho() && HofvGhost::has_boundary_strip())
     HofvGhost::exchange_boundary_strip(groups);
 }
 /* End Point Value dBstag Calculation */
@@ -528,11 +529,11 @@ extern "C" void AsterX_ComputedBFromdBstag(CCTK_ARGUMENTS) {
 // gpu4 S-ghost: the face-to-centre interpolation keeps second order in the
 // outermost layer of the local array, which in a physical ghost can lie inside
 // the valid tangential range of a neighbouring box. Give those points the
-// owner's value. Scheduled only if use_ho_fv and hofv_ghost_faceB_pv.
+// owner's value. Scheduled only in fourth-order resistive runs.
 extern "C" void AsterX_SyncPhysicaldB(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
-  if (hofv_ghost_faceB_pv && HofvGhost::has_boundary_strip()) {
+  if (resistive_ho() && HofvGhost::has_boundary_strip()) {
     static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::dB")};
     HofvGhost::exchange_boundary_strip(groups);
   }
@@ -542,7 +543,7 @@ extern "C" void AsterX_ComputeBFromdB(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_ComputeBFromdB;
   DECLARE_CCTK_PARAMETERS;
 
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones,

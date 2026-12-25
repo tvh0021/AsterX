@@ -3,6 +3,7 @@
 #include <cctk_Parameters.h>
 #include <loop_device.hxx>
 
+#include "hofv_options.hxx"
 #include "prim2con.hxx"
 #include "resistive/resistive_grid.hxx"
 
@@ -66,7 +67,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
     // the *_pv copies are zero at second order and the point values under HOFV.
     using namespace Resistive;
     const bool ho = use_ho_fv;
-    const int mio = metric_interp_order; // gpu4 E2 (S3)
+    const int mio = metric_order(); // gpu4 E2 (S3)
     const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
     grid.loop_int_device<1, 1, 1>(
         grid.nghostzones,
@@ -106,7 +107,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
   }
 
   // Loop over the entire grid (0 to n-1 cells in each direction)
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
