@@ -34,6 +34,10 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `metric_interp_order` | `2` | Resistive HOFV runs interpolate the metric at fourth order, all other runs at second order | Delete the line. An ideal run or a second-order run that set `4` has no replacement and goes back to second order |
 | `resistive_imp_max_iter` | `30` | The limit is always 30 iterations | Delete the line |
 
+### Deprecated
+
+- `AsterX::resistive_charge_mode = "evolved"` is deprecated and is planned for removal in 1.3, together with its damping constant `AsterX::resistive_glm_kappa`. The code of this mode is unchanged from 1.2.1 and a parameter file that sets it runs as before. Use the default, `"derived"`, in new parameter files. In our comparison runs of an accreting spinning black hole (conductivity 1e3 and 1e2, 256 cells per level, to 100 M) the electric field, the charge and the horizon rates of the two modes agreed within the limits set before the runs.
+
 ### What changes for a run on the old defaults
 
 - A second-order resistive run with Godunov (the default), minmod or monocentral reconstruction takes the electric field on the cell edges from upwind constrained transport, not flux-CT. It needs at least 2 ghost zones and stops with `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS` if it has fewer.

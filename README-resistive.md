@@ -95,7 +95,7 @@ What still does not work is under "Known limits in brief" below.
 | Resistive mode switch | `AsterX::use_resistive` | Turn it on |
 | Ohm's law, one constant conductivity | `AsterX::conductivity_sigma` | Ohm's law and the conductivity model |
 | Implicit conduction term | `ODESolvers::method` (`IMEX32L`, `IMEX42L`, `ARK436L2SA`) | Stiffness and the IMEX split |
-| Charge density derived from the field (default) or evolved | `AsterX::resistive_charge_mode` | Charge mode |
+| Charge density derived from the field (default) or evolved (deprecated since 1.2.2, planned for removal in 1.3) | `AsterX::resistive_charge_mode` | Charge mode |
 | Initial electric field | `AsterX::initial_E_type` | Initial electric field |
 | Primitive recovery at fixed electric field, failure handling, end-of-step repair | `AsterX::resistive_imp_fallback`, `AsterX::resistive_fail_streak_limit` | Atmosphere and end-of-step repair |
 | Edge EMF by flux-CT at second order; upwind constrained transport with the fourth-order option | `AsterX::use_ho_fv`, `AsterX::use_uct` | Fourth-order option |
