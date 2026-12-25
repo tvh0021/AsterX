@@ -2,25 +2,27 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
-## 1.2.1
+## 1.2.1 (tag `resistive/v1.2.1`), 2026-12-25
 
-Changes since 1.2.0: one new option in AsterX, off by default. With the option off, results do not change.
+Changes since 1.2.0: one new option in AsterX, off by default. With the option off, results do not change. Pins: AsterX at the tag, CarpetX `f869a64ce` and SpacetimeX `6295b052`, the commits of 1.2.0, which carry both tags. The tests ran on the code of AsterX `73368fed`; the tag differs from it only in release text.
 
 ### Added
 
-- `AsterX::resistive_repair_tau_clamp` (default `no`), the tau clamp. At the end of each step the repair recovers the fluid state of the flagged and failed cells again, and resets a cell that still fails to the atmosphere. One cause of a failure in a dense cell is an energy too low for its mass, momentum, E and B. With the option on, such a cell keeps mass, momentum, E and B, and its conserved energy tau is raised to just above the smallest admissible value. The margin is the internal energy of the atmosphere pressure, or 1e-12 of the two energies compared in the test if that is larger. If the recovery still fails, the cell takes the reset as before. Vacuum cells always take the reset. The option also acts with `AsterX::use_ho_fv = yes`.
+- `AsterX::resistive_repair_tau_clamp` (default `no`), the tau clamp. At the end of each step the repair recovers the fluid state of the flagged and failed cells again, and resets a cell that still fails to the atmosphere. One cause of a failure in a dense cell is an energy too low for its mass, momentum, E and B. With the option on, such a cell keeps mass, momentum, E and B, and its conserved energy tau is raised to just above the smallest admissible value. The margin is the internal energy of the atmosphere pressure, or 1e-12 of the sum of the smallest admissible fluid energy, sqrt(D^2 + S_f^2), and the electromagnetic energy if that is larger. If the recovery still fails, the cell takes the reset as before. Vacuum cells always take the reset. The option also acts with `AsterX::use_ho_fv = yes`.
   - When to switch it on: in a black-hole run with excision that stops with `RESISTIVE-FAIL-STREAK`. The option can be changed at a restart, so the run can continue from its last checkpoint. Leave it off otherwise.
-  - What it costs: the added energy is fluid energy that the equations do not give. In the torus run it was tested on (spin 0.9375, conductivity 1e4, speed switch on, stopped at 243.0 M without the option), the run went from 200 M to 400 M with no reset. The clamp added 5e-7 of the domain's energy in two cells inside the horizon and did not act after 299 M. KNOWN-LIMITATIONS-resistive.md, section 5, gives the limits.
+  - What it costs: the added energy is fluid energy that the equations do not give. In the first torus run it was tested on (spin 0.9375, conductivity 1e4, speed switch on, stopped at 243.0 M without the option), the run went from 200 M to 400 M with no reset. The clamp added 5e-7 of the domain's energy in two cells inside the horizon and did not act after 299 M. KNOWN-LIMITATIONS-resistive.md, section 5, gives the limits.
   - Log lines: every step prints `RESISTIVE-TAU-CLAMP` with the number of clamped cells (`n_clamp`), the energy added (`dT`), the failed dense cells left to the reset (`n_left`; a cell whose energy is not finite is reset without being counted), the totals since the start or restart (`cum_clamp`, `cum_dT`), the largest and smallest coordinate radius of the clamped cells (`r_max`, `r_min`; -1 if there are none) and the energy added by clamp and magnetization cap together (`dT_clamp_cap`). A step that clamps also prints one of the cells in `RESISTIVE-TAU-CLAMP-CELL`. As in `RESISTIVE-REPAIR`, the counts and energies include coarse cells that lie under a finer level. With `AsterX::use_ho_fv = yes` the energies are sums of point values; the change of the cell averages differs from them by 1/24 of the cell's change for each neighbour that differs from the cell in its use of the shock fallback.
   - `RESISTIVE-REFUSE-TAU-CLAMP-MODE` refuses the option with `AsterX::resistive_repair_mode = "all"`, which resets a failed cell before the clamp runs.
 
 ### Tests
 
+- The 25 active tests of the suite's quick group were run again on a Mac and all pass. The repair test and the refusal test gained three runs for the option; no test was added. The repair test was also run on a GPU build of this code and passes. The other 24 active tests were not run again. README-resistive.md, section "Status and evidence", gives the comparisons with 1.2.0 and with the earlier test build.
 - The two archived tests that had not finished when 1.2.0 was released, the Balsara 5 shock tube and a convergence study of a vortex, both pass on the 1.2.0 code. Of the 14 archived tests 13 now pass; the one that fails is the comparison of compiled code described under 1.2.0.
 
 ### Known limits
 
-- `AsterX::resistive_use_speed_switch` stays off by default, and long black-hole runs should keep it off. The tau clamp handles the failing cells; what starts the failures was not established.
+- Keep `AsterX::resistive_use_speed_switch` off, its default, in black-hole accretion runs: the tau clamp does not make it safe. With both on, a magnetically arrested torus run was stopped at 34 M, because the clamp acted on every step in cold disk cells at radius 11.5 to 13.4, far outside the horizon.
+- With the switch off and the clamp on, the same torus ran its planned 1,000 M with no reset after the first step. The clamp still acts at the excision edge, and the magnetic flux on the horizon, averaged over the run, is lower than in an ideal-MHD run of the same torus with another code; KNOWN-LIMITATIONS-resistive.md, section 5, gives the numbers.
 
 ## 1.2.0 (tag `resistive/v1.2.0`), 2026-12-23
 
@@ -70,7 +72,7 @@ The acceptance suite has 63 tests: 49 active and 14 archived. The 49 are the 40 
 
 ### Known limits
 
-- See KNOWN-LIMITATIONS-resistive.md for the limits of 1.2.0, and its section 7 for limits of 1.1.0 and earlier that this release removes. `AsterX::resistive_use_speed_switch` stays off by default: with it on, long black-hole torus runs stopped (section 5 there). A fix is planned for 1.2.1.
+- See KNOWN-LIMITATIONS-resistive.md for the limits of 1.2.0, and its section 7 for limits of 1.1.0 and earlier that this release removes. `AsterX::resistive_use_speed_switch` stays off by default: with it on, long black-hole torus runs stopped (section 5 there). 1.2.1 adds the tau clamp but does not change the switch (see 1.2.1, "Known limits").
 
 ## 1.1.0 (tag `resistive/v1.1.0`), 2026-12-21
 
