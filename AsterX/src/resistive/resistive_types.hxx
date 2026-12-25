@@ -104,7 +104,7 @@ struct stage_base {
 
 // Iteration limit of the implicit stage solve. A cell that reaches it goes on to the next
 // starting guess of the recovery chain.
-constexpr int newton_max_iter = 50;
+constexpr int newton_max_iter = 30;
 
 struct imp_params {
   CCTK_REAL tol = 1e-12;

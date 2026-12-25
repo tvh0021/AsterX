@@ -32,14 +32,13 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `hofv_ghost_conversion` | `"local"` | Resistive HOFV runs always use the one-sided fourth-order conversion in the physical outer ghost zones. Ideal runs do not | Delete the line |
 | `hofv_source_quadrature` | `"product"` | Resistive HOFV runs always use the pointwise quadrature. Ideal runs use the product form | Delete the line |
 | `metric_interp_order` | `2` | Resistive HOFV runs interpolate the metric at fourth order, all other runs at second order | Delete the line. An ideal run or a second-order run that set `4` has no replacement and goes back to second order |
-| `resistive_imp_max_iter` | `30` | The implicit solve stops after 50 iterations | Delete the line |
+| `resistive_imp_max_iter` | `30` | The limit is always 30 iterations | Delete the line |
 
 ### What changes for a run on the old defaults
 
 - A second-order resistive run with Godunov (the default), minmod or monocentral reconstruction takes the electric field on the cell edges from upwind constrained transport, not flux-CT. It needs at least 2 ghost zones and stops with `RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS` if it has fewer.
 - The end-of-step repair raises the energy tau of a dense cell whose energy is too low, where it used to reset the cell to the atmosphere. The reset stays the fallback. Results change only in runs in which such a cell appears. Every resistive run prints one `RESISTIVE-TAU-CLAMP` line per step.
 - A resistive HOFV run uses point values of face B and one-sided conversions in the physical outer ghost zones, pointwise sources and fourth-order metric interpolation. Start-up prints `RESISTIVE-HOFV active`. The metric in the Lorenz gauge and in the initial-data check stays at second order.
-- A cell whose implicit solve does not converge in 30 iterations gets up to 50 before the solver tries the next starting guess. Cells that converge within 30 iterations do not change. The `cap_hits` field of `RESISTIVE-COUNTERS` now counts solves that reach 50.
 
 The other removals do not change the results of a run on the old defaults. Ideal runs on the old defaults do not change.
 

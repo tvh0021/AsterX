@@ -24,12 +24,11 @@ The mode is one setting, `AsterX::use_resistive`, inside the AsterX thorn. It is
 
 The next version is not released yet; v1.2.2 is the proposed number. It removes 19 AsterX parameters. A parameter file that still sets one of them stops in Cactus at start. CHANGELOG-resistive.md, section "Unreleased", lists them with the line to write instead; in most cases you delete the line.
 
-The results of a run on the old defaults can change in four ways:
+The results of a run on the old defaults can change in three ways:
 
 - Second-order runs with Godunov, minmod or monocentral reconstruction use upwind constrained transport. They used flux-CT.
 - The tau clamp of the end-of-step repair is always on.
 - Runs with `AsterX::use_ho_fv = yes` always use fourth-order metric interpolation, pointwise sources, and point values of B on the faces and one-sided conversions in the outer ghost zones.
-- The implicit solve stops after 50 iterations, not 30.
 
 ## Upgrading from 1.2.0
 
@@ -227,7 +226,7 @@ AsterX::resistive_sigma_max = 100
 AsterX::resistive_inv_beta_max = 200
 ```
 
-No other line is needed to make a run resistive. A refined run without subcycling also needs `CarpetX::do_reflux = no`.
+No other resistive line is needed. The grid needs at least two ghost zones (`CarpetX::ghost_size = 2` or more; the CarpetX default is one), three with `AsterX::use_ho_fv = yes`; the run stops with a message otherwise. A refined run without subcycling also needs `CarpetX::do_reflux = no`.
 
 ```bash
 export OMP_NUM_THREADS=1
