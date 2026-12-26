@@ -272,6 +272,7 @@ echo "exit status: $?"
 ```
 
 - The first-run check used one OpenMP thread per rank. If `OMP_NUM_THREADS` is not set, OpenMP usually starts one thread per core in every rank, so several ranks on one machine compete for the same cores.
+- To run in parallel, raise the number after `-np`. A resistive run needs at least one grid box per MPI process. From the next version on, a process without a box stops the run with `RESISTIVE-REFUSE-EMPTY-RANK: no grid box is allocated to MPI process N` (KNOWN-LIMITATIONS-resistive.md, section "Next version").
 - A run that passes the start-up checks prints `INFO (AsterX): RESISTIVE-CFL` and `INFO (ODESolvers): ODE integrator is IMEX32L` near its start.
 - A refused setting stops the run with exit status 1 and a `RESISTIVE-REFUSE-` tag that names the setting.
 - The electric field is not in the default output. To write it, add `AsterX::Evec` to `CarpetX::out_tsv_vars`.

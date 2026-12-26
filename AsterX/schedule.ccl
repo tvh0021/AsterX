@@ -88,6 +88,14 @@ if (use_resistive)
     OPTIONS: global
   } "Refuse a non-IdealGas evolution EOS before EOSX opens a table"
 
+  # CarpetX runs BASEGRID after it builds the grid, before any initial data: in a new run, in both
+  # recovery modes, and after each regrid that changes a level.
+  SCHEDULE AsterX_CheckResistiveRankBoxes AT CCTK_BASEGRID
+  {
+    LANG: C
+    OPTIONS: global
+  } "Refuse an MPI process without a grid box"
+
   SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
   {
     LANG: C

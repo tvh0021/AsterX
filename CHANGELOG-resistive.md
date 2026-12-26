@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## Unreleased (proposed for v1.2.2)
 
-Changes since 1.2.1: 17 AsterX parameters are removed and none is added, one fault of the fourth-order implicit step is fixed, and one start-up message is new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
+Changes since 1.2.1: 17 AsterX parameters are removed and none is added, one fault of the fourth-order implicit step is fixed, and one start-up message and one refusal are new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
 
 Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
 
@@ -42,6 +42,10 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 ### New start-up message
 
 - A resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. At second order the message names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`. With `AsterX::use_ho_fv = yes` it says that this release refuses the caps at fourth order, so a flow that needs them has to run at second order. It names that refusal `REFUSE-CAP-HOFV`; a run that is refused for setting a cap prints the full tag, `RESISTIVE-REFUSE-CAP-HOFV`. Both messages point to the section "Caps" of README-resistive.md, which says which runs need them. They are messages only; results do not change.
+
+### New refusal
+
+- A resistive run in which an MPI process owns no grid box stops with `RESISTIVE-REFUSE-EMPTY-RANK`, and the message names the process. In 1.2.1 a new run of this kind, or a restart with `Cactus::recovery_mode = "relaxed"`, stopped at the start with `Grid array "ASTERX::resistive_nflag_stage" has 1 nans on time level 0`. A restart with `"strict"` went on, and so did a run with `CarpetX::poison_undefined_arrays = no`; both are now refused too. Ideal runs are not checked.
 
 ### Deprecated
 

@@ -211,6 +211,21 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
+// RESISTIVE-REFUSE-EMPTY-RANK, at CCTK_BASEGRID. Counts the boxes of all levels that exist, not
+// only the active ones. In a new run that is the coarsest level alone.
+extern "C" void AsterX_CheckResistiveRankBoxes(CCTK_ARGUMENTS) {
+  long long mine = 0, all = 0;
+  for (const auto &patchdata : CarpetX::ghext->patchdata)
+    for (const auto &leveldata : patchdata.leveldata) {
+      mine += leveldata.fab->local_size();
+      all += leveldata.fab->size();
+    }
+  if (mine == 0)
+    CCTK_VERROR("RESISTIVE-REFUSE-EMPTY-RANK: no grid box is allocated to MPI process %d "
+                "(%d processes, %lld boxes); use at most as many processes as there are boxes",
+                CCTK_MyProc(cctkGH), CCTK_nProcs(cctkGH), all);
+}
+
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
