@@ -80,7 +80,7 @@ How often it acts:
 
 - In the test that solves 30,000 random admissible states, with conductivity times time step from 1e-3 to 1e8, 120 states (0.4%) needed step 3 or 4 and none failed. With the continuation switched off in a private build, step 3 alone solved 110 of them. The other 10, between 2 and 5 at each of Gamma = 4/3, 5/3 and 2, stayed unsolved. So about one state in 3,000 of this test is solved only by the continuation.
 - Five short runs with v1.2.1 were made with the continuation on and off: a prepared cell that needs repair, the decay of E at conductivity 1e8, the Balsara 1 shock tube at 1e6 and 1e8, and an excised black hole. The output was the same bit for bit, apart from the timer files. In all of them together 7 solves failed for good, with and without it.
-- The log of a run does not count successful continuations. `flagged` in `RESISTIVE-COUNTERS` counts the solves for which the whole chain, continuation included, found nothing. In a magnetically arrested torus at conductivity 1e4 (spin 0.9375, 16.8 million cells) this was about 31 solves per step over the first 769 M.
+- The log of a run does not count successful continuations. `flagged` in `RESISTIVE-COUNTERS` counts the solves for which the whole chain, continuation included, found nothing. In a magnetically arrested torus at conductivity 1e4 (spin 0.9375, 16.8 million cells) the mean was at most 31 solves per step over the first 769 M (an upper bound, see "Totals on refined grids" in section 11).
 
 Evidence: suite test `Census` and the five runs, on a Mac; torus run 154358. Project test records (not public).
 
@@ -99,7 +99,7 @@ Reaching 30 is not a failure by itself: the next step of the chain takes over. *
 | Magnetically arrested torus, second order, conductivity 1e4, caps 100 and 200 | In a median of 24 solves per step, at most 167, out of 16.8 million cells, the returned attempt used all 30, over the first 769 M |
 | The same torus for 50 M, conductivity 1e6, caps 100 and 1000 | The same for a median of 70 solves per step, at most 83 |
 
-These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTERS` lines. For each interior cell the counter uses one number: the iteration count of the attempt that the solver returns, whether that attempt was accepted or failed. Every attempt that was discarded on the way is left out. A zero therefore means that no returned interior attempt reached the limit, not that no attempt did. For example:
+These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTERS` lines. The torus rows are upper bounds, because on a refined grid the counter includes covered coarse cells (section 11). For each interior cell the counter uses one number: the iteration count of the attempt that the solver returns, whether that attempt was accepted or failed. Every attempt that was discarded on the way is left out. A zero therefore means that no returned interior attempt reached the limit, not that no attempt did. For example:
 
 - An attempt from the current velocity (step 2) or from the ideal-MHD velocity (step 3) that used all 30 and was replaced by a later start is not counted.
 - If all 12 lowered values of K in the continuation fail, the solver returns the last failed attempt. It is counted if it used all 30; the others are not.
@@ -187,9 +187,11 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 
 | Run | What the clamp did |
 |---|---|
-| Magnetically arrested torus, conductivity 1e4, caps 100 and 200, 1,000 M (run 154358) | It acted on 123 cells at step 1 and on up to 31 cells per step after that, about 25 on average over the first 769 M. After step 2 every printed cell lay next to the excised region, inside the horizon. Over steps 1 to 20,800, that is up to 650 M, it raised the stored energy tau by 85.2, which is 0.99% of the electromagnetic energy that passed through the horizon in that time (8,575). 9 cells were reset at step 1 and none later |
+| Magnetically arrested torus, conductivity 1e4, caps 100 and 200, 1,000 M (run 154358) | It acted on 123 cells at step 1 and on up to 31 cells per step after that, about 25 on average over the first 769 M. After step 2 every printed cell lay next to the excised region, inside the horizon. Over steps 1 to 20,800, that is up to 650 M, it raised the stored energy tau by at most 85.2, which is 0.99% of the electromagnetic energy that passed through the horizon in that time (8,575, a surface integral over the horizon). 9 cells were reset at step 1 and none later |
 | The same torus for 50 M with caps 100 and 1000, conductivity 1e6 | A median of 48 cells per step and 17.5 units of energy, against 23 cells and 5.2 units with caps 100 and 200 at 1e4. On one step (step 45) it clamped 14 cells beyond 2 M, the farthest at 29.7 M; otherwise all cells lay within 2 M. 9 cells were reset at step 1 and none later |
 | Earlier torus at conductivity 1e6 without the clamp | One cell on the polar axis just outside the horizon failed on 8 steps in a row, and the run stopped after about 3,280 steps |
+
+The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log includes covered coarse cells (section 11).
 
 Evidence: log lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-TAU-CLAMP-CELL`; KNOWN-LIMITATIONS-resistive.md, section 5; project test records (not public).
 
@@ -216,9 +218,9 @@ b^2 is the ideal-MHD expression. After the raise, the velocity along B is reduce
 
 **When a run needs them.** In a region that is nearly empty and strongly magnetized, such as the funnel of an accreting black hole, a jet or a magnetosphere. There the energy of the fluid is a tiny difference between two large numbers, and the recovery fails.
 
-- With both caps off, the torus of run 154358 stopped at 37.7 M (step 1,206) with `RESISTIVE-FAIL-STREAK`, in a cell on the axis at 1.94 M. Until then the tau clamp had acted on a median of 3,257 cells per step, up to 476 M away, and 13 cells had been reset after step 1. The tau clamp does not replace the caps.
+- With both caps off, the torus of run 154358 stopped at 37.7 M (step 1,206) with `RESISTIVE-FAIL-STREAK`, in a cell on the axis at 1.94 M. Until then the tau clamp had acted on a median of at most 3,257 cells per step (section 11, "Totals on refined grids"), up to 476 M away, and 13 cells had been reset after step 1. The tau clamp does not replace the caps.
 - With caps of 100 and 1000 it ran its planned 50 M, and the horizon rates stayed within 0.5% of those with 100 and 200. Longer runs with 1000 have not been made; the run to 1,000 M used 100 and 200.
-- The caps add mass. In runs of 50 M, the pair 100 and 200 gave an accretion rate about 4% higher than ceilings of 1000 on b^2/rho or no caps.
+- The density cap adds mass. In runs of 50 M, the pair 100 and 200 gave an accretion rate about 4% higher than ceilings of 1000 on b^2/rho or no caps.
 
 **Why they are not on by default.** A run that does not need them would get mass and heat added without asking. In a standard magnetized blast wave the surrounding gas has b^2/rho = 100 from the start. With both caps built in, they acted on every step of that test, and the density changed by more than 1% in 10% of the cells, by a factor of 3.5 in the worst one.
 
@@ -246,9 +248,16 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
 
-The counts and sums include coarse cells that lie under a finer level.
+**Totals on refined grids.** The totals in the `RESISTIVE-CAP`, `RESISTIVE-REPAIR`, `RESISTIVE-TAU-CLAMP` and `RESISTIVE-COUNTERS` lines include coarse cells that are covered by a finer level, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What a total then means depends on the sign of its terms:
 
-**What the logged amounts are.** `dD`, `dT` and `dS` are signed sums of (new minus old value) times the cell volume, for the stored (densitized) conserved quantities D, tau and S. They can cancel between cells. tau leaves out the rest mass, and it contains the kinetic energy of the gas. So `dT` is not the heat that a repair adds: a cap can raise the pressure of a cell while its tau falls, because the cap also slows the gas along B and limits its speed. In run 154358, up to 650 M, `dT` sums to +85.2 for the clamp and to -786.4 for the caps.
+- The numbers of cells, and `dT` of the clamp, are upper bounds, because no cell lowers them.
+- `dD` and `dT` of the caps and of the reset, and with them `dT_clamp_cap`, are not bounds, because a cell can contribute with either sign. The pressure cap, for example, lowers D: it slows the gas along B at fixed density.
+
+CarpetX's own reductions, as in the norm files, leave covered cells out. A logged total divided by a total from a norm file therefore mixes two kinds of sum.
+
+The log does not show how much too large a total is. In run 154358 (8 levels) the clamp acted on 31,919 steps, and on all of them the outermost and the innermost clamped cell were on the finest level, which is never covered. One clamped cell on a covered level is known, at step 1. The clamp totals of that run are therefore probably close to the true ones. This is not proven, because the log does not give the level of every clamped cell.
+
+**What the logged amounts are.** `dD`, `dT` and `dS` are signed sums of (new minus old value) times the cell volume, for the stored (densitized) conserved quantities D, tau and S. They can cancel between cells. tau leaves out the rest mass, and it contains the kinetic energy of the gas. So `dT` is not the heat that a repair adds: a cap can raise the pressure of a cell while its tau falls, because the cap also slows the gas along B and limits its speed. In run 154358 the sum of `dT` over all capped cells was negative on every step.
 
 **Excised cells are not in these sums.** At the end of every step the repair overwrites D, tau and S of each excised cell with the fixed state of the hole's interior and leaves the cell before any sum is taken. The mass, energy and momentum that this adds or removes is not logged.
 
