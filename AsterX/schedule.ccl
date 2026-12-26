@@ -38,6 +38,14 @@ if(use_ho_fv) {
   STORAGE: dBstag_pv_iter
 }
 
+if (use_ho_fv) {
+  # Does nothing unless hofv_refinement() (hofv_options.hxx).
+  SCHEDULE AsterX_SetHOFVProlongation AT CCTK_STARTUP
+  {
+    LANG: C
+  } "Fourth-order fill of the cell-centred groups at refinement boundaries"
+}
+
 # ----- Resistive GRMHD (v1): storage only when switched on, so an ideal run
 # allocates nothing.
 #
