@@ -31,6 +31,15 @@ bool has_boundary_strip();
 // global-mode scheduled function.
 void exchange_boundary_strip(const std::vector<int> &groups);
 
+// Refined levels: give each ghost beyond the edge of the level, where several
+// boxes hold it, one value: that of a box in which it is not in the outermost
+// layer. The recovery computes these ghosts in every box, and in the outermost
+// layer its metric falls back to second order (interp4_fits_v2c), so without
+// this the result depends on how the level is split into boxes. Ghosts that lie
+// in the outermost layer of every box keep the second-order value, which is the
+// same in all of them. `groups` are cell-centred. Call from a global routine.
+void exchange_refinement_ghosts(const std::vector<int> &groups);
+
 } // namespace HofvGhost
 } // namespace AsterX
 

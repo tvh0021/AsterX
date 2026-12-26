@@ -7,6 +7,7 @@
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 #include "../../../CarpetX/CarpetX/src/task_manager.hxx"
 
+#include "hofv_ghost_sync.hxx"
 #include "hofv_options.hxx"
 #include "sync.hxx"
 
@@ -162,6 +163,23 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
   if (use_resistive) { // AsterX_Resistive_ApplyOuterBC
     static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
     ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
+  }
+  if (keep_local_edge_E()) {
+    // The recovered fields that the edge electric field reads in the ghosts
+    // beyond a refinement boundary.
+    static const std::vector<int> recovered = {
+        CCTK_GroupIndex("HydroBaseX::rho"),
+        CCTK_GroupIndex("HydroBaseX::vel"),
+        CCTK_GroupIndex("HydroBaseX::eps"),
+        CCTK_GroupIndex("HydroBaseX::press"),
+        CCTK_GroupIndex("HydroBaseX::Bvec"),
+        CCTK_GroupIndex("HydroBaseX::temperature"),
+        CCTK_GroupIndex("HydroBaseX::entropy"),
+        CCTK_GroupIndex("HydroBaseX::Ye"),
+        CCTK_GroupIndex("AsterX::zvec"),
+        CCTK_GroupIndex("AsterX::svec"),
+        CCTK_GroupIndex("AsterX::Evec")};
+    HofvGhost::exchange_refinement_ghosts(recovered);
   }
 }
 
