@@ -139,7 +139,8 @@ void exchange_boundary_strip(const std::vector<int> &groups) {
 }
 
 namespace {
-// The ghosts beyond the edge of one level without the outermost layer, per box.
+// The ghosts beyond the edge of one level, per box, without the outermost layer
+// (it is included beyond an outer boundary, see edge_shell_for).
 struct EdgeShell {
   amrex::BoxArray level_boxes;
   amrex::DistributionMapping level_dmap;
@@ -147,7 +148,8 @@ struct EdgeShell {
   std::unique_ptr<amrex::MultiFab> mfab; // null if there are no such ghosts
 };
 
-EdgeShell &edge_shell_for(const int level, const amrex::MultiFab &mfab) {
+EdgeShell &edge_shell_for(const int level, const amrex::MultiFab &mfab,
+                          const amrex::Geometry &geom) {
   // Kept and never destroyed, as in staging_for.
   static auto *const cache = new std::map<int, EdgeShell>;
   EdgeShell &s = (*cache)[level];
@@ -162,13 +164,23 @@ EdgeShell &edge_shell_for(const int level, const amrex::MultiFab &mfab) {
   s.mfab.reset();
   amrex::BoxList boxes(mfab.ixType());
   amrex::Vector<int> ranks;
-  for (int n = 0; n < s.level_boxes.size(); ++n)
-    for (const amrex::Box &box : s.level_boxes.complementIn(
-             amrex::grow(s.level_boxes[n], mfab.nGrowVect() - 1))) {
+  for (int n = 0; n < s.level_boxes.size(); ++n) {
+    // Beyond an outer boundary every layer is a copy made by the boundary
+    // condition, the outermost one too.
+    amrex::Box grown = amrex::grow(s.level_boxes[n], mfab.nGrowVect() - 1);
+    for (int d = 0; d < AMREX_SPACEDIM; ++d)
+      if (!geom.isPeriodic(d)) {
+        if (s.level_boxes[n].smallEnd(d) == geom.Domain().smallEnd(d))
+          grown.growLo(d, 1);
+        if (s.level_boxes[n].bigEnd(d) == geom.Domain().bigEnd(d))
+          grown.growHi(d, 1);
+      }
+    for (const amrex::Box &box : s.level_boxes.complementIn(grown)) {
       boxes.push_back(box);
       ranks.push_back(s.level_dmap[n]);
       s.source.push_back(n);
     }
+  }
   if (!s.source.empty())
     s.mfab = std::make_unique<amrex::MultiFab>(
         amrex::BoxArray(std::move(boxes)),
@@ -187,7 +199,10 @@ void exchange_refinement_ghosts(const std::vector<int> &groups) {
         return;
       amrex::MultiFab &mfab = *leveldata.groupdata.at(gi)->mfab.at(0);
       assert(mfab.ixType().cellCentered());
-      EdgeShell &shell = edge_shell_for(leveldata.level, mfab);
+      EdgeShell &shell = edge_shell_for(
+          leveldata.level, mfab,
+          CarpetX::ghext->patchdata.at(leveldata.patch)
+              .amrcore->Geom(leveldata.level));
       if (!shell.mfab)
         return;
       const int ncomp = mfab.nComp();
