@@ -18,6 +18,9 @@
 #include <mpi.h>
 
 #include <cstring>
+#include <vector>
+
+#include <driver.hxx>
 
 #include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
@@ -50,6 +53,27 @@ CCTK_REAL *acc() {
     return p;
   }();
   return a;
+}
+
+// The interior cells of this tile that a finer level covers, as boxes of local cell indices. The
+// boxes of the next finer level are those of the grid as it is now, so nothing has to be
+// refreshed after a regrid or a recovery; every process knows all of them.
+std::vector<amrex::Box> covered_boxes(const GridDescBase &grid) {
+  std::vector<amrex::Box> boxes;
+  const auto &levels = CarpetX::ghext->patchdata.at(grid.patch).leveldata;
+  if (grid.level + 1 >= int(levels.size()))
+    return boxes;
+  vect<int, dim> imin, imax;
+  grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
+  const vect<int, dim> org = grid.lbnd - grid.nghostzones; // global index of local cell 0
+  const amrex::IntVect off(org[0], org[1], org[2]);
+  const amrex::Box tile(off + amrex::IntVect(imin[0], imin[1], imin[2]),
+                        off + amrex::IntVect(imax[0] - 1, imax[1] - 1, imax[2] - 1));
+  const amrex::IntVect ratio(2, 2, 2); // as in CarpetX
+  for (const auto &isect :
+       amrex::coarsen(levels.at(grid.level + 1).fab->boxArray(), ratio).intersections(tile))
+    boxes.push_back(amrex::shift(isect.second, -off));
+  return boxes;
 }
 
 // Totals of a capped recovered cell, rebuilt from the capped primitives at
@@ -95,7 +119,8 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // step if the recovery re-run here fails, or if one stage solve flagged the cell: stage 0,
 // or under ARK436L2SA, whose stage 0 is explicit, the first implicit stage (stage 1). Any
 // other step sets the streak to 0, and so does a below-cut or an excised cell (vacuum would
-// trip the limit). A failure of the last PostStep recovery and the flags of the other stages
+// trip the limit). A cell that a finer level covers never counts: its data come from that level.
+// A failure of the last PostStep recovery and the flags of the other stages
 // only cause the re-run. IMEX42L's stage 0 is explicit and never flags a cell, so under it
 // only the failed re-run counts.
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
@@ -132,6 +157,12 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   // Every statement it adds below sits in a cap_on branch.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
   const CCTK_REAL cap_sigma = resistive_sigma_max, cap_ibeta = resistive_inv_beta_max;
+  // A covered cell starts at -1, so that the kernel leaves 0 there, whether it fails or not.
+  if (mode == m_final)
+    for (const amrex::Box &box : covered_boxes(grid))
+      amrex::ParallelFor(box, [=] CCTK_DEVICE(int i, int j, int k) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        resistive_fail_streak(i, j, k) = -1;
+      });
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
