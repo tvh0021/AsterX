@@ -44,5 +44,18 @@ extern "C" int AsterX_SetHOFVProlongation() {
         "AsterX::psi_E_pv", "AsterX::dEvec_imp_tmp", "AsterX::dB"})
     set_fill(group, "interpolate");
 
+  // A point value on a coarse cell is not the mean of the finer point values
+  // (the mean is a cell average, an h^2 error). These groups are not
+  // restricted: the coarse level converts its own restricted averages. Same
+  // separation of averages and point values as McCorquodale & Colella 2011.
+  // CarpetX must honour restrict="no" during a sync.
+  for (const char *const group :
+       {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::Qcons_pv",
+        "AsterX::psi_E_pv", "AsterX::dEvec_imp_tmp", "AsterX::dB"}) {
+    const int tags = CCTK_GroupTagsTable(group);
+    if (tags < 0 || Util_TableSetString(tags, "no", "restrict") < 0)
+      CCTK_VERROR("Cannot set the restrict tag of %s", group);
+  }
+
   return 0;
 }
