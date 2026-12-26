@@ -11,6 +11,7 @@
 #include "resistive/resistive_fd.hxx"
 #include "resistive/resistive_grid.hxx"
 #include "resistive/resistive_sources.hxx"
+#include "sync.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -158,22 +159,24 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_ftau{fxtau, fytau, fztau};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_fDYe{fxDYe, fyDYe, fzDYe};
 
+  // With refinement AsterX_RestrictFluxes has already made face averages of the
+  // fluxes: take plain differences.
+  const bool averaged = fluxes_are_face_averages();
   const auto calcupdate_hydro =
       [=] CCTK_DEVICE(const vec<GF3D2<const CCTK_REAL>, dim> &gf_fluxes,
                       const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (use_ho_fv) {
+        if (use_ho_fv && !averaged) {
           vec<CCTK_REAL, 3> dfluxes{calc_FV_flux<0>(gf_fluxes(0), p, LOflag),
                                     calc_FV_flux<1>(gf_fluxes(1), p, LOflag),
                                     calc_FV_flux<2>(gf_fluxes(2), p, LOflag)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
         else {
-          vec<CCTK_REAL, 3> dfluxes{calc_fd_forward_midpoint<0>(
-                                        gf_fluxes(0), p, hydro_correction_order),
-                                    calc_fd_forward_midpoint<1>(
-                                        gf_fluxes(1), p, hydro_correction_order),
-                                    calc_fd_forward_midpoint<2>(
-                                        gf_fluxes(2), p, hydro_correction_order)};
+          const int order = averaged ? 2 : int(hydro_correction_order);
+          vec<CCTK_REAL, 3> dfluxes{
+              calc_fd_forward_midpoint<0>(gf_fluxes(0), p, order),
+              calc_fd_forward_midpoint<1>(gf_fluxes(1), p, order),
+              calc_fd_forward_midpoint<2>(gf_fluxes(2), p, order)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
       };
