@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## Unreleased (proposed for v1.2.2)
 
-Changes since 1.2.1: 17 AsterX parameters are removed and none is added, one fault of the fourth-order implicit step and one start-up stop are fixed, and one start-up message is new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
+Changes since 1.2.1: 17 AsterX parameters are removed and none is added, one fault of the fourth-order implicit step is fixed, and one start-up message is new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
 
 Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
 
@@ -38,7 +38,6 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
   - Affected: runs with `use_ho_fv = yes`, one of these two integrators, and ghost cells set by a routine of your own. With `IMEX32L` the leftover error grew only slowly, by about the same small amount in each step.
   - Not affected, and unchanged bit for bit: second-order runs, periodic boxes, and boxes with a CarpetX boundary condition on every outer face. If you set boundary conditions per variable (`CarpetX::neumann_x_vars` and similar) and not with `CarpetX::boundary_x`, a face counts as covered only if the list names `AsterX::dEvec_imp_tmp`.
   - With the fix the same test runs all its 16 steps with both integrators at products of 3e3 and 3e4, and the error in the corner cells stays at 3e-8. Numbers: METHODS-resistive.md, section 5.
-- **Runs with more MPI ranks than grid boxes.** A resistive run in which an MPI rank had no grid box stopped at the start with `Grid array "ASTERX::resistive_nflag_stage" has 1 nans on time level 0`. Such a run now starts; runs in which every rank has a box do not change.
 
 ### New start-up message
 
