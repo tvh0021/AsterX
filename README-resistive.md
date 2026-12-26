@@ -28,7 +28,7 @@ The next version removes 17 AsterX parameters. A parameter file that still sets 
 
 The results of a run on the old defaults can change in four ways:
 
-- Second-order runs with Godunov, minmod or monocentral reconstruction use upwind constrained transport. They used flux-CT. Any other reconstruction keeps flux-CT, and the run prints `RESISTIVE-FLUX-CT` at start-up.
+- Second-order runs with Godunov, minmod or monocentral reconstruction use upwind constrained transport. They used flux-CT. Runs with ppm, eppm, wenoz, wenozp or mp5 keep flux-CT, as in 1.2.1, and print `RESISTIVE-FLUX-CT` at start-up.
 - Fourth-order runs whose ghost cells are filled by a scheduled routine, and not by a CarpetX boundary condition, no longer blow up at high conductivity with `IMEX42L` or `ARK436L2SA` (CHANGELOG-resistive.md, "Fixed").
 - The tau clamp of the end-of-step repair is always on. A dense cell that fails the recovery because its energy is too low gets an energy just above the smallest admissible one, in place of the reset to the atmosphere. The added energy is logged at every step in the `RESISTIVE-TAU-CLAMP` line. KNOWN-LIMITATIONS-resistive.md, section 5, gives the limits.
 - Runs with `AsterX::use_ho_fv = yes` always use fourth-order metric interpolation, pointwise sources, and point values of B on the faces and one-sided conversions in the outer ghost zones.
