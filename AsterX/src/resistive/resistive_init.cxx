@@ -8,6 +8,7 @@
 
 #include <loop_device.hxx>
 
+#include "../hofv_options.hxx"
 #include "../hofv_ghost.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
@@ -29,7 +30,7 @@ extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
   *resistive_nflag_after_repair = 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -109,8 +110,8 @@ extern "C" void AsterX_Resistive_SetPVnMinus1(CCTK_ARGUMENTS) {
 }
 
 // (e2): one pass of the PV solve for dEvec (evolved: also Qcons, psi_E),
-// pv = avg - theta_c L(scratch)/24, second order at the outer boundary unless
-// hofv_ghost_conversion = "onesided" (gpu4 C2).
+// pv = avg - theta_c L(scratch)/24, with the one-sided form in the
+// physical outer ghosts (gpu4 C2). Fourth-order runs only.
 extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPointValues;
   DECLARE_CCTK_PARAMETERS;
@@ -126,14 +127,14 @@ extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
         for (int d = 0; d < n; ++d)
           pv(d)(p.I) = avg(d)(p.I) - thetac * one_over_24 * AsterUtils::laplace_3d(scr(d), p);
       });
-  // gpu4 C2: one-sided deconvolution at physical outer ghosts, else v1.
-  const bool onesided = CCTK_EQUALS(hofv_ghost_conversion, "onesided");
+  // gpu4 C2: one-sided deconvolution at physical outer ghosts; a copy across inter-process
+  // and periodic faces, which the group sync then overwrites.
   const vect<bool, dim> per = HofvGhost::periodic_dirs();
   const vect<int, dim> lsh = grid.lsh;
   grid.loop_outer_n_device<1, 1, 1>(
       grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         vect<int, dim> side;
-        if (onesided && HofvGhost::outer_stencil(p, lsh, per, side)) {
+        if (HofvGhost::outer_stencil(p, lsh, per, side)) {
           const bool thetac = LOflag(p.I) == 0.0 || !fb;
           for (int d = 0; d < n; ++d)
             pv(d)(p.I) = avg(d)(p.I) -

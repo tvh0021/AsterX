@@ -2,7 +2,7 @@
 // Overwrites the interior Ex, Ey, Ez that the shared AsterX_CalcAuxTermsForAvecPsiRHS left
 // on its flux-CT path. E^m is reconstructed to each edge with the symmetrized 2D sweep, the
 // staggered B with the ideal 1D reconstruction, and the metric is edge-interpolated.
-// AsterX_Resistive_CalcEdgeEMF2nd (second order, opt-in) applies the same EMF on every
+// AsterX_Resistive_CalcEdgeEMF2nd (second order) applies the same EMF on every
 // interior edge with the second-order 4x4 edge reconstruction.
 
 #include <cctk.h>
@@ -43,7 +43,6 @@ void edge_emf(CCTK_ARGUMENTS, const reconstruction_t rec_HO, const reconstructio
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_CalcEdgeEMF;
   DECLARE_CCTK_PARAMETERS;
   constexpr int j = (i + 1) % 3, k = (i + 2) % 3;
-  const int mio = metric_interp_order; // gpu4 E2 (S5)
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Ev{Evecx, Evecy, Evecz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_vel{velx, vely, velz};
   const vec<GF3D2<const CCTK_REAL>, 3> dB_stag{dBx_stag, dBy_stag, dBz_stag};
@@ -84,25 +83,19 @@ void edge_emf(CCTK_ARGUMENTS, const reconstruction_t rec_HO, const reconstructio
                                                  ap_face(k)(Ij), am_face(k)(Ij));
         const auto a_j = uct_edge_speed_envelope(ap_face(j)(p.I), am_face(j)(p.I),
                                                  ap_face(j)(Ik), am_face(j)(Ik));
+        // S5 (gpu4 E2): 4-point interpolation along the edge (2nd order in the outermost
+        // ghost layer).
+        const auto me = AsterUtils::calc_interp4_metric_v2e<i>(alp, gf_beta, gf_g, p);
         metric3 m;
-        if (mio == 4) {
-          // S5 (gpu4 E2): 4-point interpolation along the edge (2nd order in the
-          // outermost ghost layer).
-          const auto me = AsterUtils::calc_interp4_metric_v2e<i>(alp, gf_beta, gf_g, p);
-          m.alp = me.alp;
-          m.betaup = me.beta;
-          m.glo = me.g;
-        } else {
-          m.alp = calc_avg_v2e<i>(alp, p);
-          m.betaup = vec<CCTK_REAL, 3>([&](int c) { return calc_avg_v2e<i>(gf_beta(c), p); });
-          m.glo = smat<CCTK_REAL, 3>([&](int c, int d) { return calc_avg_v2e<i>(gf_g(c, d), p); });
-        }
+        m.alp = me.alp;
+        m.betaup = me.beta;
+        m.glo = me.g;
         gf_E(i)(p.I) = cheong_edge_emf(i, m, E_q, Bk_j[0], Bk_j[1], Bj_k[0], Bj_k[1],
                                        a_j(0), a_j(1), a_k(0), a_k(1));
       });
 }
 
-// Second order (resistive_upwind_ct_2nd): the Cheong eq. 85 EMF on every interior i-edge,
+// Second order (Godunov, minmod, monocentral): the Cheong eq. 85 EMF on every interior i-edge,
 // the index set of the flux-CT loop of AsterX_CalcAuxTermsForAvecPsiRHS, so that no face
 // mixes flux-CT and upwind-CT edges. E^m comes from reconstruct_edge_2d_sym_2nd on the 4x4
 // block of cells p.I - 2 .. p.I + 1 along j and k, the staggered B from the 1D reconstruction
@@ -170,8 +163,8 @@ extern "C" void AsterX_Resistive_CalcEdgeEMF2nd(CCTK_ARGUMENTS) {
       ppm_eta2, ppm_eps, ppm_eps_shock, ppm_small, ppm_omega1, ppm_omega2, enhanced_ppm_C2,
       weno_eps, bool(weno_mp), mp5_alpha};
   const reconstruction_t rec = recon_of(reconstruction_method);
-  // reconstruction_method is steerable; AsterX_CheckResistiveRuntimeParams refuses the
-  // methods that reach three cells (RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON) before this runs.
+  // reconstruction_method is steerable. The schedule calls this routine only for the three
+  // methods below, so the stop catches a run that was steered to another method.
   if (rec != reconstruction_t::Godunov && rec != reconstruction_t::minmod &&
       rec != reconstruction_t::monocentral)
     CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON: reconstruction_method = \"%s\"",

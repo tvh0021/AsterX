@@ -4,12 +4,14 @@
 #include <cctk_Parameters.h>
 #include <loop_device.hxx>
 
+#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "gauge_register.hxx"
 #include "resistive/resistive_charge.hxx"
 #include "resistive/resistive_fd.hxx"
 #include "resistive/resistive_grid.hxx"
 #include "resistive/resistive_sources.hxx"
+#include "sync.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -157,22 +159,24 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_ftau{fxtau, fytau, fztau};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_fDYe{fxDYe, fyDYe, fzDYe};
 
+  // With refinement AsterX_RestrictFluxes has already made face averages of the
+  // fluxes: take plain differences.
+  const bool averaged = fluxes_are_face_averages();
   const auto calcupdate_hydro =
       [=] CCTK_DEVICE(const vec<GF3D2<const CCTK_REAL>, dim> &gf_fluxes,
                       const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (use_ho_fv) {
+        if (use_ho_fv && !averaged) {
           vec<CCTK_REAL, 3> dfluxes{calc_FV_flux<0>(gf_fluxes(0), p, LOflag),
                                     calc_FV_flux<1>(gf_fluxes(1), p, LOflag),
                                     calc_FV_flux<2>(gf_fluxes(2), p, LOflag)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
         else {
-          vec<CCTK_REAL, 3> dfluxes{calc_fd_forward_midpoint<0>(
-                                        gf_fluxes(0), p, hydro_correction_order),
-                                    calc_fd_forward_midpoint<1>(
-                                        gf_fluxes(1), p, hydro_correction_order),
-                                    calc_fd_forward_midpoint<2>(
-                                        gf_fluxes(2), p, hydro_correction_order)};
+          const int order = averaged ? 2 : int(hydro_correction_order);
+          vec<CCTK_REAL, 3> dfluxes{
+              calc_fd_forward_midpoint<0>(gf_fluxes(0), p, order),
+              calc_fd_forward_midpoint<1>(gf_fluxes(1), p, order),
+              calc_fd_forward_midpoint<2>(gf_fluxes(2), p, order)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
       };
@@ -217,7 +221,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Ediag split: -Ediag_fluxdiv + Ediag_glm = -D_k F_E + S_{E,glm}.
     using namespace Resistive;
     const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
-    const bool diag = resistive_charge_diag_arrays;
+    const bool diag = resistive_output_projection;
     const CCTK_REAL kappa_E = resistive_glm_kappa;
     const vec<GF3D2<const CCTK_REAL>, dim> gf_fQ{fxQ, fyQ, fzQ};
     const vec<GF3D2<const CCTK_REAL>, dim> gf_fPsiE{fxPsiE, fyPsiE, fzPsiE};
@@ -232,11 +236,11 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
     // Psi_E from Qcons_pv, psi_E_pv; calc_fd4_v2c_3d), then A_d; S_glm uses the masked face
     // metric and the point psi_E with no A_d.
     const bool ho = use_ho_fv, fb = shock_pv_fallback;
-    // S19 (gpu4 D2, ledger K014(9)): hofv_source_quadrature = "pointwise" adds the
-    // laplace_3d/24 product correction to the HOFV S_glm below; "product" keeps v1.
-    const bool glm_pw = evolved && ho && CCTK_EQUALS(hofv_source_quadrature, "pointwise");
-    const int mio = metric_interp_order; // gpu4 E2 (S3, S4)
-    const bool mi4 = mio == 4;           // S12 (gpu4 E1)
+    // S19 (gpu4 D2, ledger K014(9)): the laplace_3d/24 product correction
+    // of the HOFV S_glm below.
+    const bool glm_pw = evolved && ho;
+    const int mio = metric_order(); // gpu4 E2 (S3, S4)
+    const bool mi4 = mio == 4;      // S12 (gpu4 E1)
     using GFc = GF3D2<const CCTK_REAL>;
     const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                       : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
@@ -293,7 +297,7 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
                 Spsi = 0;
               } else {
                 const vec<CCTK_REAL, 3> dalp([&](int k) ARITH_INLINE { return fd(alp, k); });
-                // S12 (gpu4 E1): metric_interp_order = 4 interpolates K_ij at 4th order.
+                // S12 (gpu4 E1): K_ij at 4th order in HOFV runs.
                 const smat<CCTK_REAL, 3> K_lo =
                     mi4 ? calc_curv4_v2c(gf_g, gf_K, q)
                         : smat<CCTK_REAL, 3>([&](int a, int b) ARITH_INLINE {

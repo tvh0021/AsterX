@@ -7,6 +7,8 @@
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 #include "../../../CarpetX/CarpetX/src/task_manager.hxx"
 
+#include "hofv_ghost_sync.hxx"
+#include "hofv_options.hxx"
 #include "sync.hxx"
 
 #include <cassert>
@@ -162,6 +164,23 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
     static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
     ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
   }
+  if (keep_local_edge_E()) {
+    // The recovered fields that the edge electric field reads in the ghosts
+    // beyond a refinement boundary.
+    static const std::vector<int> recovered = {
+        CCTK_GroupIndex("HydroBaseX::rho"),
+        CCTK_GroupIndex("HydroBaseX::vel"),
+        CCTK_GroupIndex("HydroBaseX::eps"),
+        CCTK_GroupIndex("HydroBaseX::press"),
+        CCTK_GroupIndex("HydroBaseX::Bvec"),
+        CCTK_GroupIndex("HydroBaseX::temperature"),
+        CCTK_GroupIndex("HydroBaseX::entropy"),
+        CCTK_GroupIndex("HydroBaseX::Ye"),
+        CCTK_GroupIndex("AsterX::zvec"),
+        CCTK_GroupIndex("AsterX::svec"),
+        CCTK_GroupIndex("AsterX::Evec")};
+    HofvGhost::exchange_refinement_ghosts(recovered);
+  }
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an
@@ -202,6 +221,62 @@ static void FillGhostsFromNeighbours(const cGH *const cctkGH,
   synchronize();
 }
 
+bool fluxes_are_face_averages() {
+  DECLARE_CCTK_PARAMETERS;
+  return hofv_refinement() && restrict_fluxes && !use_subcycling &&
+         ghext->num_levels() > 1;
+}
+
+// Point fluxes F at face centres to face averages F + theta lap_perp(F)/24, with
+// the face theta of calc_FV_flux (0 where a cell next to the face is flagged).
+// Done on every level before the restriction: the mean of the four fine face
+// averages is the coarse face average, while the mean of four fine point values
+// misses the coarse point value by H^2/32 lap_perp(F), and a transverse
+// correction added after the restriction differs between the levels. Averages
+// of face-averaged fluxes: McCorquodale & Colella 2011.
+// The first `ncomp` components of each group are converted (all if ncomp < 0).
+// `groups` come in triples x, y, z.
+static void FluxesToFaceAverages(const std::vector<int> &groups,
+                                 const int ncomp) {
+  const int gi_flag = CCTK_GroupIndex("AsterX::LOflag");
+  for (int g = 0; g < int(groups.size()); ++g) {
+    const int d = g % 3;
+    // A named level type, not auto: nvcc refuses a device lambda inside a
+    // generic lambda.
+    using LevelData = GHExt::PatchData::LevelData;
+    active_levels->loop_serially([&](LevelData &leveldata) {
+      auto &mfab = *leveldata.groupdata.at(groups[g])->mfab.at(0);
+      const auto &flag = *leveldata.groupdata.at(gi_flag)->mfab.at(0);
+      const int nc = ncomp < 0 ? mfab.nComp() : ncomp;
+      amrex::MultiFab old(mfab.boxArray(), mfab.DistributionMap(), nc,
+                          mfab.nGrowVect());
+      amrex::MultiFab::Copy(old, mfab, 0, 0, nc, mfab.nGrowVect());
+      const auto e = amrex::IntVect::TheDimensionVector(d);
+      const auto a = amrex::IntVect::TheDimensionVector((d + 1) % 3);
+      const auto b = amrex::IntVect::TheDimensionVector((d + 2) % 3);
+      for (amrex::MFIter mfi(mfab); mfi.isValid(); ++mfi) {
+        const auto F = mfab.array(mfi);
+        const auto P = old.const_array(mfi);
+        const auto L = flag.const_array(mfi);
+        amrex::ParallelFor(
+            mfi.validbox(), nc,
+            [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
+              const amrex::IntVect I(i, j, k);
+              if (L(I) == 0 && L(I - e) == 0)
+                F(I, n) += (P(I + a, n) + P(I - a, n) + P(I + b, n) +
+                            P(I - b, n) - 4 * P(I, n)) /
+                           24;
+            });
+      }
+      synchronize(); // before `old` goes out of scope
+    });
+  }
+}
+
+bool keep_local_edge_E() {
+  return hofv_refinement() && ghext->num_levels() > 1;
+}
+
 extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -209,6 +284,10 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::flux_x"), CCTK_GroupIndex("AsterX::flux_y"),
       CCTK_GroupIndex("AsterX::flux_z")};
 
+  // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B
+  // fluxes after them are read by flux-CT only and are left as they are.
+  if (fluxes_are_face_averages())
+    FluxesToFaceAverages(restrict_groups, 7);
   RestrictFromAlignedChildren(cctkGH, restrict_groups);
   // The restriction only rewrites the coarse valid regions. At
   // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
@@ -223,6 +302,8 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
     static const std::vector<int> resistive_groups = {
         CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
         CCTK_GroupIndex("AsterX::Eflux_z")};
+    if (fluxes_are_face_averages())
+      FluxesToFaceAverages(resistive_groups, -1);
     RestrictFromAlignedChildren(cctkGH, resistive_groups);
     if (use_ho_fv || hydro_correction_order > 2)
       FillGhostsFromNeighbours(cctkGH, resistive_groups);
@@ -235,6 +316,10 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
           CCTK_GroupIndex("AsterX::PsiEflux_y"), CCTK_GroupIndex("AsterX::PsiEflux_z"),
           CCTK_GroupIndex("AsterX::Jflux_x"),    CCTK_GroupIndex("AsterX::Jflux_y"),
           CCTK_GroupIndex("AsterX::Jflux_z")};
+      // Not Jflux: built from cell averages (Q) or holding psi_E-hat.
+      if (fluxes_are_face_averages())
+        FluxesToFaceAverages(
+            {evolved_groups.begin(), evolved_groups.begin() + 6}, -1);
       RestrictFromAlignedChildren(cctkGH, evolved_groups);
       if (use_ho_fv || hydro_correction_order > 2)
         FillGhostsFromNeighbours(cctkGH, evolved_groups);
@@ -353,7 +438,12 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   // when any outer face has boundary = "none", do the same so SyncGroupsByDirI
   // neither poisons periodic faces nor leaves valid_outer false over the
   // longitudinal edge ghosts already computed by CalcEdgeEMF.
-  if (use_subcycling || uncovered) {
+  // With refinement the full sync would replace the fourth-order edge field that
+  // the EMF routine computed in coarse-fine ghosts by a first-order fill from
+  // the coarse level, which the line-average conversion in AsterX_RHS reads.
+  // Keep the local values, as under subcycling: each level computes its own
+  // edge field from its own fourth-order ghosts.
+  if (use_subcycling || uncovered || keep_local_edge_E()) {
     SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
     assert(active_levels);
     for (const int gi : groups) {

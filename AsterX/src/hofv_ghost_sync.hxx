@@ -3,8 +3,8 @@
 
 // gpu4 S-ghost: one owner per physical outer ghost point for the S1/S2 solves.
 //
-// S1 (hofv_ghost_faceB_pv) and S2 (hofv_ghost_conversion = "onesided") compute
-// the physical outer ghosts locally, choosing each stencil from the bounds of
+// S1 (point values of face B) and S2 (one-sided conversion) compute the
+// physical outer ghosts locally, choosing each stencil from the bounds of
 // the local array. Where a box seam meets a physical boundary, a physical ghost
 // point lies in the valid tangential range of one box and in the outermost
 // tangential ghost layer of its neighbour. The two boxes then use different
@@ -30,6 +30,15 @@ bool has_boundary_strip();
 // the owner's values (see above). Requires has_boundary_strip(). Call from a
 // global-mode scheduled function.
 void exchange_boundary_strip(const std::vector<int> &groups);
+
+// Refined levels: give each ghost beyond the edge of the level, where several
+// boxes hold it, one value: that of a box in which it is not in the outermost
+// layer. The recovery computes these ghosts in every box, and in the outermost
+// layer its metric falls back to second order (interp4_fits_v2c), so without
+// this the result depends on how the level is split into boxes. Ghosts that lie
+// in the outermost layer of every box keep the second-order value, which is the
+// same in all of them. `groups` are cell-centred. Call from a global routine.
+void exchange_refinement_ghosts(const std::vector<int> &groups);
 
 } // namespace HofvGhost
 } // namespace AsterX

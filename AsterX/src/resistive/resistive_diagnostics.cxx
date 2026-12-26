@@ -14,6 +14,7 @@
 
 #include <limits>
 
+#include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_ohm.hxx"
@@ -63,7 +64,7 @@ extern "C" void AsterX_Resistive_Diagnostics(CCTK_ARGUMENTS) {
                     *resistive_imex_stage == 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         if (copy) {
@@ -103,13 +104,12 @@ extern "C" void AsterX_Resistive_OutputProjection(CCTK_ARGUMENTS) {
   if (!copy_all)
     a[j_active] = 1;
   const CCTK_REAL dt = CCTK_DELTA_TIME;
-  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter),
-                      bool(resistive_stiffness_continuation)};
+  const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter)};
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
   const vec<GF3D2<const CCTK_REAL>, 5> gf_U =
       use_ho_fv ? vec<GF3D2<const CCTK_REAL>, 5>{dens_pv, tau_pv, momx_pv, momy_pv, momz_pv}
                 : vec<GF3D2<const CCTK_REAL>, 5>{dens, tau, momx, momy, momz};

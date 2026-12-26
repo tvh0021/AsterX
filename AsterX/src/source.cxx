@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "aster_utils.hxx"
+#include "hofv_options.hxx"
 #include "resistive/resistive_em.hxx"
 
 namespace AsterX {
@@ -22,7 +23,7 @@ namespace {
 // The former AsterX_TmunuSource loop, with the resistive lambda chosen by
 // if constexpr; the shared metric and velocity part is source_body.inc.
 // Forced inline so the body stays in AsterX_TmunuSource.
-// MIO: metric interpolation order to the cell centre (metric_interp_order; S3).
+// MIO: metric interpolation order to the cell centre (metric_order(); S3).
 template <bool resistive = false, int MIO = 2>
 CCTK_ATTRIBUTE_ALWAYS_INLINE inline void TmunuSource_impl(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_TmunuSource;
@@ -138,9 +139,8 @@ CCTK_ATTRIBUTE_ALWAYS_INLINE inline void TmunuSource_impl(CCTK_ARGUMENTS) {
 
 extern "C" void AsterX_TmunuSource(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
-  if (metric_interp_order == 4) // gpu4 E1 (S3)
-    use_resistive ? TmunuSource_impl<true, 4>(CCTK_PASS_CTOC)
-                  : TmunuSource_impl<false, 4>(CCTK_PASS_CTOC);
+  if (resistive_ho()) // gpu4 E1 (S3)
+    TmunuSource_impl<true, 4>(CCTK_PASS_CTOC);
   else
     use_resistive ? TmunuSource_impl<true>(CCTK_PASS_CTOC)
                   : TmunuSource_impl(CCTK_PASS_CTOC);
@@ -260,9 +260,9 @@ calc_geo_source(const cc_geom &G, const CCTK_REAL t00, const vec<CCTK_REAL, 3> &
 }
 } // namespace
 
-// FDORDER: local_spatial_order (S7, used only for MIO = 2). MIO: metric_interp_order
-// (S3, S7, S12). PW: hofv_source_quadrature = "pointwise" (S6).
-template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
+// FDORDER: local_spatial_order (S7, used only for PW = false). PW: fourth-order resistive
+// runs, the cell average of the pointwise source density (S6).
+template <int FDORDER, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SourceTerms;
   DECLARE_CCTK_PARAMETERS;
 
@@ -278,13 +278,13 @@ template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
 
   if constexpr (!PW) {
-  /* "product" (v1): cell average of T^{mu nu} times cell-centre metric factors.
-     2nd order on a curved metric even with MIO = 4 (DESIGN S6). */
+  /* Cell average of T^{mu nu} times cell-centre metric factors, 2nd order on a curved
+     metric (DESIGN S6). */
   /* Loop over the interior only: rhs_vector is WRITES(interior) */
   grid.loop_int_device<1, 1, 1>(
     grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const cc_geom G = geom_v2c<FDORDER, MIO>(alp, gf_beta, gf_g, gf_k, p);
+        const cc_geom G = geom_v2c<FDORDER, 2>(alp, gf_beta, gf_g, gf_k, p);
 
         /* Determinant of spatial metric */
         const CCTK_REAL detg = calc_det(G.g);
@@ -313,9 +313,9 @@ template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
 
       }); // end of loop over grid
   } else {
-    /* "pointwise" (gpu4 E1, S6), pass 2: the cell average s + laplace_3d(s)/24 of the
+    /* Pointwise quadrature (gpu4 E1, S6), pass 2: the cell average s + laplace_3d(s)/24 of the
        source density that AsterX_SourceDensity (pass 1) wrote into hofv_src_pv at every
-       cell, on the interior, with the same LOflag switch as "product". The passes are
+       cell, on the interior, with the LOflag switch of the branch above. The passes are
        separate scheduled functions because CarpetX calls a function once per CPU tile:
        inside one function, the Laplacian at a tile's last row would read the next
        tile's pass-1 values before they are written (gpu4 K029). */
@@ -336,12 +336,12 @@ template <int FDORDER, int MIO, bool PW> void SourceTerms(CCTK_ARGUMENTS) {
   }
 }
 
-// "pointwise" (gpu4 E1, S6), pass 1 (AsterX_SourceDensity): the source density
+// Pointwise quadrature (gpu4 E1, S6), pass 1 (AsterX_SourceDensity): the source density
 // alpha sqrt(gamma) s(T, g, dg, K) from point values of T^{mu nu} and of the metric, at
 // every cell, ghost layers included, so that the Laplacian of pass 2 (AsterX_SourceTerms)
 // has its neighbours; in the outermost ghost layer, which pass 2 never reads, the metric
-// operators fall back to 2nd order. FDORDER and MIO as for SourceTerms.
-template <int FDORDER, int MIO> void SourceDensity(CCTK_ARGUMENTS) {
+// operators fall back to 2nd order. Scheduled only in fourth-order resistive runs.
+extern "C" void AsterX_SourceDensity(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SourceDensity;
 
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
@@ -356,9 +356,7 @@ template <int FDORDER, int MIO> void SourceDensity(CCTK_ARGUMENTS) {
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const cc_geom G = (MIO == 4 || interp4_fits_v2c(alp, p))
-                              ? geom_v2c<FDORDER, MIO>(alp, gf_beta, gf_g, gf_k, p)
-                              : geom_v2c<2, 2>(alp, gf_beta, gf_g, gf_k, p);
+        const cc_geom G = geom_v2c<2, 4>(alp, gf_beta, gf_g, gf_k, p);
         const CCTK_REAL sqrt_detg = sqrt(calc_det(G.g));
         const vec<CCTK_REAL, 3> t0([&](int i) ARITH_INLINE { return gf_Tti(i)(p.I); });
         const vec<CCTK_REAL, 3> t0low(
@@ -373,57 +371,21 @@ template <int FDORDER, int MIO> void SourceDensity(CCTK_ARGUMENTS) {
       });
 }
 
-namespace {
-template <int FDORDER> void SourceTerms_dispatch(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-  const bool pw = CCTK_EQUALS(hofv_source_quadrature, "pointwise");
-  if (metric_interp_order == 4)
-    pw ? SourceTerms<FDORDER, 4, true>(CCTK_PASS_CTOC)
-       : SourceTerms<FDORDER, 4, false>(CCTK_PASS_CTOC);
-  else
-    pw ? SourceTerms<FDORDER, 2, true>(CCTK_PASS_CTOC)
-       : SourceTerms<FDORDER, 2, false>(CCTK_PASS_CTOC);
-}
-} // namespace
-
 extern "C" void AsterX_SourceTerms(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SourceTerms;
   DECLARE_CCTK_PARAMETERS;
 
+  if (resistive_ho()) {
+    SourceTerms<4, true>(CCTK_PASS_CTOC);
+    return;
+  }
   /* order of finite differencing */
   switch (local_spatial_order) {
   case 2:
-    SourceTerms_dispatch<2>(cctkGH);
+    SourceTerms<2, false>(CCTK_PASS_CTOC);
     break;
   case 4:
-    SourceTerms_dispatch<4>(cctkGH);
-    break;
-  default:
-    CCTK_VERROR("local_spatial_order must be set to 2 or 4.");
-  }
-}
-
-namespace {
-template <int FDORDER> void SourceDensity_dispatch(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-  if (metric_interp_order == 4)
-    SourceDensity<FDORDER, 4>(CCTK_PASS_CTOC);
-  else
-    SourceDensity<FDORDER, 2>(CCTK_PASS_CTOC);
-}
-} // namespace
-
-// gpu4 E1 (S6): scheduled only for hofv_source_quadrature = "pointwise".
-extern "C" void AsterX_SourceDensity(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_SourceDensity;
-  DECLARE_CCTK_PARAMETERS;
-
-  switch (local_spatial_order) {
-  case 2:
-    SourceDensity_dispatch<2>(cctkGH);
-    break;
-  case 4:
-    SourceDensity_dispatch<4>(cctkGH);
+    SourceTerms<4, false>(CCTK_PASS_CTOC);
     break;
   default:
     CCTK_VERROR("local_spatial_order must be set to 2 or 4.");

@@ -32,7 +32,6 @@
 #include "resistive_projection.hxx"
 #include "resistive_recon1d.hxx"
 #include "resistive_sources.hxx"
-#include "resistive_speed_switch.hxx"
 #include "resistive_types.hxx"
 
 namespace AsterX {
@@ -58,6 +57,14 @@ bool ext_bool(const char *name, const char *thorn) {
 }
 const char *ext_keyword(const char *name, const char *thorn) {
   return *static_cast<const char *const *>(ext_par_ptr(name, thorn));
+}
+
+// Second-order runs take the upwind-CT edge EMF with these reconstructions (schedule.ccl).
+bool upwind_ct_2nd() {
+  DECLARE_CCTK_PARAMETERS;
+  return !use_ho_fv && (CCTK_EQUALS(reconstruction_method, "Godunov") ||
+                        CCTK_EQUALS(reconstruction_method, "minmod") ||
+                        CCTK_EQUALS(reconstruction_method, "monocentral"));
 }
 
 // Startup value of use_deriv_shock_detector, for RESISTIVE-REFUSE-STEER-SHOCK.
@@ -140,13 +147,7 @@ void check_refusals(const bool startup) {
   if (loworder_flux)
     CCTK_VERROR("RESISTIVE-REFUSE-LOWORDER-FLUX: loworder_flux = yes");
   // The second-order edge EMF reconstructs on a 4x4 cell block (reconstruct_1d_2nd).
-  if (!use_ho_fv && resistive_upwind_ct_2nd) {
-    if (!CCTK_EQUALS(reconstruction_method, "Godunov") &&
-        !CCTK_EQUALS(reconstruction_method, "minmod") &&
-        !CCTK_EQUALS(reconstruction_method, "monocentral"))
-      CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON: resistive_upwind_ct_2nd = yes with "
-                  "reconstruction_method = \"%s\"; it needs Godunov, minmod or monocentral",
-                  reconstruction_method);
+  if (upwind_ct_2nd()) {
     const CCTK_INT gs = ext_int("ghost_size", "CarpetX");
     const CCTK_INT g =
         gs >= 0 ? gs
@@ -154,8 +155,8 @@ void check_refusals(const bool startup) {
                             ext_int("ghost_size_y", "CarpetX"),
                             ext_int("ghost_size_z", "CarpetX")});
     if (g < 2)
-      CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS: %d ghost zones; "
-                  "resistive_upwind_ct_2nd needs at least 2",
+      CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-GHOSTS: %d ghost zones; the upwind-CT "
+                  "edge EMF of second-order resistive runs needs at least 2",
                   int(g));
   }
   if (use_ho_fv && CCTK_EQUALS(reconstruction_method, "eppm"))
@@ -172,35 +173,6 @@ void check_refusals(const bool startup) {
       CCTK_VERROR("RESISTIVE-REFUSE-GHOSTS: %d ghost zones; use_ho_fv needs 3",
                   int(g));
   }
-  if (resistive_speed_switch_p <= 0)
-    CCTK_VERROR("RESISTIVE-REFUSE-SPEEDSWITCH p: resistive_speed_switch_p = "
-                "%.17g must be > 0",
-                double(resistive_speed_switch_p));
-  if (resistive_speed_switch_pi0 <= 0)
-    CCTK_VERROR("RESISTIVE-REFUSE-SPEEDSWITCH pi0: resistive_speed_switch_pi0 = "
-                "%.17g must be > 0",
-                double(resistive_speed_switch_pi0));
-  // The magnetization cap of the end-of-step repair.
-  const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
-  if (cap_on) {
-    if (use_ho_fv)
-      CCTK_VERROR("RESISTIVE-REFUSE-CAP-HOFV: resistive_sigma_max = %.17g, "
-                  "resistive_inv_beta_max = %.17g with use_ho_fv = yes (the HOFV carry "
-                  "of the repair is untested with the cap)",
-                  double(resistive_sigma_max), double(resistive_inv_beta_max));
-    // Both keywords schedule the repair kernel at the end of the step (schedule.ccl,
-    // AsterX_Resistive_EndOfStepRepair AT CCTK_EVOL); any other value is refused.
-    if (!CCTK_EQUALS(resistive_repair_mode, "final") &&
-        !CCTK_EQUALS(resistive_repair_mode, "all"))
-      CCTK_VERROR("RESISTIVE-REFUSE-CAP-REPAIR-MODE: resistive_repair_mode = \"%s\" does "
-                  "not run the repair at the end of the step; the cap needs it",
-                  resistive_repair_mode);
-  }
-  if (resistive_repair_tau_clamp && !CCTK_EQUALS(resistive_repair_mode, "final"))
-    CCTK_VERROR("RESISTIVE-REFUSE-TAU-CLAMP-MODE: resistive_repair_tau_clamp = yes with "
-                "resistive_repair_mode = \"%s\": a failed cell is reset after the last "
-                "stage, before the clamp runs; use \"final\"",
-                resistive_repair_mode);
   if (excise) {
     const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
     const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);
@@ -232,31 +204,19 @@ extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
                 evolution_eos);
 }
 
-// Checks of metric_interp_order and hofv_source_quadrature at non-default values,
-// whether or not use_resistive is set.
-extern "C" void AsterX_CheckGpu4Params(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-
-  // gpu4 E1/E2: metric_interp_order = 4 is implemented in the source terms (E1: S3 in
-  // source.cxx and source_body.inc, S7, S12 in rhs.cxx) and at the cell-centre, face and
-  // edge metric call sites of the HOFV path (E2: prim2con, con2prim, flux face metric and
-  // floors, rhs, computeBfromA, edge EMF, resistive cell_metric callers). The Lorenz-gauge
-  // metric (CalcFstag, ledger K006) and the initial-data check (AsterX_CheckPrims) stay
-  // 2nd order, so it is accepted with a warning.
-  if (metric_interp_order == 4)
-    CCTK_VWARN(CCTK_WARN_ALERT,
-               "RESISTIVE-WARN-METRIC-PARTIAL: metric_interp_order = 4 leaves two "
-               "metric interpolations at 2nd order: the Lorenz-gauge metric in "
-               "CalcFstag (ledger K006) and the initial-data check AsterX_CheckPrims. "
-               "It also drops to 2nd order where the 4-point 3-metric is not positive "
-               "definite, as next to a puncture");
-  // "pointwise" has two parts: S6 (gpu4 E1: the hydro source quadrature in source.cxx,
-  // pointwise source density then laplace_3d/24) and S19 (gpu4 D2: the HOFV evolved-charge
-  // GLM source in rhs.cxx). Both are HOFV cell-average corrections, so use_ho_fv is required.
-  if (!CCTK_EQUALS(hofv_source_quadrature, "product") && !use_ho_fv)
-    CCTK_VPARAMWARN("hofv_source_quadrature = \"%s\" requires use_ho_fv = yes "
-                    "(it is the HOFV cell-average quadrature of the source terms)",
-                    hofv_source_quadrature);
+// RESISTIVE-REFUSE-EMPTY-RANK, at CCTK_BASEGRID. Counts the boxes of all levels that exist, not
+// only the active ones. In a new run that is the coarsest level alone.
+extern "C" void AsterX_CheckResistiveRankBoxes(CCTK_ARGUMENTS) {
+  long long mine = 0, all = 0;
+  for (const auto &patchdata : CarpetX::ghext->patchdata)
+    for (const auto &leveldata : patchdata.leveldata) {
+      mine += leveldata.fab->local_size();
+      all += leveldata.fab->size();
+    }
+  if (mine == 0)
+    CCTK_VERROR("RESISTIVE-REFUSE-EMPTY-RANK: no grid box is allocated to MPI process %d "
+                "(processes: %d, grid boxes: %lld); use at most as many processes as there are boxes",
+                CCTK_MyProc(cctkGH), CCTK_nProcs(cctkGH), all);
 }
 
 extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
@@ -272,24 +232,31 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   if (CCTK_EQUALS(flux_type, "LxF"))
     CCTK_INFO("flux_type = \"LxF\" is ignored: resistive fluxes use the "
               "light-cone HLLE solver (a11)");
+  if (use_ho_fv)
+    CCTK_INFO("RESISTIVE-HOFV active: point values and one-sided conversions in the physical "
+              "ghosts, pointwise source quadrature, fourth-order metric interpolation. The "
+              "metric stays at 2nd order in the Lorenz gauge (CalcFstag) and in "
+              "AsterX_CheckPrims, and where the 4-point 3-metric is not positive definite, "
+              "as next to a puncture");
   if (use_ho_fv && local_spatial_order != 4)
     CCTK_VINFO("use_ho_fv with local_spatial_order = %d: resistive HOFV uses "
                "fourth-order shift derivatives",
                int(local_spatial_order));
-  if (resistive_upwind_ct_2nd) {
-    if (!use_ho_fv)
-      CCTK_VINFO("RESISTIVE-UPWIND-CT-2ND active recon=%s: every interior edge takes the "
-                 "upwind-CT EMF (Cheong eq. 85, second-order quarter states) in place of "
-                 "flux-CT",
-                 reconstruction_method);
-    else
-      CCTK_VWARN(CCTK_WARN_ALERT,
-                 "RESISTIVE-WARN-UPWIND-CT-2ND-INACTIVE: resistive_upwind_ct_2nd = yes has "
-                 "no effect with use_ho_fv = yes, which already takes the upwind-CT EMF");
-  }
-  if (resistive_repair_tau_clamp)
-    CCTK_INFO("RESISTIVE-TAU-CLAMP active: a dense cell that fails the end-of-step "
-              "admissibility test gets the smallest admissible tau before the reset");
+  if (upwind_ct_2nd())
+    CCTK_VINFO("RESISTIVE-UPWIND-CT-2ND active recon=%s: every interior edge takes the "
+               "upwind-CT EMF (Cheong eq. 85, second-order quarter states) in place of "
+               "flux-CT",
+               reconstruction_method);
+  else if (!use_ho_fv)
+    CCTK_VINFO("RESISTIVE-FLUX-CT recon=%s: every edge keeps the flux-CT EMF; the upwind-CT "
+               "EMF at second order needs Godunov, minmod or monocentral",
+               reconstruction_method);
+  if (!(resistive_sigma_max < 1e100) && !(resistive_inv_beta_max < 1e100))
+    CCTK_INFO("RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are off. A "
+              "run with a nearly empty, strongly magnetized region (black-hole accretion, jet, "
+              "magnetosphere) needs AsterX::resistive_sigma_max = 100 and "
+              "AsterX::resistive_inv_beta_max = 1000: see section \"Caps\" of "
+              "README-resistive.md");
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of

@@ -1,5 +1,5 @@
         // Metric at the cell centre: v1 2-vertex mean (MIO = 2) or the gpu4 E1 4th-order
-        // interpolation (MIO = 4, metric_interp_order; 2nd order in the outermost ghost layer).
+        // interpolation (MIO = 4; 2nd order in the outermost ghost layer).
         const metric_pt<CCTK_REAL> m_cc = calc_metric_v2c<MIO>(alp, gf_beta, gf_g, p);
         const CCTK_REAL alp_avg = m_cc.alp;
         const vec<CCTK_REAL, 3> beta_avg = m_cc.beta;

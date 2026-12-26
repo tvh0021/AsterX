@@ -19,7 +19,7 @@ namespace AsterX {
 namespace Resistive {
 
 // metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
-// ideal con2prim and prim2con). mio = metric_interp_order (gpu4 E2, S3): 4 interpolates the
+// ideal con2prim and prim2con). mio = metric_order() (gpu4 E2, S3): 4 interpolates the
 // ten components with the 4-point stencil (2nd order in the outermost ghost layer and
 // where the 3-metric is not positive definite); any other value is the v1 8-vertex mean.
 template <typename T>
@@ -93,7 +93,7 @@ cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {
 enum counter : int { cnt_flagged = 0, cnt_adjusted = 1, cnt_cap_hits = 2, n_counters = 3 };
 CCTK_INT *stage_counters();
 
-// Log line of resistive_repair_tau_clamp (resistive_tau_clamp.cxx), collective. cap_dT: the
+// Log line of the tau clamp (resistive_tau_clamp.cxx), collective. cap_dT: the
 // energy the magnetization cap added in the same end-of-step repair.
 void report_tau_clamp(int it, CCTK_REAL cap_dT);
 

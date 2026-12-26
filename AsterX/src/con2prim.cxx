@@ -5,6 +5,7 @@
 #include <cctk_Parameters.h>
 #include <cmath>
 
+#include "hofv_options.hxx"
 #include "c2p.hxx"
 #include "c2p_1DEntropy.hxx"
 #include "c2p_1DPalenzuela.hxx"
@@ -78,7 +79,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
 
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order; // gpu4 E2 (S3)
+  const int mio = metric_order(); // gpu4 E2 (S3)
 
   const auto c2p_impl = [=] CCTK_DEVICE(
                             const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -177,7 +178,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
     // ----------
 
     /* Lapse, shift and covariant metric at the cell centre. gpu4 E2 (S3):
-       metric_interp_order = 4 uses the 4-point vertex-to-centre interpolation;
+       mio = 4 uses the 4-point vertex-to-centre interpolation;
        the default (2) arm keeps the v1 expressions verbatim (bit identity). */
     /* Get lapse */
     const CCTK_REAL alp_avg =

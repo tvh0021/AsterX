@@ -1,7 +1,7 @@
-// resistive_repair_tau_clamp, off by default: the smallest rise of tau that makes the totals
+// Tau clamp: the smallest rise of tau that makes the totals
 // of a failed dense cell admissible, ahead of the end-of-step repair (resistive_repair.cxx).
 // AsterX_Resistive_TauClamp runs once per step, after ODESolvers and before
-// AsterX_Resistive_EndOfStepRepair, and is scheduled only when the option is set. It finds
+// AsterX_Resistive_EndOfStepRepair. It finds
 // the dense cells whose recovery the repair is about to fail (same tests, same seed) and
 // changes only their stored tau. The repair kernel itself is unchanged: it recovers such a
 // cell again from the new totals, writes its primitives and applies the magnetization cap as
@@ -21,6 +21,7 @@
 #include <cmath>
 #include <limits>
 
+#include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "setup_eos.hxx"
@@ -99,7 +100,7 @@ extern "C" void AsterX_Resistive_TauClamp(CCTK_ARGUMENTS) {
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_interp_order;
+  const int mio = metric_order();
   // Under HOFV the point values are changed, like the repair does, and
   // AsterX_Resistive_RepairApplyHO carries the change to the averages.
   const bool ho = use_ho_fv;
