@@ -222,7 +222,7 @@ extern "C" void AsterX_CheckResistiveRankBoxes(CCTK_ARGUMENTS) {
     }
   if (mine == 0)
     CCTK_VERROR("RESISTIVE-REFUSE-EMPTY-RANK: no grid box is allocated to MPI process %d "
-                "(%d processes, %lld boxes); use at most as many processes as there are boxes",
+                "(processes: %d, grid boxes: %lld); use at most as many processes as there are boxes",
                 CCTK_MyProc(cctkGH), CCTK_nProcs(cctkGH), all);
 }
 
