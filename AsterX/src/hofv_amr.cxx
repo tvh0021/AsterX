@@ -36,9 +36,10 @@ extern "C" int AsterX_SetHOFVProlongation() {
     set_fill(group, "ddf");
 
   // Point values: Lagrange interpolation of order 5, since a conservative
-  // operator would read them as averages. Precedent for point-value Lagrange
-  // fill: finite-difference AMR codes such as GRChombo (Clough et al. 2015);
-  // none found for a finite-volume scheme.
+  // operator would read them as averages. Precedent for a high-order fill that
+  // is not conservative: the finite-difference AMR code GRChombo interpolates
+  // at fourth order from the coarser level (Radia et al. 2022,
+  // arXiv:2112.10567, sec. 2.2.2). None found for a finite-volume scheme.
   for (const char *const group :
        {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::Qcons_pv",
         "AsterX::psi_E_pv", "AsterX::dEvec_imp_tmp", "AsterX::dB"})

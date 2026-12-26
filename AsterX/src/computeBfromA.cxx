@@ -102,9 +102,11 @@ namespace {
 // both neighbours, and every box gets that value; the one-sided difference
 // 2 f0 - 5 f1 + 4 f2 - f3 remains only where no box can apply the centred one.
 // Without this a coarse-fine ghost would keep its face average, which differs
-// from the point value by h^2 lap(B)/24. No published rule was found for a
-// staggered field or for this choice of stencil; it follows the one owner per
-// physical ghost of hofv_ghost_sync.cxx.
+// from the point value by h^2 lap(B)/24. The conversion itself is Eq. (21) of
+// Berta et al., arXiv:2310.11831. Two things are ours, with no published rule
+// found: the one-sided difference in ghosts, and the preference for a centred
+// one from another box. The second follows the one owner per physical ghost of
+// hofv_ghost_sync.cxx.
 void refined_stag_point_values() {
   // A named level type, not auto: nvcc refuses a device lambda inside a
   // generic lambda.
