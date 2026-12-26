@@ -173,13 +173,6 @@ void check_refusals(const bool startup) {
       CCTK_VERROR("RESISTIVE-REFUSE-GHOSTS: %d ghost zones; use_ho_fv needs 3",
                   int(g));
   }
-  // The magnetization cap of the end-of-step repair.
-  const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
-  if (cap_on && use_ho_fv)
-    CCTK_VERROR("RESISTIVE-REFUSE-CAP-HOFV: resistive_sigma_max = %.17g, "
-                "resistive_inv_beta_max = %.17g with use_ho_fv = yes (the HOFV carry "
-                "of the repair is untested with the cap)",
-                double(resistive_sigma_max), double(resistive_inv_beta_max));
   if (excise) {
     const CCTK_REAL wlim_bh = std::sqrt(CCTK_REAL(1) + vwlim_BH * vwlim_BH);
     const CCTK_REAL vlim_bh = vwlim_BH > 0 ? vwlim_BH / wlim_bh : CCTK_REAL(0);
@@ -258,19 +251,12 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_VINFO("RESISTIVE-FLUX-CT recon=%s: every edge keeps the flux-CT EMF; the upwind-CT "
                "EMF at second order needs Godunov, minmod or monocentral",
                reconstruction_method);
-  // The refusal is named without its RESISTIVE- prefix: a log with that tag means a refused run.
   if (!(resistive_sigma_max < 1e100) && !(resistive_inv_beta_max < 1e100))
-    CCTK_INFO(use_ho_fv
-                  ? "RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are "
-                    "off, and this release refuses them in a fourth-order run (use_ho_fv = yes; "
-                    "refusal REFUSE-CAP-HOFV). A run with a nearly empty, strongly magnetized "
-                    "region (black-hole accretion, jet, magnetosphere) needs them, so run it at "
-                    "second order: see section \"Caps\" of README-resistive.md"
-                  : "RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are "
-                    "off. A run with a nearly empty, strongly magnetized region (black-hole "
-                    "accretion, jet, magnetosphere) needs AsterX::resistive_sigma_max = 100 and "
-                    "AsterX::resistive_inv_beta_max = 1000: see section \"Caps\" of "
-                    "README-resistive.md");
+    CCTK_INFO("RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are off. A "
+              "run with a nearly empty, strongly magnetized region (black-hole accretion, jet, "
+              "magnetosphere) needs AsterX::resistive_sigma_max = 100 and "
+              "AsterX::resistive_inv_beta_max = 1000: see section \"Caps\" of "
+              "README-resistive.md");
 }
 
 // Re-asserts the steerable refusals and refuses a mid-run flip of

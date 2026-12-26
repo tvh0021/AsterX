@@ -1,7 +1,8 @@
 // End-of-step, regrid and restrict repair (PostGridRepair, and
 // the EndOfStepRepair group, whose kernel is RepairCells). The atmosphere reset keeps E and B; a fail streak is counted;
 // the repair has five steps with no recovery after the reset; counters and a repair log are kept.
-// Second order only; the HOFV dependent writes are added elsewhere. One group (kernel, report, outer BC,
+// Under use_ho_fv the kernel acts on the point values and RepairApplyHO carries the change to the
+// averages. One group (kernel, report, outer BC,
 // Tmunu refresh) is scheduled at the end of step ("final"), regrid and restrict; SetRepairMode,
 // scheduled directly in each bin ahead of the group, records which one runs (a routine inside a
 // group only sees the group name as its "where").
@@ -386,6 +387,10 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
 
 // (e13) under HOFV: cons += A_d(p_new - p_old) for D, S, tau, DYe, with p_old kept in the
 // _rhs groups by AsterX_Resistive_RepairSnapshot, and DEnt = A_d(DEnt_pv) on every cell.
+// The magnetization cap uses the same carry: the kernel caps the point values, and the averages
+// follow by A_d(p_new - p_old). RESISTIVE-CAP logs the sum of the point-value changes. On a
+// periodic level without flagged cells (theta_c) that is the change of the averages; next to
+// flagged cells, the edge of the domain and a refinement edge the two differ by the Laplacian term.
 extern "C" void AsterX_Resistive_RepairApplyHO(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairApplyHO;
   DECLARE_CCTK_PARAMETERS;
