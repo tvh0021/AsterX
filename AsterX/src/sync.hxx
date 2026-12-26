@@ -31,6 +31,11 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
+// True if the edge electric field that AsterX computes in coarse-fine ghosts is
+// kept (hofv_refinement() with more than one level), instead of being filled by
+// the driver.
+bool keep_local_edge_E();
+
 } // namespace AsterX
 
 #endif // #ifndef ASTERX_SYNC_HXX

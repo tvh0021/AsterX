@@ -7,6 +7,7 @@
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 #include "../../../CarpetX/CarpetX/src/task_manager.hxx"
 
+#include "hofv_options.hxx"
 #include "sync.hxx"
 
 #include <cassert>
@@ -202,6 +203,10 @@ static void FillGhostsFromNeighbours(const cGH *const cctkGH,
   synchronize();
 }
 
+bool keep_local_edge_E() {
+  return hofv_refinement() && ghext->num_levels() > 1;
+}
+
 extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -353,7 +358,12 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   // when any outer face has boundary = "none", do the same so SyncGroupsByDirI
   // neither poisons periodic faces nor leaves valid_outer false over the
   // longitudinal edge ghosts already computed by CalcEdgeEMF.
-  if (use_subcycling || uncovered) {
+  // With refinement the full sync would replace the fourth-order edge field that
+  // the EMF routine computed in coarse-fine ghosts by a first-order fill from
+  // the coarse level, which the line-average conversion in AsterX_RHS reads.
+  // Keep the local values, as under subcycling: each level computes its own
+  // edge field from its own fourth-order ghosts.
+  if (use_subcycling || uncovered || keep_local_edge_E()) {
     SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
     assert(active_levels);
     for (const int gi : groups) {
