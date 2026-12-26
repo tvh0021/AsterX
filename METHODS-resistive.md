@@ -1,6 +1,6 @@
 # How resistive mode solves and repairs a cell
 
-This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes the next version (proposed for v1.2.2). The text follows the code in `AsterX/src/resistive/`; each section names the file.
+This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 1.2.2. The text follows the code in `AsterX/src/resistive/`; each section names the file.
 
 Contents:
 
@@ -130,7 +130,7 @@ The conversion back reads only the neighbours across the faces of a cell, so the
 
 The test for this is a charged vortex at rest, which is an exact solution, on 32 x 32 cells, with the exact values written into the ghost cells by a routine. The routine also writes the ghosts of the periodic z faces, and it has to: once one outer face has neither a symmetry nor a CarpetX boundary condition, a CarpetX sync leaves the ghosts of all outer faces invalid, the periodic ones included. A repeat in which the z ghosts of E kept their periodic values gave the same errors with the fixed code. The table gives the largest change of E in the corner cells, which should be zero up to the error of the scheme:
 
-| Integrator | sigma times time step | v1.2.1 | Next version |
+| Integrator | sigma times time step | v1.2.1 | v1.2.2 |
 |---|---|---|---|
 | `ARK436L2SA` | 94 | stopped in step 10 | not run |
 | `ARK436L2SA` | 312 | stopped in step 7 | not run |
@@ -163,7 +163,7 @@ The repair changes the conserved mass, momentum and energy. It breaks exact cons
 
 ## 7. The tau clamp
 
-File: `resistive_tau_clamp.cxx`. It is new in 1.2.1 as an option and is always on in the next version.
+File: `resistive_tau_clamp.cxx`. It is new in 1.2.1 as an option and is always on from 1.2.2 on.
 
 **Which cells.** A cell with D above the atmosphere cut, not excised, whose last recovery failed, or met the atmosphere floor, or whose implicit solve was flagged during the step. The recovery is run again from the saved state. If it does not fail, the cell is left alone.
 
@@ -224,7 +224,9 @@ b^2 is the ideal-MHD expression. After the raise, the velocity along B is reduce
 
 **Why they are not on by default.** A run that does not need them would get mass and heat added without asking. In a standard magnetized blast wave the surrounding gas has b^2/rho = 100 from the start. With both caps built in, they acted on every step of that test, and the density changed by more than 1% in 10% of the cells, by a factor of 3.5 in the worst one.
 
-A run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. With `AsterX::use_ho_fv = yes` the caps are refused (`RESISTIVE-REFUSE-CAP-HOFV`), and the message says so. A flow that needs the caps therefore has to run at second order in this release.
+**At fourth order.** With `AsterX::use_ho_fv = yes` a cell has two sets of conserved values, the average over the cell and the value at its centre. The recovery and the caps work with the value at the centre. `AsterX_Resistive_RepairApplyHO` then adds to the average the change d of the centre value plus a 24th of the sum of the three second differences of d (without that term in cells at low order), so the next step starts from averages that hold the capped state. This is the scheme's own conversion from point values to averages, applied to the change. We found no published rule for carrying a cap from point values to averages. In our tests the change of the averages agrees with this formula to 4e-16: on one level in the suite's test `C-repair`, and on two levels around an excised hole in every cell that is not covered by a finer level, counting the change in ghost cells beyond a level edge as the code fills it, by interpolation from the coarser level.
+
+A run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start.
 
 Evidence: log lines `RESISTIVE-CAP` and `RESISTIVE-FAIL-STREAK`; project test records (not public), jobs 156222, 156285 and 156432 and the blast-wave runs.
 
@@ -243,7 +245,7 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 | `RESISTIVE-TAU-CLAMP-CELL` | steps that clamp | one of the clamped cells: position, `D`, `q_before` (U_f minus sqrt(D^2 + S_f^2) before the clamp) and `dtau` |
 | `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S |
 | `RESISTIVE-CAP`, `RESISTIVE-CAP-REGRID`, `RESISTIVE-CAP-RESTRICT` | with a cap on: every step; after a regrid or restriction only if a cell was capped | `n_cap`, `dD`, `dT`, `dS` for recovered cells. The same with `_reset` for cells that took the capped drift state in place of the atmosphere at rest; there the amounts are the difference between these two states |
-| `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off. At fourth order it adds that this release refuses them there |
+| `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off |
 | `RESISTIVE-FAIL-STREAK` | stops the run | section 10 |
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
@@ -274,6 +276,7 @@ The log does not show how much too large a total is. In run 154358 (8 levels) th
 | Repair only at the end of the step | none found; published codes recover after every substep | Dionysopoulou et al. 2013; Radice et al. 2014 (arXiv:1312.5004) |
 | b^2/rho at most 100 | established, also for a resistive run | Ripperda et al. 2020 (arXiv:2003.04330); Athena++ in Porth et al. 2019 (arXiv:1904.04923), Sec. IV.1.1 |
 | b^2/(2p) at most 1000 | established for ideal codes; the one resistive run used 10 | Athena++ in Porth et al. 2019, Sec. IV.1.1, which states beta > 1e-3 (beta = 2p/b^2); H-AMR, iharm3D and KORAL in the same paper limit b^2/u, which we convert to 1125, 3750 and 1.5e5; Ripperda et al. 2020 |
+| Carrying a cap from point values to cell averages (fourth order) | none found | |
 | Stop after 8 failures in a row | none found | |
 
 "None found" means that a search of the resistive relativistic MHD papers above and of the web did not find it. It does not prove that nobody has done it.

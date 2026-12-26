@@ -2,11 +2,13 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
-## Unreleased (proposed for v1.2.2)
+## 1.2.2 (tag `resistive/v1.2.2`), 2026-12-26
 
-Changes since 1.2.1: 17 AsterX parameters are removed and none is added, two faults are fixed, one in the fourth-order implicit step and one in the count that stops a run after repeated failures, and one start-up message and one refusal are new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
+Changes since 1.2.1: 17 AsterX parameters are removed and none is added, the magnetization caps work with the fourth-order option, two faults are fixed, one in the fourth-order implicit step and one in the count that stops a run after repeated failures, and one start-up message and one refusal are new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.
 
-Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`; for an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
+Pins: AsterX at the tag, CarpetX `684efae3d` (one commit after `f869a64ce` of 1.2.0) and SpacetimeX `6295b052`, the commit of 1.2.0, which carries this tag too. The tests ran on the code of AsterX `5a9ef239`; the tag differs from it only in release text.
+
+Search your parameter files for the names in the table and delete those lines, or write what the last column says. A parameter file that still sets a removed parameter stops in Cactus at start. The resistive lines that a run needs are `AsterX::use_resistive = yes`, an IMEX integrator such as `ODESolvers::method = "IMEX32L"`, and `AsterX::conductivity_sigma`. A second-order run with Godunov (the default), minmod or monocentral reconstruction also needs `CarpetX::ghost_size = 2` or more. For an accretion flow, also set `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`, the pair that Athena++ uses (README-resistive.md, section "Upgrading from 1.2.1").
 
 ### Removed parameters
 
@@ -32,6 +34,22 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 | `hofv_source_quadrature` | `"product"` | Resistive HOFV runs always use the pointwise quadrature. Ideal runs use the product form | Delete the line |
 | `metric_interp_order` | `2` | Resistive HOFV runs interpolate the metric at fourth order, all other runs at second order | Delete the line. An ideal run or a second-order run that set `4` has no replacement and goes back to second order |
 
+### Caps at fourth order
+
+- **The magnetization caps work with `AsterX::use_ho_fv = yes`.** 1.2.1 refused a run that set `AsterX::resistive_sigma_max` or `AsterX::resistive_inv_beta_max` at fourth order (`RESISTIVE-REFUSE-CAP-HOFV`). The refusal is gone and nothing replaces it. The caps change the point values at the end of the step, and the repair carries each change over to the cell averages, as it already did for resets and the tau clamp: an average changes by the change d of the centre value plus a 24th of the sum of the three second differences of d (without that term in cells at low order). In our tests the change of the averages agrees with this formula to 4e-16: on one level in the suite's test `C-repair`, and on two levels around an excised hole in every cell that is not covered by a finer level, counting the change in ghost cells beyond a level edge as the code fills it, by interpolation from the coarser level.
+- **Fourth-order resistive runs exchange data between levels at higher order.** A flow that needs the caps usually needs mesh refinement too, and at refinement boundaries 1.2.1 fell to about second order. In 1.2.2 the largest error falls at order 3.1 to 4.6 from 64 to 128 cells, depending on the field (test below). The starting magnetic field is what still limits it (KNOWN-LIMITATIONS-resistive.md, section 6). With `AsterX::use_resistive = yes`, `AsterX::use_ho_fv = yes` and more than one level:
+  - Fine ghost cells are filled by conservative interpolation of order 5 for cell averages and by Lagrange interpolation of order 5 for point values. Neither has a limiter. For these groups the code sets the operators itself, so `CarpetX::prolongation_type` and `CarpetX::prolongation_order` do not act on them.
+  - Coarse point values are no longer replaced by the mean of the fine ones, which is an average and not a point value. The same now holds for the electric field set at the start (`AsterX::Evec`). No row of the acceptance suite exercises that part. The evidence is the smooth wave on two levels described below, run with 32, 64 and 128 cells on a Mac and on a GPU cluster (project test records, not public).
+  - The magnetic field in the fine ghost faces is converted to point values, and the edge electric field that the fine level computes there is kept.
+  - The levels exchange face averages of the fluxes, so mass, momentum and energy that leave one level arrive in the other.
+  - The fields do not depend on how a level is divided into boxes. Printed sums and norms still can, in their last digits, because they are added up box by box. The metric interpolation is of order 4 except in the outermost ghost layer of a box, where it is of order 2. A ghost cell beyond the edge of a finer level can be outermost in one box and not in its neighbour, and the two boxes then recovered different states there. Now all boxes take the state of a box in which the cell is not outermost. This does not raise the order in ghost cells that are outermost in every box. In our tests, runs with the finer level in 1, 2, 8, 16, 32 and 64 boxes, and on one and two processes, give the same fields bit for bit. They were made on CPUs with two levels that do not move. One test is a periodic wave with 1 and 16 boxes for 32 steps. The others are magnetized gas around a hole without spin, with an excised region inside the hole and both caps on, for 5 steps or fewer. There the outer faces were `neumann` or linearly extrapolated, and the finer level lay inside the domain, at one outer face, at two, or in a corner. On a GPU cluster, runs of the hole with 1 and 8 boxes, and on one and four GPUs, give the same fields bit for bit too, for 5 steps with the finer level inside the domain. Not tested: more than two levels, levels that move, a finer level that spans a whole axis between two non-periodic faces, and other outer boundary conditions. In 1.2.1 the dependence appeared only with `AsterX::metric_interp_order = 4`, the order that 1.2.2 always uses in these runs.
+  Test: a smooth periodic wave with E and B crossing the edges of a finer level, 32, 64 and 128 cells across the coarse level. From 32 to 64 cells, the error at the end of the run against the exact solution falls at order 4.4 to 4.9 in the mean of every field that is not zero (density, pressure, x- and y-velocity, Bz, Ex and Ey; 4.0 to 4.8 next to the level edges; 4.8 to 5.0 on one level) and at order 3.6 to 4.9 in its largest value. From 64 to 128 cells the orders are 4.3 to 4.8 in the mean, 3.4 to 5.0 next to the level edges and 3.1 to 4.6 in the largest value (4.8 to 5.0 on one level), so next to the edges the error of most fields falls more slowly than at order 4. From the first output to the end of the run, mass and energy change by at most 4e-16 of their totals.
+- Not affected, and unchanged bit for bit in our comparison runs: second-order runs with and without the caps, fourth-order runs on one level, and ideal runs. Ideal runs with `use_ho_fv = yes` and mesh refinement keep the behaviour of 1.2.1 at refinement boundaries.
+
+### CarpetX
+
+- With `CarpetX::restrict_during_sync = yes`, the CarpetX default, a sync also replaced covered coarse cells by the mean of the fine ones in groups that carry the tag `restrict="no"`. A sync now leaves those groups alone. Fourth-order resistive runs with mesh refinement rely on this. In all other AsterX runs only one synced group carries the tag, `AsterX::IG`, and our comparison runs did not change. If a thorn of your own syncs a group with `restrict="no"`, its covered coarse cells now keep their own values.
+
 ### Fixed
 
 - **Fourth-order runs next to ghost cells that a scheduled routine fills.** With `AsterX::use_ho_fv = yes`, the implicit step solves for point values of E and turns the change back into cell averages. At an outer face with neither a symmetry nor a CarpetX boundary condition, 1.2.0 and 1.2.1 extrapolated that change into the ghost cells. A part of an error of E in the last cell then stayed behind at each stage: about 0.15 of it next to one such face, and 0.3 to 0.4 where two such faces meet. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about conductivity times time step in the next step, so the error grew from step to step and the run stopped. In our test, a charged vortex on 32 x 32 cells, that happened after 3 to 9 steps with `ARK436L2SA` at a product of 94 to 3e3, and after 5 to 11 steps with `IMEX42L` at 312 to 3e3. The code now solves the same stage in the first ghost layer of such a face.
@@ -44,7 +62,7 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 
 ### New start-up message
 
-- A resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. At second order the message names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000`. With `AsterX::use_ho_fv = yes` it says that this release refuses the caps at fourth order, so a flow that needs them has to run at second order. It names that refusal `REFUSE-CAP-HOFV`; a run that is refused for setting a cap prints the full tag, `RESISTIVE-REFUSE-CAP-HOFV`. Both messages point to the section "Caps" of README-resistive.md, which says which runs need them. They are messages only; results do not change.
+- A resistive run with both caps off prints `RESISTIVE-NOTE-CAPS-OFF` once at the start. The message names `AsterX::resistive_sigma_max = 100` and `AsterX::resistive_inv_beta_max = 1000` and points to the section "Caps" of README-resistive.md, which says which runs need them. It is a message only; results do not change.
 
 ### New refusal
 
@@ -52,7 +70,12 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 
 ### Deprecated
 
-- `AsterX::resistive_charge_mode = "evolved"` is deprecated and is planned for removal in 1.3, together with its damping constant `AsterX::resistive_glm_kappa`. The code of this mode is unchanged from 1.2.1 and a parameter file that sets it runs as before. Use the default, `"derived"`, in new parameter files. In our comparison runs of an accreting spinning black hole (conductivity 1e3 and 1e2, 256 cells per level, to 100 M) the electric field, the charge and the horizon rates of the two modes agreed within the limits set before the runs.
+- `AsterX::resistive_charge_mode = "evolved"` is deprecated and is planned for removal in 1.3, together with its damping constant `AsterX::resistive_glm_kappa`. The mode still works, but the results of a run that uses it can differ from 1.2.1:
+  - At second order with Godunov, minmod or monocentral reconstruction it now takes upwind constrained transport, and the tau clamp is always on, as in the default mode ("What changes for a run on the old defaults" below).
+  - At fourth order it takes the fourth-order forms that every resistive HOFV run now uses. For this mode they include one more, a correction of the metric source of `psi_E` in the equation for E, which 1.2.1 applied only with `hofv_source_quadrature = "pointwise"`.
+  - The trigger that switched the charge flux to low order at a jump in E is gone (`resistive_charge_ejump_trigger`, off by default).
+
+  Use the default, `"derived"`, in new parameter files. In our comparison runs of an accreting spinning black hole (conductivity 1e3 and 1e2, 256 cells per level, to 100 M) the electric field, the charge and the horizon rates of the two modes agreed within the limits set before the runs.
 
 ### What changes for a run on the old defaults
 
@@ -61,6 +84,12 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
 - A resistive HOFV run uses point values of face B and one-sided conversions in the physical outer ghost zones, pointwise sources and fourth-order metric interpolation. Start-up prints `RESISTIVE-HOFV active`. The metric in the Lorenz gauge and in the initial-data check stays at second order. Runs with `use_ho_fv = no` are not touched: they keep the second-order metric interpolation and the product form of the sources, the defaults of 1.2.1.
 
 The other removals do not change the results of a run on the old defaults. Ideal runs on the old defaults do not change.
+
+### Tests
+
+- All 49 active tests of the suite were run: 27 on a Mac and 29 on a GPU cluster build, seven of them on both. 48 pass. The other one, `G4-S-ghost`, meets its limits on the GPU build but fails there for the same reason as in 1.2.0: its comparison of one and eight ranks was not run.
+- One test is new, `G4-S-ghost-stiff`, for the fault of the fourth-order implicit step; 1.2.1 fails it. The Schwarzschild excision test gained two runs for the failing cells under a finer level; 1.2.1 fails both. That test and the repair test gained one run each for the caps at fourth order; 1.2.1 refuses both. The test of the speed switch is archived with the switch.
+- Not tested: the change for covered cells on several GPUs or in a long run, and the recommended caps of 100 and 1000 beyond 50 M.
 
 ## 1.2.1 (tag `resistive/v1.2.1`), 2026-12-25
 
