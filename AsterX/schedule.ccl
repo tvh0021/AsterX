@@ -89,7 +89,7 @@ if (use_resistive)
   } "Refuse a non-IdealGas evolution EOS before EOSX opens a table"
 
   # CarpetX runs BASEGRID after it builds the grid, before any initial data: in a new run, in both
-  # recovery modes, and after each regrid that changes a level.
+  # recovery modes, and after each regrid that makes or remakes a level (not one that only removes it).
   SCHEDULE AsterX_CheckResistiveRankBoxes AT CCTK_BASEGRID
   {
     LANG: C
