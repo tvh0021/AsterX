@@ -5,6 +5,7 @@
 #include <cctk_Parameters.h>
 
 #include <array>
+#include <string>
 
 #include "hofv_options.hxx"
 #include "aster_utils.hxx"
@@ -88,6 +89,109 @@ faceB_pv_outermost(const GF3D2<const CCTK_REAL> &gf,
     return false;
   result = gf_fa(p.I) - gf_am(p.I) * one_over_24 * lap;
   return true;
+}
+} // namespace
+
+namespace {
+// Refined levels (hofv_refinement()): point values of the staggered field on the whole
+// level, replacing what ComputeStaggeredPointValB left in each local array. A
+// coarse-fine ghost that no box owns lies in the outermost layer of one box and
+// inside the array of its neighbour, so a choice of stencil from the local
+// bounds depends on the box layout. Here each transverse second difference of
+// the previous iterate is taken centred wherever some box of the level holds
+// both neighbours, and every box gets that value; the one-sided difference
+// 2 f0 - 5 f1 + 4 f2 - f3 remains only where no box can apply the centred one.
+// Without this a coarse-fine ghost would keep its face average, which differs
+// from the point value by h^2 lap(B)/24. No published rule was found for a
+// staggered field or for this choice of stencil; it follows the one owner per
+// physical ghost of hofv_ghost_sync.cxx.
+void refined_stag_point_values() {
+  // A named level type, not auto: nvcc refuses a device lambda inside a
+  // generic lambda.
+  using LevelData = CarpetX::GHExt::PatchData::LevelData;
+  static const char *const comps[dim] = {"x", "y", "z"};
+  for (int dir = 0; dir < dim; ++dir) {
+    const std::string c = comps[dir];
+    const int gi_pv = CCTK_GroupIndex(("AsterX::dB" + c + "_stag").c_str());
+    const int gi_fa = CCTK_GroupIndex(("AsterX::dB" + c + "_stag_fa").c_str());
+    const int gi_a = CCTK_GroupIndex(("AsterX::a_" + c + "face").c_str());
+    // the previous iterate, set by AsterX_SetdBstagnMinus1
+    const int prev = CCTK_VarIndex(("AsterX::amax_" + c + "face").c_str()) -
+                     CCTK_FirstVarIndexI(gi_a);
+    CarpetX::active_levels->loop_serially([&](LevelData &leveldata) {
+      if (leveldata.level == 0)
+        return;
+      amrex::MultiFab &pv = *leveldata.groupdata.at(gi_pv)->mfab.at(0);
+      const amrex::MultiFab &fa = *leveldata.groupdata.at(gi_fa)->mfab.at(0);
+      const amrex::MultiFab &a = *leveldata.groupdata.at(gi_a)->mfab.at(0);
+      const amrex::Periodicity period = CarpetX::ghext->patchdata
+                                            .at(leveldata.patch)
+                                            .amrcore->Geom(leveldata.level)
+                                            .periodicity();
+      const amrex::IntVect ng = pv.nGrowVect();
+
+      // sum of the two transverse second differences
+      amrex::MultiFab lap(pv.boxArray(), pv.DistributionMap(), 1, ng);
+      lap.setVal(0);
+      for (int d = 0; d < dim; ++d) {
+        if (d == dir)
+          continue;
+        amrex::MultiFab d2(pv.boxArray(), pv.DistributionMap(), 1, ng);
+        const amrex::IntVect e = amrex::IntVect::TheDimensionVector(d);
+        for (amrex::MFIter mfi(d2); mfi.isValid(); ++mfi) {
+          const amrex::Box box = mfi.fabbox();
+          const int lo = box.smallEnd(d), hi = box.bigEnd(d);
+          const auto f = a.const_array(mfi);
+          const auto out = d2.array(mfi);
+          amrex::ParallelFor(
+              box, [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+                const amrex::IntVect I(i, j, k);
+                if (I[d] == lo || I[d] == hi) {
+                  const amrex::IntVect s = I[d] == lo ? e : -e;
+                  out(I) = 2 * f(I, prev) - 5 * f(I + s, prev) +
+                           4 * f(I + s + s, prev) - f(I + s + s + s, prev);
+                } else {
+                  out(I) =
+                      f(I - e, prev) - 2 * f(I, prev) + f(I + e, prev);
+                }
+              });
+        }
+        CarpetX::synchronize();
+
+        // The boxes of the centred values: all ghosts but the outermost layer
+        // in d. Where several hold a point, they hold the same value.
+        amrex::IntVect grow = ng;
+        grow[d] -= 1;
+        amrex::BoxList boxes(pv.ixType());
+        for (int n = 0; n < pv.boxArray().size(); ++n)
+          boxes.push_back(amrex::grow(pv.boxArray()[n], grow));
+        amrex::MultiFab centred(amrex::BoxArray(std::move(boxes)),
+                                pv.DistributionMap(), 1, 0);
+        for (amrex::MFIter mfi(centred); mfi.isValid(); ++mfi) {
+          const auto src = d2.const_array(mfi.index());
+          const auto dst = centred.array(mfi);
+          amrex::ParallelFor(
+              mfi.validbox(), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+                dst(i, j, k) = src(i, j, k);
+              });
+        }
+        CarpetX::synchronize();
+        d2.ParallelCopy(centred, 0, 0, 1, amrex::IntVect(0), ng, period);
+        amrex::MultiFab::Add(lap, d2, 0, 0, 1, ng);
+      }
+
+      for (amrex::MFIter mfi(pv); mfi.isValid(); ++mfi) {
+        const auto out = pv.array(mfi);
+        const auto avg = fa.const_array(mfi);
+        const auto l = lap.const_array(mfi);
+        amrex::ParallelFor(
+            mfi.fabbox(), [=] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+              out(i, j, k) = avg(i, j, k) - l(i, j, k) / 24;
+            });
+      }
+      CarpetX::synchronize();
+    });
+  }
 }
 } // namespace
 
@@ -461,6 +565,9 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   *dBstag_pv_iter -= 1;
+
+  if (hofv_refinement())
+    refined_stag_point_values();
 
   static const std::vector<int> groups = {
       CCTK_GroupIndex("AsterX::dBx_stag"),
