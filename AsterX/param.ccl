@@ -11,7 +11,7 @@ CCTK_REAL lorenz_damp_fac "Damping factor used in the Lorenz Gauge (see Farris e
  0:* :: "should be positive"
 } 0.0
 
-BOOLEAN use_uct "Shall we use the Upwind-CT method to compute the electric field (instead of the fluxCT approach)?" STEERABLE=always
+BOOLEAN use_uct "Ideal runs: shall we use the Upwind-CT method to compute the electric field (instead of the fluxCT approach)? Resistive runs ignore this setting: use_ho_fv and ReconX::reconstruction_method decide" STEERABLE=always
 {
 } "no"
 
