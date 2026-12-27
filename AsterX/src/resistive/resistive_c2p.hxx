@@ -285,9 +285,15 @@ capped_reset_state(const EOS &eos, const metric3 &m, const vec<CCTK_REAL, 3> &Ep
   const CCTK_REAL B2 = dot3(m, B, B);
   vec<CCTK_REAL, 3> v = cross_up(m, Ephys, B) / B2;
   const CCTK_REAL vsq = dot3(m, v, v);
-  if (vsq >= 1 || vsq / (1 - vsq) > vw_lim * vw_lim)
-    v *= (vw_lim / std::sqrt(1 + vw_lim * vw_lim)) / std::sqrt(vsq);
-  const CCTK_REAL W = 1 / std::sqrt(1 - dot3(m, v, v));
+  CCTK_REAL W;
+  if (vsq >= 1 || vsq / (1 - vsq) > vw_lim * vw_lim) {
+    // W from vw_lim, as in magnetization_cap: for a large vw_lim (1e8) the
+    // limited speed rounds to 1 and 1 / sqrt(1 - v^2) is infinite
+    W = std::sqrt(1 + vw_lim * vw_lim);
+    v *= (vw_lim / W) / std::sqrt(vsq);
+  } else {
+    W = 1 / std::sqrt(1 - vsq);
+  }
   const CCTK_REAL WBv = W * dot3(m, B, v);
   const CCTK_REAL bsq = (B2 + WBv * WBv) / (W * W);
   pv.rho = std::max(atmo.rho_atmo, bsq / sigma_max);
