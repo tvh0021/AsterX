@@ -117,10 +117,10 @@
     // }
     // End atmosphere
 
-    // Check shock detection flag
+    // Check shock detection flag. Every face of a flagged cell is reconstructed
+    // at low order (Berta et al., arXiv:2310.11831, sec. 3.4)
     flag = ((LOflag(p.I) > 0.0) || (LOflag(p.I - p.DI[dir_i]) > 0.0));
-    const bool recon_flag = (LOflag(p.I) != LOflag(p.I - p.DI[dir_i]));
-    if (shock_recon_fallback && recon_flag)
+    if (shock_recon_fallback && flag)
       useLO = true;
 
     if (reconstruct_with_temperature) {
