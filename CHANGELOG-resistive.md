@@ -18,6 +18,14 @@ The releases up to 1.2.2 were renumbered on 2026-12-27, because version 1.0 is k
 
 The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the old tags, which are withdrawn. The files and messages of those commits still use the old numbers. If you follow the README of an older release, put the new names in its `git fetch` and `git checkout` commands, because AsterX no longer has the old branch and tags. The first commit with the texts of 0.2.3, `7c400dc6`, calls it 1.2.3; no such version was released. CarpetX keeps the branch `resistive/v1` at the commit of 0.2.2, because the thornlists of 0.1.0 to 0.2.2 take CarpetX from it.
 
+## Unreleased
+
+### Fixed
+
+- **A low-order method that needs more ghost zones than the grid has is refused.** The flux routine checked the number of ghost zones for `ReconX::reconstruction_method` only. With a `ReconX::loworder_method` that needs more, it read outside the array wherever a face at the edge of a grid box fell back to the low-order method. The run now stops at the first flux computation and names the method and the number it needs: one for `Godunov`, two for `minmod` and `monocentral`, three for `ppm`, and with `AsterX::use_ho_fv = no` one more at `AsterX::hydro_correction_order = 4` and two more at 6.
+  - Affected: ideal and resistive runs, for example `reconstruction_method = "minmod"` with `loworder_method = "ppm"` on two ghost zones. Such a run stops even if no face would have fallen back. Raise `CarpetX::ghost_size`, or choose a low-order method that needs fewer.
+  - Not affected: runs with the default `loworder_method`, `Godunov`, and every run whose low-order method needs no more ghost zones than `reconstruction_method`.
+
 ## 0.2.3 (tag `resistive/v0.2.3`), 2026-12-27
 
 Changes since 0.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are gone, the low-order reconstruction at shocks covers a flagged region as a whole, an electron fraction of 0 no longer makes a run first order, a reset cell above a magnetization cap stays finite for a very large `vw_lim`, and two log lines count evolved cells apart from covered ones. No parameter is added or removed.
