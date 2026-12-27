@@ -113,7 +113,8 @@ struct state_fields {
         return pv;
     }
     // The Newton iteration of the implicit solve without conduction (K = 0). From the last
-    // state it is cheaper than the bracketed search below, which stays the reference.
+    // state it is cheaper than the bracketed search below, which stays the reference: a root
+    // far from the last state is left to it.
     const prim_vars seed = saved_state(p, c);
     const CCTK_REAL s = m.sqrtg;
     const stage_problem pb{c.cv.dens / s, (c.cv.tau + c.cv.dens) / s, c.cv.mom / s, c.B, c.E,
@@ -121,8 +122,10 @@ struct state_fields {
     imp_params ip;
     ip.tol = 1e-13;
     ip.max_iter = 8;
-    const newton_attempt at = stage_newton(m, pb, seed.w_lor * seed.vel, ip);
-    if (at.ok) {
+    const vec<CCTK_REAL, 3> w0 = seed.w_lor * seed.vel;
+    const newton_attempt at = stage_newton(m, pb, w0, ip);
+    const vec<CCTK_REAL, 3> dw = at.pt.w - w0;
+    if (at.ok && dot3(m, dw, dw) < 0.01 * (1 + dot3(m, w0, w0))) {
       pv = stage_prims(eos, pb, at.pt, ye);
       if (search.is_closed(eos, pv, c.cv, m, c.E))
         return pv;
@@ -198,8 +201,7 @@ struct state_fields {
 // Host only.
 state_fields read_state(CCTK_ARGUMENTS);
 
-// Full exchange of a group that one implicit stage passes between its routines.
-void sync_stage_field(const cGH *cctkGH, const char *group);
+bool has_uncovered_face(int patch, int level);
 
 } // namespace Resistive
 } // namespace AsterX

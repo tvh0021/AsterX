@@ -247,7 +247,7 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 | `RESISTIVE-CAP`, `RESISTIVE-CAP-REGRID`, `RESISTIVE-CAP-RESTRICT` | with a cap on: every step; after a regrid or restriction only if a cell was capped | `n_cap`, `dD`, `dT`, `dS` for recovered cells. The same with `_reset` for cells that took the capped drift state in place of the atmosphere at rest; there the amounts are the difference between these two states |
 | `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off |
 | `RESISTIVE-FAIL-STREAK` | stops the run | section 10 |
-| `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
+| `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a step, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
 
 **Totals on refined grids.** `RESISTIVE-REPAIR` and `RESISTIVE-TAU-CLAMP` count evolved cells and print coarse cells that are covered by a finer level apart, in the fields that end in `_covered`. The totals in the `RESISTIVE-CAP` and `RESISTIVE-COUNTERS` lines, and `dT_clamp_cap`, include the covered cells, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What such a total means depends on the sign of its terms:

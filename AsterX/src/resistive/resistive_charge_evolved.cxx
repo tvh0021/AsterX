@@ -169,7 +169,11 @@ extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
 
 // The current flux of a stage, from Jvec_cc: its exchange, the faces, and their restriction.
 extern "C" void AsterX_Resistive_SyncStageCurrent(CCTK_ARGUMENTS) {
-  sync_stage_field(cctkGH, "AsterX::Jvec_cc");
+  static const int gi = CCTK_GroupIndex("AsterX::Jvec_cc");
+  CarpetX::SyncGroupsByDirI(cctkGH, 1, &gi, nullptr);
+  // An uncovered face leaves the outer ghosts invalid, and the exchange then poisons periodic ones.
+  if (has_uncovered_face(0, 0))
+    SyncGhostsOnly(cctkGH, {gi});
 }
 
 extern "C" void AsterX_Resistive_BuildJFlux(CCTK_ARGUMENTS) {

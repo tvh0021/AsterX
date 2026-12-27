@@ -124,16 +124,14 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
       });
 }
 
-namespace {
 // Whether some outer face has neither a symmetry nor a CarpetX boundary condition, so that a
 // scheduled routine sets the ghost cells of the state there. The driver then recovers the
 // primitives on every stage state.
-bool has_uncovered_face(const int patch, const int level) {
+bool Resistive::has_uncovered_face(const int patch, const int level) {
   static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
   const auto &pd = CarpetX::ghext->patchdata.at(patch);
   return !pd.leveldata.at(level).groupdata.at(gi)->all_faces_have_symmetries_or_boundaries();
 }
-} // namespace
 
 // Right after a restart the point values stay those of the checkpoint: the next implicit solve
 // starts from what the last repair left, not from a new conversion of the averages. With an
@@ -181,8 +179,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   require_stage_kind("AsterX_Resistive_ImplicitStep_Solve", stage, false);
   const CCTK_REAL bw = b_imp_weight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
-  // The evolved charge also needs the stage current Jvec_cc = -(calE - calE_*)/h.
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter), true, explicit_stage0};
   const imp_params first{ip.tol, ip.max_iter, false, explicit_stage0};
@@ -195,16 +191,19 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Epv{dEx_pv, dEy_pv, dEz_pv};
   const vec<GF3D2<CCTK_REAL>, 3> gf_E{dEx, dEy, dEz};
   const vec<GF3D2<CCTK_REAL>, 3> gf_dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
-  const vec<GF3D2<CCTK_REAL>, 3> gf_J{Jccx, Jccy, Jccz};
+  const vec<GF3D2<CCTK_REAL>, 3> gf_J{Jccx, Jccy, Jccz}; // -(calE - calE_*)/h
   const vec<GF3D2<CCTK_REAL>, 3> gf_Jbar{Jbar_condx, Jbar_condy, Jbar_condz};
-  const vect<int, dim> ng = grid.nghostzones;
-  const vect<int, dim> lsh = grid.lsh;
+  vect<int, dim> lo, hi;
+  grid.box_int<1, 1, 1>(grid.nghostzones, lo, hi);
   const state_fields st = read_state(CCTK_PASS_CTOC);
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool interior = all(p.I >= ng && p.I < lsh - ng);
-        if (!interior && !solve_ghosts)
+        const bool interior = all(p.I >= lo && p.I < hi);
+        if (!interior && !solve_ghosts) {
+          for (int d = 0; d < 3; ++d)
+            gf_dp(d)(p.I) = 0;
           return;
+        }
         cell_state c = st.load(p);
         const metric3 &m = c.m;
         const CCTK_REAL s = m.sqrtg;
@@ -264,8 +263,8 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
             gf_E(d)(p.I) = dE(d);
           else if (relax_rest)
             gf_E(d)(p.I) += dr(d);
-          if (evolved) // under use_ho_fv ImplicitStep_Write adds the part of the increment
-            gf_J(d)(p.I) = -(ho ? dr(d) : dp(d)) / h;
+          // Under use_ho_fv ImplicitStep_Write adds the part of the increment.
+          gf_J(d)(p.I) = -(ho ? dr(d) : dp(d)) / h;
           gf_Jbar(d)(p.I) += bw * J(d);
         }
         c.E = dE / s;
@@ -273,21 +272,16 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
       });
 }
 
-// Ghosts and refinement boundaries of the fields that one implicit stage passes between its
-// routines. A face with neither a symmetry nor a CarpetX boundary condition keeps what the caller
-// wrote there: marked valid, the exchange does not poison it.
-void Resistive::sync_stage_field(const cGH *const cctkGH, const char *const group) {
-  const int gi = CCTK_GroupIndex(group);
+// The solve has written the increment everywhere. Its ghosts are exchanged; behind a face with
+// neither a symmetry nor a CarpetX boundary condition the values of the solve stay.
+extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
+  static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
   using LevelData = CarpetX::GHExt::PatchData::LevelData;
   CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
     for (auto &valid : leveldata.groupdata.at(gi)->valid.at(0))
-      valid.set_outer(true, []() { return "sync_stage_field: outer ghosts set by the caller"; });
+      valid.set_ghosts(false, []() { return "AsterX_Resistive_SyncIncrement: to be exchanged"; });
   });
   CarpetX::SyncGroupsByDirI(cctkGH, 1, &gi, nullptr);
-}
-
-extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
-  sync_stage_field(cctkGH, "AsterX::dEvec_imp_tmp");
 }
 
 // (e5) under use_ho_fv: the point values take the increment everywhere, the averages A_d of it,
@@ -297,7 +291,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
   const CCTK_REAL h = CCTK_DELTA_TIME;
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   const bool fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz};
@@ -310,8 +303,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
           const CCTK_REAL a = hofv_cell_avg_Ad(dp(d), p, theta_c);
           if (a != 0)
             E(d)(p.I) += a;
-          if (evolved)
-            J(d)(p.I) -= a / h;
+          J(d)(p.I) -= a / h;
         }
       });
   grid.loop_all_device<1, 1, 1>(

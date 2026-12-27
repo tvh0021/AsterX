@@ -408,8 +408,8 @@ extern "C" void AsterX_Resistive_RepairApplyHO(CCTK_ARGUMENTS) {
 
 // Global part of the repair: reduce the accumulators, print RESISTIVE-REPAIR[-REGRID|
 // -RESTRICT] (evolved cells, then those under a finer level), publish
-// resistive_nflag_after_repair, and act on the fail streak or, at regrid and restrict,
-// on a failed recovery under resistive_imp_fallback = "abort".
+// resistive_nflag_after_repair, and act on the fail streak and, under
+// resistive_imp_fallback = "abort", on a failed recovery.
 // At end of step it also consumes the stage counters of the last PostStep and prints
 // RESISTIVE-COUNTERS (AdvanceStage's counters line only covers the
 // stage solves, so failures of the last PostStep would otherwise land on the next step.
@@ -455,12 +455,10 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
       CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d >= %d in %d cells", int(cctk_iteration),
                   int(resistive_fail_streak_limit), int(sum[k_nlimit]));
     }
-  } else if (sum[k_nfail] > 0 &&
-             CCTK_EQUALS(resistive_imp_fallback, "abort"))
-    CCTK_VERROR("RESISTIVE-RECOVERY-FAILED: %d cells failed the recovery after %s at "
-                "iteration %d",
-                int(sum[k_nfail]), cur_mode == m_regrid ? "regrid" : "restrict",
-                int(cctk_iteration));
+  }
+  if (sum[k_nfail] > 0 && CCTK_EQUALS(resistive_imp_fallback, "abort"))
+    CCTK_VERROR("RESISTIVE-RECOVERY-FAILED: %d cells failed in RESISTIVE-REPAIR%s at iteration %d",
+                int(sum[k_nfail]), tag[cur_mode], int(cctk_iteration));
 }
 
 } // namespace AsterX
