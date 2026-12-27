@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## 1.2.3 (not released yet)
 
-Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are gone, the low-order reconstruction at shocks covers a flagged region as a whole, and two log lines count evolved cells apart from covered ones. No parameter is added or removed.
+Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are gone, the low-order reconstruction at shocks covers a flagged region as a whole, an electron fraction of 0 no longer makes a run first order, a reset cell above a magnetization cap stays finite for a very large `vw_lim`, and two log lines count evolved cells apart from covered ones. No parameter is added or removed.
 
 ### Changed
 
@@ -37,13 +37,19 @@ Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are g
   - Affected: resistive and ideal runs, at any order, that set `shock_recon_fallback` and `use_deriv_shock_detector` to `yes`. Their results can change where cells are flagged, and the change can be large on a coarse grid.
   - Check `ReconX::loworder_method` in such a run. Its default is `Godunov`, which is first order, and it now acts in the whole flagged region. `minmod` is less diffusive. In our rotor test (below), where about a fifth of the cells are flagged, D, tau and the momentum came out nearly equal to those of a run that uses the low-order method everywhere, with either choice.
   - Not affected: runs with `shock_recon_fallback = no`, the default.
+- **An electron fraction of 0 no longer makes a run first order.** In 1.2.2 and earlier, a face where the reconstructed electron fraction was 0 or less was reconstructed again with `ReconX::loworder_method`, and if it was still 0 or less, the face took the values of the two cells next to it, which is first order. The ideal gas law does not use the electron fraction. A run whose start data left `HydroBaseX::Ye` at 0 was therefore first order there, at any order that its parameter file asked for, and no message said so. Now only the tabulated gas law makes this test.
+  - Affected: resistive and ideal runs with `EOSX::evolution_eos = "IdealGas"` in which the electron fraction is 0 in part of the grid, or falls to 0 at a face. **Their results change**, because they now use the reconstruction that the parameter file names.
+  - Such a run can also stop where it did not before, if the low order kept it stable. On 1.2.2 a strongly magnetized blast wave (`ARK436L2SA`, `wenoz`) with an electron fraction of 0 reached its end after 80 steps, and the same run with 0.5 stopped at step 15.
+  - Not affected: runs in which the electron fraction is above 0 everywhere. The thorn AsterSeeds sets it to `Con2PrimFactory::Ye_atmo` (default 0.5) in all cells at the start, unless `AsterSeeds::set_Ye_postinitial = no`. Look at `HydroBaseX::Ye` in the output if you are not sure.
+- **A reset cell above a magnetization cap stays finite for a very large `Con2PrimFactory::vw_lim`.** Where |E| is not smaller than |B|, the repair limits the drift speed of such a cell to W v = `vw_lim`. It then computed the Lorentz factor W from that speed. With `vw_lim = 1e8` the speed rounds to 1, W became infinite or not a number, and two steps later every cell of a blast wave was. W now follows from `vw_lim` directly.
+  - Affected: resistive runs with a cap on and a `vw_lim` near 1e8. With the default 10, or 19.97 as in our accretion runs, the state of such a cell changes by rounding only.
 
 ### Tests
 
 - Short runs of a 2D magnetic rotor (40 x 40 x 2 cells, 24 steps, one process, one level, Mac) with `use_uct = yes` and with `no` give the same checkpoint bit for bit, at fourth order (`wenoz`) and at second order (`minmod` and `ppm`). Each equals 1.2.2 with the setting that 1.2.2 accepts. Ideal runs also equal 1.2.2: at second order (`ppm`) with `yes` and with `no`, at fourth order (`wenoz`) with `no`.
-- The 27 suite tests that run on a Mac pass. Their data equal those of 1.2.2 bit for bit, except in one test that writes no data and in two runs of `C1b`. These two set `use_uct` against `use_ho_fv`: 1.2.2 refuses them, and the test now requires that they start.
+- The 27 suite tests that run on a Mac pass. Their data files and `RESULT` lines equal those of 1.2.2 bit for bit, except in `C5`, which writes neither, and in two runs of `C1b`. Nine of the 27 write no data files and are compared on their `RESULT` lines only. The two runs of `C1b` set `use_uct` against `use_ho_fv`: 1.2.2 refuses them, and the test now requires that they start.
 - The change of `shock_recon_fallback`, on the same rotor at fourth order (`wenoz`) with the shock detector and `AsterX::shock_pv_fallback` on. With `shock_recon_fallback = no`, the checkpoint equals that of the code before the change bit for bit. With `yes` it differs, in a resistive and in an ideal run. In the resistive runs D, tau, S_x and S_y are then within 0.2% of the largest value of each, B^x within 3% and B^y within 8%, of a second-order run with the same low-order method everywhere, `Godunov` or `minmod`. In these runs 20 to 23% of the cells are flagged at the last step. No suite test sets the parameter to `yes`.
-- The new log fields, in a two-level run in which up to 957 covered cells per step fail: evolved plus covered cells equal the count of the code before the change on every step, on one and on two processes. The data files of the suite tests that run on a Mac (26 of the 27 write some) and their other `RESISTIVE-` lines do not change. The excision test `BH-EXC` now reads `n_reset_covered`.
+- The new log fields, in a two-level run in which up to 957 covered cells per step fail: evolved plus covered cells equal the count of the code before the change on every step, on one and on two processes. The data files of the suite tests that run on a Mac (17 of the 27 write some) and their other `RESISTIVE-` lines do not change. The excision test `BH-EXC` now reads `n_reset_covered`.
 - Not tested: a GPU build, and `use_uct` set against `use_ho_fv` on a refined mesh or on several processes.
 
 ## 1.2.2 (tag `resistive/v1.2.2`), 2026-12-26
