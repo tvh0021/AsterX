@@ -88,7 +88,7 @@ New settings:
 
 - `ODESolvers::method = "ARK436L2SA"`, a fourth-order integrator, for fourth-order runs on a uniform grid. `IMEX32L` remains recommended for second-order runs, and `IMEX42L` stays available through 0.x.
 - 0.2.0 also added four fourth-order settings for the metric, the sources and the outer ghost zones. 0.2.2 removed them: a resistive run with `AsterX::use_ho_fv = yes` always uses the fourth-order forms, and every other run the second-order ones.
-- `ODESolvers::imex_stage_base_poststep = "light"`, for resistive runs on a fixed spacetime only.
+- `ODESolvers::imex_stage_base_poststep = "light"`, now the default; the driver uses `"full"` where the spacetime evolves.
 
 Check earlier results if they come from one of these runs:
 
@@ -136,7 +136,7 @@ What still does not work is under "Known limits in brief" below.
 | Black-hole excision, off by default | `AsterX::excise`, `AsterX::use_mask`, `Con2PrimFactory::alp_thresh`, `rho_BH`, `eps_BH`, `vwlim_BH` | CHANGELOG-resistive.md |
 | Evolving spacetime with Z4cow (SpacetimeX fork) | `Z4cow::set_initial_lapse_to_W` | CHANGELOG-resistive.md |
 | Fourth-order metric interpolation, sources and outer ghost zones in resistive runs with the fourth-order option | `AsterX::use_ho_fv` | CHANGELOG-resistive.md |
-| Lighter update before each implicit stage on a fixed spacetime, off by default (new in 0.2.0) | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
+| Lighter updates around each implicit stage on a fixed spacetime, on by default | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
 | Diagnostics of each implicit stage solve, off by default | `AsterX::debug_mode` | CHANGELOG-resistive.md |
 
 ## Status and evidence
@@ -321,7 +321,7 @@ Read KNOWN-LIMITATIONS-resistive.md before you rely on a result. It gives eviden
 
 - One constant conductivity for the whole grid and the whole run.
 - Only the `IdealGas` equation of state and the `IMEX32L`, `IMEX42L` and `ARK436L2SA` integrators. Other settings are refused at start-up.
-- Refined runs without subcycling must set `CarpetX::do_reflux = no` and `AsterX::restrict_fluxes = yes` (refused otherwise); `CarpetX::restrict_during_sync = no` prints a warning. Subcycling with more than one refinement level is refused. `ARK436L2SA` and `ODESolvers::imex_stage_base_poststep = "light"` need `CarpetX::use_subcycling = no`, also on one level.
+- Refined runs without subcycling must set `CarpetX::do_reflux = no` and `AsterX::restrict_fluxes = yes` (refused otherwise); `CarpetX::restrict_during_sync = no` prints a warning. Subcycling with more than one refinement level is refused. `ARK436L2SA` needs `CarpetX::use_subcycling = no`, also on one level.
 - The suite's two excision tests are short: 20 steps with a uniform electric field on a flat metric, and 10 to 12 steps on a two-level Schwarzschild box. Long-time behaviour of resistive runs with excision on Kerr-Schild data is not covered by the suite, and no test measures the electric field in excised cells when `Con2PrimFactory::vwlim_BH` is positive on a curved metric.
 - At conductivity 1e6 the Balsara 1 shock tube does not reproduce the ideal result, because of how the resistive flux is built at cell faces. Both runs approach the same solution as cells are added.
 - With 400 cells the published resistive Balsara 1 file stops at iteration 527 on a non-finite flux value, while the suite's Balsara 1 setup in the figure above runs to t = 0.4 at 400 cells. A diagnosis after the 0.0.1 release tests traced it to a disturbance at the outer x boundary that grows only with resistivity on, through the linearly extrapolated corner ghost cells the file uses in x and y. Setting the y and z boundaries to `"neumann"` avoided it. No later release has a code fix.

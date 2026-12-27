@@ -7,11 +7,11 @@
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 #include "../../../CarpetX/CarpetX/src/task_manager.hxx"
 
-#include "hofv_ghost_sync.hxx"
 #include "hofv_options.hxx"
 #include "sync.hxx"
 
 #include <cassert>
+#include <string>
 #include <vector>
 
 namespace AsterX {
@@ -159,28 +159,6 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::dBz_stag")};
 
   ApplyOuterBC(CCTK_PASS_CTOC, groups);
-  DECLARE_CCTK_PARAMETERS;
-  if (use_resistive) { // AsterX_Resistive_ApplyOuterBC
-    static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
-    ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
-  }
-  if (keep_local_edge_E()) {
-    // The recovered fields that the edge electric field reads in the ghosts
-    // beyond a refinement boundary.
-    static const std::vector<int> recovered = {
-        CCTK_GroupIndex("HydroBaseX::rho"),
-        CCTK_GroupIndex("HydroBaseX::vel"),
-        CCTK_GroupIndex("HydroBaseX::eps"),
-        CCTK_GroupIndex("HydroBaseX::press"),
-        CCTK_GroupIndex("HydroBaseX::Bvec"),
-        CCTK_GroupIndex("HydroBaseX::temperature"),
-        CCTK_GroupIndex("HydroBaseX::entropy"),
-        CCTK_GroupIndex("HydroBaseX::Ye"),
-        CCTK_GroupIndex("AsterX::zvec"),
-        CCTK_GroupIndex("AsterX::svec"),
-        CCTK_GroupIndex("AsterX::Evec")};
-    HofvGhost::exchange_refinement_ghosts(recovered);
-  }
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an
@@ -277,6 +255,23 @@ bool keep_local_edge_E() {
   return hofv_refinement() && ghext->num_levels() > 1;
 }
 
+// The fluxes of E and, with an evolved charge, those of Q and Psi_E, as AsterX_RestrictFluxes
+// treats the hydro fluxes. Jflux is not converted: it is built from cell averages (Q) or holds
+// the GLM face value psi_E-hat for the Ediag split.
+static void RestrictResistiveFluxes(const cGH *const cctkGH) {
+  DECLARE_CCTK_PARAMETERS;
+  std::vector<int> groups;
+  for (const char *const name : {"Eflux", "Qflux", "PsiEflux", "Jflux"})
+    if (name[0] == 'E' || CCTK_EQUALS(resistive_charge_mode, "evolved"))
+      for (const char *const d : {"_x", "_y", "_z"})
+        groups.push_back(CCTK_GroupIndex(("AsterX::" + std::string(name) + d).c_str()));
+  if (fluxes_are_face_averages())
+    FluxesToFaceAverages({groups.begin(), groups.begin() + (groups.size() > 3 ? 9 : 3)}, -1);
+  RestrictFromAlignedChildren(cctkGH, groups);
+  if (use_ho_fv || hydro_correction_order > 2)
+    FillGhostsFromNeighbours(cctkGH, groups);
+}
+
 extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
@@ -298,33 +293,8 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
   if (use_ho_fv || hydro_correction_order > 2)
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
-  if (use_resistive) { // AsterX_Resistive_RestrictFluxes
-    static const std::vector<int> resistive_groups = {
-        CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
-        CCTK_GroupIndex("AsterX::Eflux_z")};
-    if (fluxes_are_face_averages())
-      FluxesToFaceAverages(resistive_groups, -1);
-    RestrictFromAlignedChildren(cctkGH, resistive_groups);
-    if (use_ho_fv || hydro_correction_order > 2)
-      FillGhostsFromNeighbours(cctkGH, resistive_groups);
-    // Evolved charge (a14-e): the Q and GLM fluxes, and Jflux, which carries the
-    // GLM face value psi_E-hat to the Ediag split here.
-    if (CCTK_EQUALS(resistive_charge_mode, "evolved")) {
-      const std::vector<int> evolved_groups = {
-          CCTK_GroupIndex("AsterX::Qflux_x"),    CCTK_GroupIndex("AsterX::Qflux_y"),
-          CCTK_GroupIndex("AsterX::Qflux_z"),    CCTK_GroupIndex("AsterX::PsiEflux_x"),
-          CCTK_GroupIndex("AsterX::PsiEflux_y"), CCTK_GroupIndex("AsterX::PsiEflux_z"),
-          CCTK_GroupIndex("AsterX::Jflux_x"),    CCTK_GroupIndex("AsterX::Jflux_y"),
-          CCTK_GroupIndex("AsterX::Jflux_z")};
-      // Not Jflux: built from cell averages (Q) or holding psi_E-hat.
-      if (fluxes_are_face_averages())
-        FluxesToFaceAverages(
-            {evolved_groups.begin(), evolved_groups.begin() + 6}, -1);
-      RestrictFromAlignedChildren(cctkGH, evolved_groups);
-      if (use_ho_fv || hydro_correction_order > 2)
-        FillGhostsFromNeighbours(cctkGH, evolved_groups);
-    }
-  }
+  if (use_resistive)
+    RestrictResistiveFluxes(cctkGH);
 }
 
 extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {

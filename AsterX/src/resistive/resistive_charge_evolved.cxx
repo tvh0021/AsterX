@@ -4,9 +4,10 @@
 //
 // Charge bookkeeping. The current that leaves the explicit E update through a stiff
 // stage leaves Q through the same discrete divergence D^c, so Q - D^c(calE) does not drift:
-//   stage 0 (zero diagonal):  Jflux = face(dEvec_rhs),  Qcons_rhs = +D_k Jflux_k;
+//   stage 0 (zero diagonal):  Jvec_cc = dEvec_rhs,  Qcons_rhs = +D_k Jflux_k;
 //   diagonal stage m:         Jvec_cc = -(calE - calE_*)/h,  Qcons -= h D_k Jflux_k,
-// with face(X)_k = dc_face_2nd(X_k[I - k], X_k[I]) (the D^c face of resistive_charge.hxx).
+// with Jflux = face(Jvec_cc) and face(X)_k = dc_face_2nd(X_k[I - k], X_k[I]) (the D^c face of
+// resistive_charge.hxx).
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -16,13 +17,12 @@
 #include <loop_device.hxx>
 #include <schedule.hxx>
 
-#include <cassert>
 #include <vector>
 
 #include "../hofv_options.hxx"
 #include "../sync.hxx"
 #include "resistive_charge.hxx"
-#include "resistive_grid.hxx"
+#include "resistive_state.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -31,6 +31,11 @@ using namespace Resistive;
 
 namespace {
 
+bool carpetx_flag(const char *const name) {
+  int type;
+  return *static_cast<const CCTK_INT *>(CCTK_ParameterGet(name, "CarpetX", &type)) != 0;
+}
+
 // Reflection faces of the CarpetX domain, [lower, upper][direction].
 vect<vect<bool, dim>, 2> reflection_faces() {
   static const char *const names[2][dim] = {
@@ -38,12 +43,8 @@ vect<vect<bool, dim>, 2> reflection_faces() {
       {"reflection_upper_x", "reflection_upper_y", "reflection_upper_z"}};
   vect<vect<bool, dim>, 2> refl;
   for (int f = 0; f < 2; ++f) {
-    for (int d = 0; d < dim; ++d) {
-      int type;
-      const auto *const value =
-          static_cast<const CCTK_INT *>(CCTK_ParameterGet(names[f][d], "CarpetX", &type));
-      refl[f][d] = *value != 0;
-    }
+    for (int d = 0; d < dim; ++d)
+      refl[f][d] = carpetx_flag(names[f][d]);
   }
   return refl;
 }
@@ -51,11 +52,9 @@ vect<vect<bool, dim>, 2> reflection_faces() {
 // Periodic directions, as CarpetX sets them (driver.cxx: periodic && periodic_<d>).
 vect<bool, dim> periodic_dirs() {
   static const char *const names[dim] = {"periodic_x", "periodic_y", "periodic_z"};
-  int type;
-  const bool periodic = *static_cast<const CCTK_INT *>(CCTK_ParameterGet("periodic", "CarpetX", &type));
   vect<bool, dim> per;
   for (int d = 0; d < dim; ++d)
-    per[d] = periodic && *static_cast<const CCTK_INT *>(CCTK_ParameterGet(names[d], "CarpetX", &type));
+    per[d] = carpetx_flag("periodic") && carpetx_flag(names[d]);
   return per;
 }
 
@@ -109,18 +108,6 @@ void face_flux(const Grid &grid, const GF3D2<CCTK_REAL> &Xk, const GF3D2<CCTK_RE
       });
 }
 
-// Outer copy, then the three face fluxes of the synced cell vector X.
-template <typename Grid>
-void build_jflux(const Grid &grid, const vec<GF3D2<CCTK_REAL>, dim> &X,
-                 const vec<GF3D2<CCTK_REAL>, dim> &F,
-                 const vec<GF3D2<const CCTK_REAL>, dim> &L, const bool ho) {
-  for (int d = 0; d < dim; ++d)
-    copy_outer(grid, X(d), d);
-  face_flux<0>(grid, X(0), F(0), L(0), ho);
-  face_flux<1>(grid, X(1), F(1), L(1), ho);
-  face_flux<2>(grid, X(2), F(2), L(2), ho);
-}
-
 // (e11): Qface_low_k = 1 on a shock face (LOflag > 0 on either side); faces whose four-point
 // stencil I-2..I+1 leaves the box keep the second-order value. The box is [0, lsh), not the CPU
 // tile that clips p.loop_min/max (a tile seam is not a box edge).
@@ -132,34 +119,6 @@ void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const C
         Lk(p.I) = p.I[k] - 2 < 0 || p.I[k] + 1 > nk - 2 || LO(p.I - p.DI[k]) > 0 ||
                   LO(p.I) > 0;
       });
-}
-
-// Refill same-level and periodic ghosts after schedule SYNC when any face lacks both a
-// symmetry and a BC (SyncGroupsByDirI leaves valid_outer false and poisons periodic faces
-// via CarpetX/src/schedule.cxx:267). No-op when every face is covered.
-void refill_uncovered_ghosts(const cGH *const cctkGH, const int gi) {
-  assert(gi >= 0);
-  assert(CarpetX::active_levels);
-  using LevelData = CarpetX::GHExt::PatchData::LevelData;
-  bool all_covered = true;
-  CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
-    const auto &gd = *leveldata.groupdata.at(gi);
-    if (!gd.mfab.empty() && !gd.all_faces_have_symmetries_or_boundaries())
-      all_covered = false;
-  });
-  if (!all_covered)
-    SyncGhostsOnly(cctkGH, {gi});
-}
-
-// Fine-to-coarse restriction of Jflux_x/y/z, under the RestrictFluxes condition.
-void restrict_jflux(const cGH *const cctkGH) {
-  DECLARE_CCTK_PARAMETERS;
-  if (!restrict_fluxes || use_subcycling)
-    return;
-  static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::Jflux_x"),
-                                          CCTK_GroupIndex("AsterX::Jflux_y"),
-                                          CCTK_GroupIndex("AsterX::Jflux_z")};
-  RestrictFromAlignedChildren(cctkGH, groups);
 }
 
 // D_k Jflux_k at a cell.
@@ -179,7 +138,8 @@ extern "C" void AsterX_Resistive_InitChargeGLM(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_InitChargeGLM;
   DECLARE_CCTK_PARAMETERS;
   const bool ho = use_ho_fv; // (e11): unmasked fourth-order faces on the initial averages
-  const vec<GF3D2<CCTK_REAL>, dim> gf_dE{outer_scratch(dEx), outer_scratch(dEy), outer_scratch(dEz)};
+  const vec<GF3D2<CCTK_REAL>, dim> gf_dE{outer_scratch(dEx), outer_scratch(dEy),
+                                         outer_scratch(dEz)};
   for (int d = 0; d < dim; ++d)
     copy_outer(grid, gf_dE(d), d);
   grid.loop_int_device<1, 1, 1>(
@@ -207,30 +167,35 @@ extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
   qface_low<2>(grid, Qface_low_z, LOflag);
 }
 
-// Stage-0 sub-step 2 (OPTIONS: global): the schedule's SYNC of dEvec_rhs does the work.
-extern "C" void AsterX_Resistive_SyncStage0RE(CCTK_ARGUMENTS) {}
-
-extern "C" void AsterX_Resistive_RefillStage0REGhosts(CCTK_ARGUMENTS) {
-  static const int gi = CCTK_GroupIndex("AsterX::dEvec_rhs");
-  refill_uncovered_ghosts(cctkGH, gi);
+// The current flux of a stage, from Jvec_cc: its exchange, the faces, and their restriction.
+extern "C" void AsterX_Resistive_SyncStageCurrent(CCTK_ARGUMENTS) {
+  sync_stage_field(cctkGH, "AsterX::Jvec_cc");
 }
 
-// Stage-0 sub-step 3: Jflux from the synced stage-0 stiff RHS dEvec_rhs.
-extern "C" void AsterX_Resistive_BuildStage0RFlux(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_BuildStage0RFlux;
+extern "C" void AsterX_Resistive_BuildJFlux(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_BuildJFlux;
   DECLARE_CCTK_PARAMETERS;
-  const vec<GF3D2<const CCTK_REAL>, dim> L{Qface_low_x, Qface_low_y, Qface_low_z};
-  const vec<GF3D2<CCTK_REAL>, dim> X{outer_scratch(dExrhs), outer_scratch(dEyrhs), outer_scratch(dEzrhs)};
-  const vec<GF3D2<CCTK_REAL>, dim> F{fxJ, fyJ, fzJ};
-  build_jflux(grid, X, F, L, use_ho_fv);
+  // Outer copy, then the three face fluxes of the synced cell vector.
+  const vec<GF3D2<CCTK_REAL>, dim> X{outer_scratch(Jccx), outer_scratch(Jccy), outer_scratch(Jccz)};
+  for (int d = 0; d < dim; ++d)
+    copy_outer(grid, X(d), d);
+  face_flux<0>(grid, X(0), fxJ, Qface_low_x, use_ho_fv);
+  face_flux<1>(grid, X(1), fyJ, Qface_low_y, use_ho_fv);
+  face_flux<2>(grid, X(2), fzJ, Qface_low_z, use_ho_fv);
 }
 
-// Stage-0 sub-step 4 (OPTIONS: global).
-extern "C" void AsterX_Resistive_RestrictStage0RFlux(CCTK_ARGUMENTS) {
-  restrict_jflux(cctkGH);
+// Under the condition of AsterX_RestrictFluxes.
+extern "C" void AsterX_Resistive_RestrictJFlux(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  if (!restrict_fluxes || use_subcycling)
+    return;
+  static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::Jflux_x"),
+                                          CCTK_GroupIndex("AsterX::Jflux_y"),
+                                          CCTK_GroupIndex("AsterX::Jflux_z")};
+  RestrictFromAlignedChildren(cctkGH, groups);
 }
 
-// Stage-0 sub-step 5: Qcons_rhs = +D_k Jflux_k; psi_E has no stiff part, psi_E_rhs = 0.
+// Explicit stage 0: Qcons_rhs = +D_k Jflux_k; psi_E has no stiff part, psi_E_rhs = 0.
 extern "C" void AsterX_Resistive_WriteStage0RQ(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_WriteStage0RQ;
   const vec<GF3D2<const CCTK_REAL>, dim> F{fxJ, fyJ, fzJ};
@@ -241,32 +206,7 @@ extern "C" void AsterX_Resistive_WriteStage0RQ(CCTK_ARGUMENTS) {
       });
 }
 
-extern "C" void AsterX_Resistive_RefillImpTmpGhosts(CCTK_ARGUMENTS) {
-  static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
-  refill_uncovered_ghosts(cctkGH, gi);
-}
-
-extern "C" void AsterX_Resistive_RefillImplicitJGhosts(CCTK_ARGUMENTS) {
-  static const int gi = CCTK_GroupIndex("AsterX::Jvec_cc");
-  refill_uncovered_ghosts(cctkGH, gi);
-}
-
-// Implicit-stage sub-step 3: Jflux from the synced stage current Jvec_cc.
-extern "C" void AsterX_Resistive_BuildImplicitJFlux(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_BuildImplicitJFlux;
-  DECLARE_CCTK_PARAMETERS;
-  const vec<GF3D2<const CCTK_REAL>, dim> L{Qface_low_x, Qface_low_y, Qface_low_z};
-  const vec<GF3D2<CCTK_REAL>, dim> X{outer_scratch(Jccx), outer_scratch(Jccy), outer_scratch(Jccz)};
-  const vec<GF3D2<CCTK_REAL>, dim> F{fxJ, fyJ, fzJ};
-  build_jflux(grid, X, F, L, use_ho_fv);
-}
-
-// Implicit-stage sub-step 4 (OPTIONS: global).
-extern "C" void AsterX_Resistive_RestrictImplicitJFlux(CCTK_ARGUMENTS) {
-  restrict_jflux(cctkGH);
-}
-
-// Implicit-stage sub-step 5: Qcons -= h D_k Jflux_k with h = cctk_delta_time (= a_mm dt here).
+// Implicit stage: Qcons -= h D_k Jflux_k with h = cctk_delta_time (= a_mm dt here).
 extern "C" void AsterX_Resistive_UpdateQconsImplicit(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_UpdateQconsImplicit;
   const CCTK_REAL h = CCTK_DELTA_TIME;

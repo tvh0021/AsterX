@@ -2,10 +2,8 @@
 #define ASTERX_RESISTIVE_C2P_HXX
 
 // Con2prim with fixed E: equation set (d1)-(d3). Floors and ceilings are off here;
-// version 1 closes on IdealGas only (resistive-mode floors are tests only); the EOS stays a template
-// parameter. Con2PrimFactory's solvers are called unchanged.
-// This header is resistive_c2p.hxx (an earlier draft called it resistive_c2p_fixedE.hxx);
-// the function and type names keep the c2p_fixedE form.
+// version 1 closes on IdealGas only (resistive-mode floors are tests only); the EOS stays a
+// template parameter. Con2PrimFactory's solvers are called unchanged.
 
 #include <algorithm>
 #include <cmath>
@@ -70,7 +68,7 @@ public:
         const vec<CCTK_REAL, 3> &Ephys) const {
     const CCTK_REAL s = m.sqrtg;
     const vec<CCTK_REAL, 3> B = pv.Bvec;
-    // (d1) densitized: S_f = S - [ijk] calE^j calB^k (the expression of the atmosphere reset below),
+    // (d1) densitized: S_f = S - [ijk] calE^j calB^k (as in the atmosphere reset below),
     // tau_f = tau - s u_EM. (d3): B = 0 in the workspace only.
     const vec<CCTK_REAL, 3> Sf = cv.mom - levi_civita(s * Ephys, s * B);
     const CCTK_REAL uem = 0.5 * (dot3(m, Ephys, Ephys) + dot3(m, B, B));
@@ -100,6 +98,18 @@ public:
     pv.E = Ephys;
     pv.Bvec = B;
     return out;
+  }
+
+  // Whether pv, found by another solver at the same totals and field, passes the closed test.
+  template <typename EOS>
+  CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+  is_closed(const EOS &eos, const prim_vars &pv, const cons_vars &cv, const metric3 &m,
+            const vec<CCTK_REAL, 3> &Ephys) const {
+    const CCTK_REAL s = m.sqrtg;
+    const CCTK_REAL uem = 0.5 * (dot3(m, Ephys, Ephys) + dot3(m, pv.Bvec, pv.Bvec));
+    const CCTK_REAL U_f = (cv.tau - s * uem + cv.dens) / s;
+    const vec<CCTK_REAL, 3> Sf = cv.mom / s - cross_lo(m, Ephys, pv.Bvec);
+    return classify(eos, m, cv.dens / s, U_f, Sf, pv) == c2p_fixedE_outcome::closed;
   }
 
 private:
@@ -270,8 +280,8 @@ magnetization_cap(const EOS &eos, const metric3 &m, CCTK_REAL sigma_max,
   return true;
 }
 
-// Capped drift state of a reset cell above the cap (an exception to the atmosphere reset above, for these
-// cells only). pv enters as the rest atmosphere with pv.Bvec = B and leaves
+// Capped drift state of a reset cell above the cap (an exception to the atmosphere reset above,
+// for these cells only). pv enters as the rest atmosphere with pv.Bvec = B and leaves
 // with v = E x B / B^2 (speed limited to W |v| = vw_lim), rho = max(rho_atm, b^2/sigma_max),
 // p = max(p_atm, b^2/(2 inv_beta_max)), Ye = Ye_atm and eps, T, entropy from the EOS.
 // pv.E and pv.Bvec are not written. Called only when B^2 > 0. The caller builds the

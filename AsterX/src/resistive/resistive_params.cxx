@@ -107,13 +107,6 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: ODESolvers::method = \"%s\"; "
                 "use_resistive needs IMEX32L, IMEX42L or ARK436L2SA",
                 method);
-  // "light" replaces ODESolvers_PostStep on the stage base by a group that syncs the
-  // AsterX state only; the state of an evolved spacetime would stay invalid.
-  if (CCTK_EQUALS(ext_keyword("imex_stage_base_poststep", "ODESolvers"), "light") &&
-      CCTK_IsThornActive("Z4cow"))
-    CCTK_VERROR("RESISTIVE-REFUSE-LIGHT-Z4COW: ODESolvers::imex_stage_base_poststep = "
-                "\"light\" with an evolved spacetime (Z4cow): nothing syncs the "
-                "Z4cow variables on the stage base; use \"full\"");
   // Stage count, weights and the explicit-first-stage fact come from ODESolvers (gpu4 K003).
   if (!CCTK_IsFunctionAliased("ODESolvers_IMEXNumStages") ||
       !CCTK_IsFunctionAliased("ODESolvers_IMEXFirstStageExplicit") ||

@@ -220,6 +220,24 @@ stage_base_admissible(const metric3 &m, const stage_problem &pb, const imp_param
           fixedE_admissible(m, pb.D, pt_seed.U_f, pb.S - cross_lo(m, pt_seed.E, pb.B)));
 }
 
+// Primitives of an accepted trial point.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
+stage_prims(const EOS &eos, const stage_problem &pb, const stage_point &pt, CCTK_REAL ye) {
+  prim_vars pv;
+  pv.rho = pb.D / pt.W;
+  pv.Ye = ye;
+  pv.press = pt.p;
+  pv.eps = eos.eps_from_rho_press_ye(pv.rho, pt.p, ye);
+  pv.temperature = eos.temp_from_rho_eps_ye(pv.rho, pv.eps, ye);
+  pv.entropy = eos.kappa_from_rho_eps_ye(pv.rho, pv.eps, ye);
+  pv.vel = pt.v;
+  pv.w_lor = pt.W;
+  pv.Bvec = pb.B;
+  pv.E = pt.E;
+  return pv;
+}
+
 // Stage solve on the undensitized problem, chain of (d7): pre-check, grid seed,
 // ideal-MHD seed, continuation (ip.continuation), last resort. The last resort is
 // stage_status::failed with E = E_* and pv = seed (d12); with ip.explicit_stiff_stage0
@@ -297,15 +315,7 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   const stage_point &pt = at.pt;
   res.status = res.rung == 0 ? stage_status::ok : stage_status::ok_fallback;
   res.E = pt.E;
-  res.pv.rho = pb.D / pt.W;
-  res.pv.press = pt.p;
-  res.pv.eps = eos.eps_from_rho_press_ye(res.pv.rho, pt.p, seed.Ye);
-  res.pv.temperature = eos.temp_from_rho_eps_ye(res.pv.rho, res.pv.eps, seed.Ye);
-  res.pv.entropy = eos.kappa_from_rho_eps_ye(res.pv.rho, res.pv.eps, seed.Ye);
-  res.pv.vel = pt.v;
-  res.pv.w_lor = pt.W;
-  res.pv.Bvec = pb.B;
-  res.pv.E = pt.E;
+  res.pv = stage_prims(eos, pb, pt, seed.Ye);
   return res;
 }
 

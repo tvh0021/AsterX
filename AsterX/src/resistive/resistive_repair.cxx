@@ -1,11 +1,9 @@
-// End-of-step, regrid and restrict repair (PostGridRepair, and
-// the EndOfStepRepair group, whose kernel is RepairCells). The atmosphere reset keeps E and B; a fail streak is counted;
-// the repair has five steps with no recovery after the reset; counters and a repair log are kept.
-// Under use_ho_fv the kernel acts on the point values and RepairApplyHO carries the change to the
-// averages. One group (kernel, report, outer BC,
-// Tmunu refresh) is scheduled at the end of step ("final"), regrid and restrict; SetRepairMode,
-// scheduled directly in each bin ahead of the group, records which one runs (a routine inside a
-// group only sees the group name as its "where").
+// The repair at the end of a step, after a regrid and after a restriction. RepairCells recovers a
+// failed cell again, raises its tau where that is enough (end of step only), and otherwise resets
+// it to the graded atmosphere with E and B kept; then the magnetization cap. Under use_ho_fv it
+// acts on the point values and RepairApplyHO carries the change to the averages. SetRepairMode,
+// scheduled directly in each bin ahead of the group, records which of the three runs (a routine
+// inside a group only sees the group name as its "where").
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -14,19 +12,18 @@
 
 #include <loop_device.hxx>
 
-#include <AMReX_Arena.H>
 #include <AMReX_Gpu.H>
 #include <mpi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
-#include "../hofv_options.hxx"
 #include "covered_cells.hxx"
-#include "resistive_c2p.hxx"
-#include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
-#include "setup_eos.hxx"
+#include "resistive_state.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -43,18 +40,49 @@ enum acc_slot : int {
   // cells on the capped drift branch (U_cap - U_rest) dV.
   k_ncap, k_cD, k_cT, k_cSx, k_cSy, k_cSz, k_ncapr, k_rD, k_rT, k_rSx, k_rSy, k_rSz,
   // Resets of cells that a finer level covers; k_nreset to k_dSz hold those of the evolved cells.
-  k_nresetc, k_dDc, k_dTc,
+  k_nresetc, k_dDc, k_dTc, k_dSxc, k_dSyc, k_dSzc,
+  // Tau clamp: evolved cells, then covered cells: raised, energy added, left as they were.
+  k_tn, k_tT, k_tleft, k_tnc, k_tTc, k_tleftc,
+  // Largest r and -r of the evolved raised cells, and one such cell per process.
+  k_rmax, k_rmin, k_thave, k_tx, k_ty, k_tz, k_tD, k_tq, k_tdtau,
   k_n
 };
+constexpr int n_sample = k_n - k_tx;
+
+void clear(CCTK_REAL *const a) {
+  std::fill(a, a + k_n, CCTK_REAL(0));
+  a[k_rmin] = std::numeric_limits<CCTK_REAL>::lowest();
+}
 
 CCTK_REAL *acc() {
   static CCTK_REAL *const a = [] {
-    auto *p = static_cast<CCTK_REAL *>(
-        amrex::The_Managed_Arena()->alloc(k_n * sizeof(CCTK_REAL)));
-    memset(p, 0, k_n * sizeof(CCTK_REAL));
+    CCTK_REAL *const p = device_slots<acc_slot, CCTK_REAL, k_n>();
+    clear(p);
     return p;
   }();
   return a;
+}
+
+template <typename UT>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+set_totals(const UT &U, const Arith::vect<int, dim> &I, const CCTK_REAL D,
+           const vec<CCTK_REAL, 3> &S, const CCTK_REAL tau, const CCTK_REAL ye) {
+  U(0)(I) = D;
+  for (int d = 0; d < 3; ++d)
+    U(1 + d)(I) = S(d);
+  U(4)(I) = tau;
+  U(5)(I) = D * ye;
+}
+
+// Adds one cell with the change (dD, dT, dS) dV of its totals to six slots from k on.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+log_change(CCTK_REAL *a, const int k, const CCTK_REAL dD, const CCTK_REAL dT,
+           const vec<CCTK_REAL, 3> &dS, const CCTK_REAL dV) {
+  atomics::Add(a + k, CCTK_REAL(1));
+  atomics::Add(a + k + 1, dD * dV);
+  atomics::Add(a + k + 2, dT * dV);
+  for (int d = 0; d < 3; ++d)
+    atomics::Add(a + k + 3 + d, dS(d) * dV);
 }
 
 // Totals of a capped recovered cell, rebuilt from the capped primitives at
@@ -67,19 +95,105 @@ cap_recovered_totals(const metric3 &m, const vec<CCTK_REAL, 3> &E,
                      const cons_vars &c0, CCTK_REAL dV, CCTK_REAL *a, const UT &U,
                      const Arith::vect<int, dim> &I) {
   const face_state Un = cons_state(m, pv, em_state{E, B});
-  const vec<CCTK_REAL, 3> dS = Un.S_lo - c0.mom;
-  atomics::Add(a + k_ncap, CCTK_REAL(1));
-  atomics::Add(a + k_cD, (Un.D - c0.dens) * dV);
-  atomics::Add(a + k_cT, (Un.tau - c0.tau) * dV);
-  atomics::Add(a + k_cSx, dS(0) * dV);
-  atomics::Add(a + k_cSy, dS(1) * dV);
-  atomics::Add(a + k_cSz, dS(2) * dV);
-  U(0)(I) = Un.D;
-  U(4)(I) = Un.tau;
-  U(1)(I) = Un.S_lo(0);
-  U(2)(I) = Un.S_lo(1);
-  U(3)(I) = Un.S_lo(2);
-  U(5)(I) = Un.D * pv.Ye;
+  log_change(a, k_ncap, Un.D - c0.dens, Un.tau - c0.tau, Un.S_lo - c0.mom, dV);
+  set_totals(U, I, Un.D, Un.S_lo, Un.tau, pv.Ye);
+}
+
+// One recovery at fixed E, out of line: the kernel below calls it twice.
+// pv is the seed on entry and is kept on failure; cv is not written.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_NOINLINE c2p_fixedE_outcome
+recover_fixedE(const EOS &eos, const c2p_fixedE &c2p, const metric3 &m, cons_vars &cv,
+               const vec<CCTK_REAL, 3> &E, prim_vars &pv) {
+  return c2p.solve(eos, pv, cv, m, E);
+}
+
+// Tau clamp of a dense cell whose recovery has failed: the smallest rise of tau, at fixed D, S, E
+// and B, that makes the totals admissible (d2). tau -> s (root + delta + u_EM) - D with
+// root = sqrt(D^2 + S_f^2). delta is the internal energy of the atmosphere pressure, but not below
+// 1e-12 of the energies whose difference U_f is: a smaller rise is lost in the rounding of tau.
+// On success cv, pv and out hold the raised totals and their recovery. A cell it does not close is
+// left as it was and takes the usual reset, and so does one with non-finite totals.
+// Sf is written as in c2p_fixedE::solve.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+clamp_tau(const EOS &eos, const c2p_fixedE &search, const metric3 &m, const vec<CCTK_REAL, 3> &E,
+          const atmosphere &atmo, const PointDesc &p, const bool covered, CCTK_REAL *const a,
+          cons_vars &cv, prim_vars &pv, c2p_fixedE_outcome &out) {
+  const CCTK_REAL s = m.sqrtg;
+  const vec<CCTK_REAL, 3> Sf = (cv.mom - levi_civita(s * E, s * pv.Bvec)) / s;
+  const vec<CCTK_REAL, 3> Sf_up = mat_vec3(m.gup, Sf);
+  const CCTK_REAL Sf2 = Sf_up(0) * Sf(0) + Sf_up(1) * Sf(1) + Sf_up(2) * Sf(2);
+  const CCTK_REAL D = cv.dens / s;
+  const CCTK_REAL u_em = 0.5 * (dot3(m, E, E) + dot3(m, pv.Bvec, pv.Bvec));
+  const CCTK_REAL U_f = (cv.tau - s * u_em + cv.dens) / s;
+  const CCTK_REAL root = std::sqrt(D * D + Sf2);
+  if (!std::isfinite(U_f - root))
+    return;
+  if (!fixedE_admissible(m, D, U_f, Sf)) {
+    const CCTK_REAL delta =
+        fmax(atmo.press_atmo / (eos.gamma - 1), CCTK_REAL(1e-12) * (root + u_em));
+    cons_vars raised = cv;
+    raised.tau = cv.tau + s * (root + delta - U_f);
+    prim_vars trial = pv;
+    const c2p_fixedE_outcome found = recover_fixedE(eos, search, m, raised, E, trial);
+    if (found == c2p_fixedE_outcome::closed ||
+        (found == c2p_fixedE_outcome::adjusted && trial.rho > atmo.rho_cut)) {
+      const CCTK_REAL dtau = raised.tau - cv.tau;
+      cv = raised;
+      pv = trial;
+      out = found;
+      atomics::Add(a + (covered ? k_tnc : k_tn), CCTK_REAL(1));
+      atomics::Add(a + (covered ? k_tTc : k_tT), dtau * (p.dx * p.dy * p.dz));
+      if (covered)
+        return;
+      const CCTK_REAL r = sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+      atomics::Max(a + k_rmax, r);
+      atomics::Max(a + k_rmin, -r);
+      if (atomics::Add(a + k_thave, CCTK_REAL(1)) == 0) {
+        const CCTK_REAL sample[n_sample] = {p.x, p.y, p.z, cv.dens, U_f - root, dtau};
+        for (int i = 0; i < n_sample; ++i)
+          a[k_tx + i] = sample[i];
+      }
+      return;
+    }
+  }
+  atomics::Add(a + (covered ? k_tleftc : k_tleft), CCTK_REAL(1));
+}
+
+// One reduction and one line per step, plus one sample cell on the steps that clamp. The
+// totals run since start or recovery. cap_dT is the energy the magnetization cap added in the
+// same end-of-step repair (dT + dT_reset of RESISTIVE-CAP); it counts covered cells too, and so
+// does dT_clamp_cap. loc and sum are the accumulators of this process and their sums.
+void report_tau_clamp(const int it, const CCTK_REAL *const loc, const CCTK_REAL *const sum) {
+  static double cum[6] = {};
+  for (int i = 0; i < 6; ++i)
+    cum[i] += sum[k_tn + i];
+  // Coordinate radius of the outermost and innermost evolved cell clamped; -1 if there is none.
+  double r[2] = {-1, 1};
+  const bool any = sum[k_tn] > 0;
+  if (any)
+    MPI_Allreduce(&loc[k_rmax], r, 2, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  CCTK_VINFO("RESISTIVE-TAU-CLAMP it=%d n_clamp=%lld dT=%.17g n_left=%lld cum_clamp=%lld "
+             "cum_dT=%.17g r_max=%.17g r_min=%.17g dT_clamp_cap=%.17g n_clamp_covered=%lld "
+             "dT_covered=%.17g n_left_covered=%lld cum_dT_covered=%.17g",
+             it, (long long)sum[k_tn], double(sum[k_tT]), (long long)sum[k_tleft],
+             (long long)cum[0], cum[1], r[0], -r[1],
+             double(sum[k_tT] + sum[k_tTc] + (sum[k_cT] + sum[k_rT])), (long long)sum[k_tnc],
+             double(sum[k_tTc]), (long long)sum[k_tleftc], cum[4]);
+  if (any) {
+    // The sample of the lowest rank that has one.
+    const int rank = CCTK_MyProc(nullptr);
+    const int mine = loc[k_thave] > 0 ? rank : std::numeric_limits<int>::max();
+    int src;
+    MPI_Allreduce(&mine, &src, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+    double c[n_sample];
+    std::copy(loc + k_tx, loc + k_tx + n_sample, c);
+    MPI_Bcast(c, n_sample, MPI_DOUBLE, src, MPI_COMM_WORLD);
+    CCTK_VINFO("RESISTIVE-TAU-CLAMP-CELL it=%d one at (x, y, z) = (%.17g, %.17g, %.17g) "
+               "D=%.17g q_before=%.17g dtau=%.17g",
+               it, c[0], c[1], c[2], c[3], c[4], c[5]);
+  }
 }
 
 } // namespace
@@ -121,19 +235,15 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
          first_imp < ns && ODESolvers_IMEXImplicitDiagonal(first_imp) == 0;)
       ++first_imp;
   const int streak_bit = 1 << first_imp;
-  const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
-  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
-  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_order(); // gpu4 E2 (S3)
+  const state_fields st = read_state(CCTK_PASS_CTOC);
   // E06, (e13): under HOFV the repair reads and resets the point values (DEnt_pv included);
   // AsterX_Resistive_RepairApplyHO carries the change to the averages. dEvec is never written.
   const bool ho = use_ho_fv;
   using GFr = GF3D2<CCTK_REAL>;
-  const vec<GFr, 7> U = ho ? vec<GFr, 7>{dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv}
-                           : vec<GFr, 7>{dens, momx, momy, momz, tau, DYe, DEnt};
-  const vec<GF3D2<const CCTK_REAL>, 3> gE = ho ? vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
-                                               : vec<GF3D2<const CCTK_REAL>, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
+  const vec<GFr, 7> U =
+      ho ? vec<GFr, 7>{dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv}
+         : vec<GFr, 7>{dens, momx, momy, momz, tau, DYe, DEnt};
   // The magnetization cap is on iff either resistive ceiling is below 1e100.
   // Every statement it adds below sits in a cap_on branch.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
@@ -150,48 +260,18 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
       });
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
-        const CCTK_REAL s = m.sqrtg, dV = p.dx * p.dy * p.dz;
-        CCTK_REAL mask_local =
-            use_mask ? AsterUtils::calc_avg_v2c(aster_mask_vc, p) : 1.0;
-        if (m.alp < alp_thresh)
-          mask_local = 0.0;
-        if (excise && mask_local != 1.0) {
-          const vec<CCTK_REAL, 3> E{gE(0)(p.I) / s, gE(1)(p.I) / s, gE(2)(p.I) / s};
-          const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
-          const vec<CCTK_REAL, 3> cv_mom{U(1)(p.I), U(2)(p.I), U(3)(p.I)};
-          prim_vars pv = bh_interior_state(*eos_3p, m, E, B, cv_mom, rho_BH, eps_BH,
-                                           vwlim_BH, Ye_atmo);
+        const cell_state c = st.load(p);
+        const metric3 &m = c.m;
+        const vec<CCTK_REAL, 3> &E = c.E;
+        const vec<CCTK_REAL, 3> &B = c.B;
+        const CCTK_REAL dV = p.dx * p.dy * p.dz;
+        if (c.excised) {
+          const prim_vars pv = bh_interior_state(*eos_3p, m, E, B, c.cv.mom, rho_BH, eps_BH,
+                                                 vwlim_BH, Ye_atmo);
           const face_state Un = cons_state(m, pv, em_state{E, B});
-          U(0)(p.I) = Un.D;
-          U(4)(p.I) = Un.tau;
-          U(1)(p.I) = Un.S_lo(0);
-          U(2)(p.I) = Un.S_lo(1);
-          U(3)(p.I) = Un.S_lo(2);
-          U(5)(p.I) = Un.D * pv.Ye;
+          set_totals(U, p.I, Un.D, Un.S_lo, Un.tau, pv.Ye);
           U(6)(p.I) = Un.D * pv.entropy;
-          CCTK_REAL Ex, Ey, Ez;
-          pv.scatter(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
-                     entropy(p.I), velx(p.I), vely(p.I), velz(p.I), pv.w_lor,
-                     Bvecx(p.I), Bvecy(p.I), Bvecz(p.I), Ex, Ey, Ez);
-          const CCTK_REAL W = pv.w_lor,
-                          hW2 = (pv.rho * (1 + pv.eps) + pv.press) * W * W;
-          zvec_x(p.I) = W * pv.vel(0);
-          zvec_y(p.I) = W * pv.vel(1);
-          zvec_z(p.I) = W * pv.vel(2);
-          svec_x(p.I) = hW2 * pv.vel(0);
-          svec_y(p.I) = hW2 * pv.vel(1);
-          svec_z(p.I) = hW2 * pv.vel(2);
-          saved_rho(p.I) = pv.rho;
-          saved_eps(p.I) = pv.eps;
-          saved_Ye(p.I) = pv.Ye;
-          saved_velx(p.I) = pv.vel(0);
-          saved_vely(p.I) = pv.vel(1);
-          saved_velz(p.I) = pv.vel(2);
-          w_lorentz(p.I) = W;
-          const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
-          B_norm(p.I) = sqrt(B2);
-          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
+          st.store(p, m, pv, E, true);
           con2prim_flag(p.I) = 0;
           resistive_c2p_outcome(p.I) = CCTK_REAL(int(c2p_fixedE_outcome::adjusted));
           if (mode == m_final)
@@ -200,11 +280,8 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         }
         const int out0 = int(resistive_c2p_outcome(p.I));
         const int sflag = int(resistive_step_flagged(p.I));
-        const atmosphere atmo = graded_atmosphere(
-            eos_1p, eos_3p, sqrt(p.x * p.x + p.y * p.y + p.z * p.z), r_atmo, rho_abs_min,
-            n_rho_atmo, thermal_eos_atmo, use_press_atmo, p_atmo, n_press_atmo, t_atmo,
-            n_temp_atmo, Ye_atmo, atmo_tol);
-        const bool below = U(0)(p.I) <= s * atmo.rho_cut;
+        const atmosphere atmo = st.atmosphere_at(p);
+        const bool below = U(0)(p.I) <= m.sqrtg * atmo.rho_cut;
         // An adjusted recovery that published atmosphere primitives above the D cut
         // still carries the old totals; repair it so the reset below rebuilds them.
         const bool atmo0 =
@@ -212,27 +289,18 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         const bool need = below ? out0 != 0
                                 : out0 == int(c2p_fixedE_outcome::failed) || atmo0 ||
                                       (mode == m_final && sflag > 0);
-        const vec<CCTK_REAL, 3> E{gE(0)(p.I) / s, gE(1)(p.I) / s, gE(2)(p.I) / s};
-        const vec<CCTK_REAL, 3> B{dBx(p.I) / s, dBy(p.I) / s, dBz(p.I) / s};
         bool rfail = false;
         if (need) {
-          cons_vars cv{U(0)(p.I), {U(1)(p.I), U(2)(p.I), U(3)(p.I)}, U(4)(p.I),
-                       U(5)(p.I),  U(6)(p.I), {dBx(p.I), dBy(p.I), dBz(p.I)}};
-          // Seed from saved_prims, speed capped at vw_lim as the PostStep recovery.
-          vec<CCTK_REAL, 3> v{saved_velx(p.I), saved_vely(p.I), saved_velz(p.I)};
-          const CCTK_REAL vsq = dot3(m, v, v);
-          const CCTK_REAL zsq = vsq < 1 ? vsq / (1 - vsq) : vw_lim * vw_lim;
-          if (vsq >= 1)
-            v *= vw_lim / sqrt(1 + zsq) / sqrt(vsq);
-          CCTK_REAL rs = saved_rho(p.I), es = saved_eps(p.I), ys = saved_Ye(p.I);
-          prim_vars pv(rs, es, ys, eos_3p->press_from_rho_eps_ye(rs, es, ys),
-                       eos_3p->temp_from_rho_eps_ye(rs, es, ys),
-                       eos_3p->kappa_from_rho_eps_ye(rs, es, ys), v, sqrt(1 + zsq), B);
+          cons_vars cv = c.cv;
+          prim_vars pv = st.saved_state(p, c);
           c2p_fixedE_outcome out = c2p_fixedE_outcome::adjusted;
           if (!below) {
-            atmosphere atmo_solve = atmo; // floors are tests only
-            atmo_solve.temp_atmo = eos_3p->rgtemp.min;
-            out = c2p_fixedE(c2p_tol, max_iter, atmo_solve).solve(*eos_3p, pv, cv, m, E);
+            const c2p_fixedE search = st.solver(atmo);
+            out = recover_fixedE(*eos_3p, search, m, cv, E, pv);
+            if (out == c2p_fixedE_outcome::failed && mode == m_final) {
+              clamp_tau(*eos_3p, search, m, E, atmo, p, is_covered(cov, ncov, p.I), a, cv, pv, out);
+              U(4)(p.I) = cv.tau;
+            }
             rfail = out == c2p_fixedE_outcome::failed;
           }
           const bool reset = below || rfail ||
@@ -245,15 +313,8 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             const vec<CCTK_REAL, 3> dS = cv.mom - c0.mom;
             if (cv.dens != c0.dens || cv.tau != c0.tau || dS(0) != 0 || dS(1) != 0 ||
                 dS(2) != 0) {
-              const bool covered = is_covered(cov, ncov, p.I);
-              atomics::Add(a + (covered ? k_nresetc : k_nreset), CCTK_REAL(1));
-              atomics::Add(a + (covered ? k_dDc : k_dD), (cv.dens - c0.dens) * dV);
-              atomics::Add(a + (covered ? k_dTc : k_dT), (cv.tau - c0.tau) * dV);
-              if (!covered) {
-                atomics::Add(a + k_dSx, dS(0) * dV);
-                atomics::Add(a + k_dSy, dS(1) * dV);
-                atomics::Add(a + k_dSz, dS(2) * dV);
-              }
+              log_change(a, is_covered(cov, ncov, p.I) ? k_nresetc : k_nreset, cv.dens - c0.dens,
+                         cv.tau - c0.tau, dS, dV);
             }
             if (cap_on) {
               // A rest atmosphere above either ceiling takes the capped
@@ -268,21 +329,10 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
                 cv.dens = Uc.D;
                 cv.tau = Uc.tau;
                 cv.mom = Uc.S_lo;
-                const vec<CCTK_REAL, 3> dSc = cv.mom - cr.mom;
-                atomics::Add(a + k_ncapr, CCTK_REAL(1));
-                atomics::Add(a + k_rD, (cv.dens - cr.dens) * dV);
-                atomics::Add(a + k_rT, (cv.tau - cr.tau) * dV);
-                atomics::Add(a + k_rSx, dSc(0) * dV);
-                atomics::Add(a + k_rSy, dSc(1) * dV);
-                atomics::Add(a + k_rSz, dSc(2) * dV);
+                log_change(a, k_ncapr, cv.dens - cr.dens, cv.tau - cr.tau, cv.mom - cr.mom, dV);
               }
             }
-            U(0)(p.I) = cv.dens;
-            U(4)(p.I) = cv.tau;
-            U(1)(p.I) = cv.mom(0);
-            U(2)(p.I) = cv.mom(1);
-            U(3)(p.I) = cv.mom(2);
-            U(5)(p.I) = cv.dens * atmo.ye_atmo;
+            set_totals(U, p.I, cv.dens, cv.mom, cv.tau, atmo.ye_atmo);
           }
           if (cap_on) {
             // A recovered cell (re-run recovery) above the cap; cv holds the
@@ -292,27 +342,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
           }
           if (rfail)
             atomics::Add(a + k_nfail, CCTK_REAL(1));
-          CCTK_REAL Ex, Ey, Ez;
-          pv.scatter(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I), entropy(p.I),
-                     velx(p.I), vely(p.I), velz(p.I), pv.w_lor, Bvecx(p.I), Bvecy(p.I),
-                     Bvecz(p.I), Ex, Ey, Ez);
-          const CCTK_REAL W = pv.w_lor, hW2 = (pv.rho * (1 + pv.eps) + pv.press) * W * W;
-          zvec_x(p.I) = W * pv.vel(0);
-          zvec_y(p.I) = W * pv.vel(1);
-          zvec_z(p.I) = W * pv.vel(2);
-          svec_x(p.I) = hW2 * pv.vel(0);
-          svec_y(p.I) = hW2 * pv.vel(1);
-          svec_z(p.I) = hW2 * pv.vel(2);
-          saved_rho(p.I) = pv.rho;
-          saved_eps(p.I) = pv.eps;
-          saved_Ye(p.I) = pv.Ye;
-          saved_velx(p.I) = pv.vel(0);
-          saved_vely(p.I) = pv.vel(1);
-          saved_velz(p.I) = pv.vel(2);
-          w_lorentz(p.I) = W;
-          const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
-          B_norm(p.I) = sqrt(B2);
-          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
+          st.store(p, m, pv, E, true);
           con2prim_flag(p.I) = 0;
           resistive_c2p_outcome(p.I) = CCTK_REAL(int(reset ? c2p_fixedE_outcome::adjusted : out));
         }
@@ -321,44 +351,21 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
           // recovery of the end-of-step totals; the final mode caps it. Outcome,
           // con2prim_flag and the streak are not touched.
           if (!need && mode == m_final) {
-            prim_vars pv(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
-                         entropy(p.I), {velx(p.I), vely(p.I), velz(p.I)}, w_lorentz(p.I), B);
+            prim_vars pv = st.prims(p);
+            pv.Bvec = B;
             if (magnetization_cap(*eos_3p, m, cap_sigma, cap_ibeta, vw_lim, pv)) {
-              const cons_vars c0{U(0)(p.I), {U(1)(p.I), U(2)(p.I), U(3)(p.I)}, U(4)(p.I),
-                                 U(5)(p.I), U(6)(p.I), {dBx(p.I), dBy(p.I), dBz(p.I)}};
-              cap_recovered_totals(m, E, B, pv, c0, dV, a, U, p.I);
-              // Bvec is not written for a cell the kernel does not repair.
-              CCTK_REAL Bx, By, Bz, Ex, Ey, Ez;
-              pv.scatter(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
-                         entropy(p.I), velx(p.I), vely(p.I), velz(p.I), pv.w_lor, Bx, By,
-                         Bz, Ex, Ey, Ez);
-              const CCTK_REAL W = pv.w_lor, hW2 = (pv.rho * (1 + pv.eps) + pv.press) * W * W;
-              zvec_x(p.I) = W * pv.vel(0);
-              zvec_y(p.I) = W * pv.vel(1);
-              zvec_z(p.I) = W * pv.vel(2);
-              svec_x(p.I) = hW2 * pv.vel(0);
-              svec_y(p.I) = hW2 * pv.vel(1);
-              svec_z(p.I) = hW2 * pv.vel(2);
-              saved_rho(p.I) = pv.rho;
-              saved_eps(p.I) = pv.eps;
-              saved_Ye(p.I) = pv.Ye;
-              saved_velx(p.I) = pv.vel(0);
-              saved_vely(p.I) = pv.vel(1);
-              saved_velz(p.I) = pv.vel(2);
-              w_lorentz(p.I) = W;
-              const CCTK_REAL B2 = dot3(m, pv.Bvec, pv.Bvec);
-              B_norm(p.I) = sqrt(B2);
-              b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
+              cap_recovered_totals(m, E, B, pv, c.cv, dV, a, U, p.I);
+              st.store(p, m, pv, E, true);
             }
           }
         }
         U(6)(p.I) = U(0)(p.I) * entropy(p.I);
         if (mode != m_final)
           return;
-        CCTK_REAL st = resistive_fail_streak(p.I);
-        st = ((!below && (sflag & streak_bit)) || rfail) ? st + 1 : 0;
-        if (st >= limit) {
-          atomics::Max(a + k_streak, st);
+        const bool failing = (!below && (sflag & streak_bit)) || rfail;
+        const CCTK_REAL streak = failing ? resistive_fail_streak(p.I) + 1 : 0;
+        if (streak >= limit) {
+          atomics::Max(a + k_streak, streak);
           atomics::Add(a + k_nlimit, CCTK_REAL(1));
           if (atomics::Add(a + k_have, CCTK_REAL(1)) == 0) {
             a[k_x] = p.x;
@@ -368,7 +375,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             a[k_B] = sqrt(dot3(m, B, B));
           }
         }
-        resistive_fail_streak(p.I) = st;
+        resistive_fail_streak(p.I) = streak;
       });
 }
 
@@ -412,10 +419,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = acc();
   CCTK_REAL loc[k_n], sum[k_n];
-  for (int i = 0; i < k_n; ++i) {
-    loc[i] = a[i];
-    a[i] = 0;
-  }
+  std::copy(a, a + k_n, loc);
+  clear(a);
   MPI_Allreduce(loc, sum, k_n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   static const char *const tag[] = {"", "-REGRID", "-RESTRICT"};
   if (sum[k_nreset] > 0 || sum[k_nresetc] > 0)
@@ -436,20 +441,10 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
                  double(sum[k_rSx]), double(sum[k_rSy]), double(sum[k_rSz]));
   }
   if (cur_mode == m_final) {
-    report_tau_clamp(int(cctk_iteration), sum[k_cT] + sum[k_rT]);
+    report_tau_clamp(cctk_iteration, loc, sum);
     // Every flagged/rfail cell in m_final was reset to atmosphere and marked adjusted above.
     *resistive_nflag_after_repair = 0;
-    CCTK_INT *const cnt = stage_counters();
-    long long lc[n_counters], gc[n_counters];
-    for (int i = 0; i < n_counters; ++i) {
-      lc[i] = cnt[i];
-      cnt[i] = 0;
-    }
-    MPI_Allreduce(lc, gc, n_counters, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
-    CCTK_VINFO("RESISTIVE-COUNTERS it=%d stage=%d flagged=%lld adjusted=%lld cap_hits=%lld "
-               "after_repair=%d",
-               int(cctk_iteration), int(*resistive_imex_stage), gc[cnt_flagged],
-               gc[cnt_adjusted], gc[cnt_cap_hits], int(*resistive_nflag_after_repair));
+    report_counters(cctk_iteration, *resistive_imex_stage, *resistive_nflag_after_repair);
     if (sum[k_nlimit] > 0) {
       if (loc[k_have] > 0)
         CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d streak=%d >= %d in %d cells; one at "

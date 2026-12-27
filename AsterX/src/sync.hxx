@@ -31,6 +31,9 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
+// Same-level ghost exchange and outer boundary conditions of `groups`; the validity marks stay.
+void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups);
+
 // True if AsterX_RestrictFluxes leaves face averages in flux_*, Eflux_* (and
 // Qflux_*, PsiEflux_*), so that the right-hand side takes plain differences.
 bool fluxes_are_face_averages();

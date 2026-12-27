@@ -312,7 +312,7 @@ CCTK_REAL a_zface TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"'
 # conservative, order 1 (CarpetX maps it to the order-2 conservative cell-centred stencil,
 # the same operator as ddf order 3), chosen because it conserves the charge across coarse-fine boundaries and leaks least in AMR tests. The *_pv copies keep minmod 1.
 
-CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
+CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" implicit_step_sets_dependents="yes" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
 {
   dEx, dEy, dEz
 } "Densitized electric field components: sqrt(det(gamma_ij))*E^k"
@@ -352,11 +352,6 @@ CCTK_REAL dEvec_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1
 {
   dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp
 } "Scratch for the implicit E update"
-
-CCTK_REAL cons_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1    -1 +1 +1    +1 -1 +1    +1 +1 -1    +1 +1 +1    +1 +1 +1    +1 +1 +1} checkpoint="no"' "HOFV stage-0 and AdjustPV D_d fluid scratch"
-{
-  dens_imp_tmp, momx_imp_tmp, momy_imp_tmp, momz_imp_tmp, tau_imp_tmp, DYe_imp_tmp, DEnt_imp_tmp
-} "Fluid scratch with the components of cons_vector"
 
 CCTK_REAL Qface_low_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on x faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on y faces (0.0 or 1.0)"

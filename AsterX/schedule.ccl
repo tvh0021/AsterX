@@ -65,17 +65,14 @@ if (use_resistive)
   # Shared blocks may READS these groups, so they have storage in every
   # resistive run; non-HOFV runs keep them zero (AsterX_Resistive_InitPointValues).
   STORAGE: dEvec_pv[2] dEvec_imp_tmp Qface_low_x Qface_low_y Qface_low_z Qcons_pv[2] psi_E_pv[2]
-  if (use_ho_fv)
-  {
-    STORAGE: cons_imp_tmp
-  }
+  STORAGE: Jvec_cc
 
   if (CCTK_Equals(resistive_charge_mode, "evolved"))
   {
     STORAGE: Qcons[timelevels] Qcons_rhs psi_E[timelevels] psi_E_rhs
     STORAGE: Qflux_x Qflux_y Qflux_z
     STORAGE: PsiEflux_x PsiEflux_y PsiEflux_z
-    STORAGE: Jflux_x Jflux_y Jflux_z Jvec_cc
+    STORAGE: Jflux_x Jflux_y Jflux_z
   }
 
   if (resistive_output_projection)
@@ -198,16 +195,16 @@ if (use_resistive)
     {
       LANG: C
       READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: HydroBaseX::vel(everywhere) w_lorentz(everywhere) dEvec(interior) dB(everywhere)
+      READS: HydroBaseX::vel(everywhere) diagnostics(everywhere) dEvec(interior) dB(everywhere)
       READS: resistive_imex_stage(everywhere) Jbar_cond(interior) dEvec_pv(everywhere) LOflag(everywhere)
-      WRITES: dEvec_rhs(interior) Jbar_cond(interior)
+      WRITES: dEvec_rhs(interior) Jbar_cond(interior) Jvec_cc(interior)
     } "Stiff source of the electric field at the stage state (c8)"
 
     SCHEDULE GROUP AsterX_Resistive_ImplicitStepGroup IN ODESolvers_ImplicitStep
     {
     } "Resistive implicit stage solve"
 
-    # gpu4 D1: the stage diagnostic (gates T-kick, T-2) on the stage base the solve reads.
+    # The routines that read a state all read the same groups as the recovery.
     if (debug_mode)
     {
       SCHEDULE AsterX_Resistive_StageDiag IN AsterX_Resistive_ImplicitStepGroup BEFORE AsterX_Resistive_ImplicitStep_Solve
@@ -215,7 +212,7 @@ if (use_resistive)
         LANG: C
         READS: AsterMasks::aster_mask_vc(everywhere)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
+        READS: cons_vector(interior) dB(interior) dEvec(interior) diagnostics(interior)
         READS: cons_vector_pv(interior) dEvec_pv(interior)
         READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
         READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
@@ -229,77 +226,37 @@ if (use_resistive)
       } "Reduce and print RESISTIVE-STAGEDIAG"
     }
 
-    # Evolved charge: the solve also stores the stage current Jvec_cc.
-    if (CCTK_Equals(resistive_charge_mode, "evolved"))
+    SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
     {
-      SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
-        READS: cons_vector_pv(interior) dEvec_pv(everywhere) LOflag(interior)
-        READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
-        READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
-        READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
-        WRITES: dEvec(interior) Jbar_cond(interior) resistive_step_flagged(interior)
-        WRITES: Jvec_cc(interior) dEvec_imp_tmp(interior)
-        SYNC: Jvec_cc dEvec_imp_tmp
-      } "Solve the implicit stage for E (c5), flag failed cells, store and sync the stage current"
-    }
-    else
-    {
-      SCHEDULE AsterX_Resistive_ImplicitStep_Solve IN AsterX_Resistive_ImplicitStepGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) w_lorentz(interior)
-        READS: cons_vector_pv(interior) dEvec_pv(everywhere) LOflag(interior)
-        READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior)
-        READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior) HydroBaseX::Bvec(interior)
-        READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
-        WRITES: dEvec(interior) Jbar_cond(interior) resistive_step_flagged(interior)
-        WRITES: dEvec_imp_tmp(interior)
-        SYNC: dEvec_imp_tmp
-      } "Solve the implicit stage for E (c5), flag failed cells"
-    }
+      LANG: C
+      READS: AsterMasks::aster_mask_vc(everywhere)
+      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+      READS: cons_vector(interior) dB(interior) dEvec(interior)
+      READS: cons_vector_pv(interior) dEvec_pv(everywhere) LOflag(interior)
+      READS: saved_prims(interior)
+      READS: resistive_imex_stage(everywhere) Jbar_cond(interior) resistive_step_flagged(interior)
+      WRITES: dEvec(interior) Jbar_cond(interior) resistive_step_flagged(interior)
+      WRITES: dEvec_imp_tmp(interior) Jvec_cc(interior)
+      WRITES: con2prim_flag(interior) diagnostics(interior) AsterMasks::aster_mask_cc(interior)
+      WRITES: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
+      WRITES: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+      WRITES: saved_prims(interior) zvec(interior) svec(interior)
+      WRITES: Evec(interior) resistive_c2p_outcome(interior)
+    } "Solve the implicit stage for E and the primitives (c5), flag failed cells"
     if (use_ho_fv)
     {
-      SCHEDULE AsterX_Resistive_RefillImpTmpGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_ImplicitStep_Write {
+      SCHEDULE AsterX_Resistive_SyncIncrement IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_ImplicitStep_Write
+      {
         LANG: C
         OPTIONS: global
-      } "Refill periodic dEvec_imp_tmp ghosts when outer faces lack a symmetry or BC"
-      SCHEDULE AsterX_Resistive_ImplicitStep_SolveGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_RefillImpTmpGhosts BEFORE AsterX_Resistive_ImplicitStep_Write
+      } "Exchange the stage increment of E"
+      SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_AdvanceStage
       {
         LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: dB(everywhere) w_lorentz(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
-        READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere)
-        READS: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere) HydroBaseX::Bvec(everywhere)
-        READS: dEvec_imp_tmp(interior)
-      } "Stage increment in the first ghost layer of faces without a symmetry or BC"
-      if (CCTK_Equals(resistive_charge_mode, "evolved"))
-      {
-        SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE (AsterX_Resistive_AdvanceStage AsterX_Resistive_BuildImplicitJFlux)
-        {
-          LANG: C
-          READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
-          READS: Jvec_cc(interior)
-          WRITES: dEvec(interior) Jvec_cc(interior)
-          SYNC: Jvec_cc
-        } "Apply A_d of the stage increment to E and the stage current (e5)"
-      }
-      else
-      {
-        SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_AdvanceStage
-        {
-          LANG: C
-          READS: dEvec_imp_tmp(interior) LOflag(everywhere) dEvec(interior)
-          WRITES: dEvec(interior)
-        } "Apply A_d of the stage increment to E (e5)"
-      }
+        READS: dEvec_imp_tmp(everywhere) LOflag(everywhere) dEvec(interior) dEvec_pv(everywhere)
+        READS: Jvec_cc(interior)
+        WRITES: dEvec(interior) dEvec_pv(everywhere) Jvec_cc(interior)
+      } "Add the stage increment to the point values and its cell average to E and the current (e5)"
     }
 
     # Evolved charge: the charge leaves through the current that
@@ -307,52 +264,35 @@ if (use_resistive)
     # stage-0 RHS or stage current, restricted fine-to-coarse like the explicit fluxes.
     if (CCTK_Equals(resistive_charge_mode, "evolved"))
     {
-      SCHEDULE AsterX_Resistive_SyncStage0RE IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
+      SCHEDULE GROUP AsterX_Resistive_JFluxGroup IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
       {
-        LANG: C
-        OPTIONS: global
-        SYNC: dEvec_rhs
-      } "Synchronize the stage-0 stiff E RHS"
-      SCHEDULE AsterX_Resistive_RefillStage0REGhosts IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_SyncStage0RE BEFORE AsterX_Resistive_BuildStage0RFlux
-      {
-        LANG: C
-        OPTIONS: global
-      } "Refill periodic dEvec_rhs ghosts when outer faces lack a symmetry or BC"
-      SCHEDULE AsterX_Resistive_BuildStage0RFlux IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_SyncStage0RE
-      {
-        LANG: C
-        READS: dEvec_rhs(interior) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-        WRITES: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
       } "Face fluxes of the stage-0 stiff E RHS"
-      SCHEDULE AsterX_Resistive_RestrictStage0RFlux IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_BuildStage0RFlux
+      SCHEDULE GROUP AsterX_Resistive_JFluxGroup IN AsterX_Resistive_ImplicitStepGroup AFTER (AsterX_Resistive_ImplicitStep_Solve AsterX_Resistive_ImplicitStep_Write)
+      {
+      } "Face fluxes of the stage current"
+      SCHEDULE AsterX_Resistive_SyncStageCurrent IN AsterX_Resistive_JFluxGroup
       {
         LANG: C
         OPTIONS: global
-      } "Restrict the stage-0 current fluxes fine-to-coarse"
-      SCHEDULE AsterX_Resistive_WriteStage0RQ IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_RestrictStage0RFlux BEFORE AsterX_Resistive_AdvanceStage
-      {
-        LANG: C
-        READS: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
-        WRITES: Qcons_rhs(interior) psi_E_rhs(interior)
-      } "Stage-0 stiff RHS of the charge; Psi_E has none"
-
-      SCHEDULE AsterX_Resistive_RefillImplicitJGhosts IN AsterX_Resistive_ImplicitStepGroup AFTER (AsterX_Resistive_ImplicitStep_Solve AsterX_Resistive_ImplicitStep_Write) BEFORE AsterX_Resistive_BuildImplicitJFlux
-      {
-        LANG: C
-        OPTIONS: global
-      } "Refill periodic Jvec_cc ghosts when outer faces lack a symmetry or BC"
-      SCHEDULE AsterX_Resistive_BuildImplicitJFlux IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve
+      } "Exchange the stage current"
+      SCHEDULE AsterX_Resistive_BuildJFlux IN AsterX_Resistive_JFluxGroup AFTER AsterX_Resistive_SyncStageCurrent
       {
         LANG: C
         READS: Jvec_cc(interior) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
         WRITES: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
       } "Face fluxes of the stage current"
-      SCHEDULE AsterX_Resistive_RestrictImplicitJFlux IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_BuildImplicitJFlux
+      SCHEDULE AsterX_Resistive_RestrictJFlux IN AsterX_Resistive_JFluxGroup AFTER AsterX_Resistive_BuildJFlux
       {
         LANG: C
         OPTIONS: global
-      } "Restrict the stage current fluxes fine-to-coarse"
-      SCHEDULE AsterX_Resistive_UpdateQconsImplicit IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_RestrictImplicitJFlux BEFORE AsterX_Resistive_AdvanceStage
+      } "Restrict the current fluxes fine-to-coarse"
+      SCHEDULE AsterX_Resistive_WriteStage0RQ IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_JFluxGroup BEFORE AsterX_Resistive_AdvanceStage
+      {
+        LANG: C
+        READS: Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
+        WRITES: Qcons_rhs(interior) psi_E_rhs(interior)
+      } "Stage-0 stiff RHS of the charge; Psi_E has none"
+      SCHEDULE AsterX_Resistive_UpdateQconsImplicit IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_JFluxGroup BEFORE AsterX_Resistive_AdvanceStage
       {
         LANG: C
         READS: Qcons(interior) Jflux_x(interior) Jflux_y(interior) Jflux_z(interior)
@@ -413,7 +353,7 @@ if (use_resistive)
     READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
     WRITES: resistive_nflag_after_repair(everywhere)
   } "Reduce and print the repair totals and counters; act on the fail streak"
-  SCHEDULE AsterX_ApplyOuterBCOnPrim AS AsterX_Resistive_RepairOuterBC IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairReport
+  SCHEDULE AsterX_Resistive_ApplyOuterBC AS AsterX_Resistive_RepairOuterBC IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairReport
   {
     LANG: C
     OPTIONS: global
@@ -435,53 +375,6 @@ if (use_resistive)
       LANG: C
       OPTIONS: global
     } "End-of-step repair"
-    # Changes tau of the cells the repair is about to reset; the repair then runs as usual
-    # and prints the clamp's log line (resistive_tau_clamp.cxx).
-    SCHEDULE GROUP AsterX_Resistive_TauClampGroup AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve) BEFORE (AsterX_Resistive_SetRepairMode AsterX_Resistive_EndOfStepRepair)
-    {
-    } "Tau clamp of cells that fail the end-of-step recovery"
-    if (use_ho_fv)
-    {
-      # The change of the point values goes to the averages by the routines of the repair.
-      SCHEDULE AsterX_SetPVConsnMinus1 AS AsterX_Resistive_TauClampSnapshot IN AsterX_Resistive_TauClampGroup BEFORE AsterX_Resistive_TauClamp
-      {
-        LANG: C
-        READS: cons_vector(everywhere) cons_vector_pv(everywhere) cons_pv_iter(everywhere)
-        WRITES: rhs_vector(everywhere)
-      } "Keep the point values before the tau clamp"
-      SCHEDULE AsterX_Resistive_TauClamp IN AsterX_Resistive_TauClampGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
-        READS: HydroBaseX::rho(interior)
-        READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior)
-        WRITES: cons_vector_pv(interior)
-        SYNC: cons_vector_pv
-      } "Tau clamp on the point values"
-      SCHEDULE AsterX_Resistive_RepairApplyHO AS AsterX_Resistive_TauClampApplyHO IN AsterX_Resistive_TauClampGroup AFTER AsterX_Resistive_TauClamp
-      {
-        LANG: C
-        READS: cons_vector_pv(everywhere) rhs_vector(everywhere) LOflag(everywhere) cons_vector(interior)
-        WRITES: cons_vector(interior)
-        SYNC: cons_vector
-      } "Carry the clamped tau to the cell averages (e13)"
-    }
-    else
-    {
-      SCHEDULE AsterX_Resistive_TauClamp IN AsterX_Resistive_TauClampGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
-        READS: HydroBaseX::rho(interior)
-        READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior)
-        WRITES: cons_vector(interior)
-        SYNC: cons_vector
-      } "Tau clamp"
-    }
   }
   # CarpetX does not prolongate the per-step flags onto a new level; restart them as PRESTEP does.
   SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RegridResetFlags AT CCTK_POSTREGRID BEFORE ODESolvers_PostStep
@@ -506,17 +399,17 @@ if (use_resistive)
   {
   } "Repair, report, boundary and Tmunu refresh"
 
-  SCHEDULE AsterX_Resistive_ResetStage AT CCTK_POST_RECOVER_VARIABLES
+  SCHEDULE AsterX_Resistive_ResetStage AT CCTK_POST_RECOVER_VARIABLES AFTER ODESolvers_PostStep
   {
     LANG: C
     OPTIONS: global
     WRITES: resistive_imex_stage(everywhere)
   } "Define the stage index after a restart"
-  SCHEDULE AsterX_Resistive_ResetCounters AT CCTK_POST_RECOVER_VARIABLES
+  SCHEDULE AsterX_Resistive_ResetCounters AT CCTK_POST_RECOVER_VARIABLES BEFORE ODESolvers_PostStep
   {
     LANG: C
     OPTIONS: global
-    WRITES: resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    WRITES: resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere) resistive_imex_stage(everywhere)
   } "Define the stage and repair counters after a restart"
   SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RecoverResetFlags AT CCTK_POST_RECOVER_VARIABLES BEFORE ODESolvers_PostStep
   {
@@ -793,7 +686,7 @@ if (use_deriv_shock_detector)
     WRITES: LOflag_p(everywhere)
   } "Copy of LOflag to previous timelevel after regrid."
 
-  if (use_ho_fv && shock_pv_fallback)
+  if (use_ho_fv && (shock_pv_fallback || use_resistive))
   {
     SCHEDULE GROUP AsterX_AdjustConsPostStepGroup IN CCTK_EVOL AFTER AsterX_LOFlagGroup BEFORE (ODESolvers_Solve ODESolvers_Solve_Subcycling)
     {
@@ -846,7 +739,10 @@ if (use_deriv_shock_detector)
     }
     else
     {
-      # Sync, PV solve, mask, read-only Con2Prim, outer boundaries.
+      # The first stage of the step takes over dB and the point values found here.
+      SCHEDULE GROUP AsterX_Con2PrimGroup IN AsterX_AdjustConsPostStepGroup BEFORE AsterX_Resistive_PostStepGroup
+      {
+      } "B from A with the updated flags"
       SCHEDULE GROUP AsterX_Resistive_PostStepGroup IN AsterX_AdjustConsPostStepGroup
       {
       } "Recalculate the resistive point values and prims"
@@ -1155,12 +1051,13 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     SYNC: dEvec
   } "Synchronize the electric field"
 
-  SCHEDULE AsterX_Con2Prim AS AsterX_Resistive_Con2Prim IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync
+  SCHEDULE AsterX_Resistive_Con2Prim IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync
   {
     LANG: C
     READS: AsterMasks::aster_mask_vc(everywhere)
     READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
     READS: cons_vector(everywhere) dB(everywhere) dEvec(everywhere)
+    READS: resistive_imex_stage(everywhere)
     READS: saved_prims(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
     WRITES: con2prim_flag(everywhere)
     WRITES: diagnostics(everywhere)
@@ -1176,13 +1073,20 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     # The ideal WHILE group a second time; the resistive fields join it.
     SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PostStepGroup AFTER (AsterX_Resistive_Sync AsterX_Resistive_SyncCharge) BEFORE AsterX_Resistive_Con2Prim
     {
-    } "Deconvolve the cell averages to point values"
+    } "Deconvolve the cell averages to point values; charge mask"
     SCHEDULE AsterX_SetConsIter IN AsterX_Resistive_PVSolve
     {
       LANG: C
       OPTIONS: global
       WRITES: cons_pv_iter(everywhere)
     } "Start counter for PV cons iterative calculation"
+    SCHEDULE AsterX_Resistive_KeepPointValues IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter BEFORE AsterX_PVConsSolve
+    {
+      LANG: C
+      OPTIONS: global
+      READS: resistive_imex_stage(everywhere) cons_pv_iter(everywhere)
+      WRITES: cons_pv_iter(everywhere)
+    } "Keep the point values of a checkpoint"
     SCHEDULE GROUP AsterX_PVConsSolve IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter WHILE AsterX::cons_pv_iter
     {
     } "Iteratively calculate point valued cons"
@@ -1223,7 +1127,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
         WRITES: dEvec_pv(everywhere)
       } "Iterate the point values of E (e2)"
     }
-    SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_PVSolve BEFORE AsterX_Resistive_Con2Prim
+    SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PVSolve AFTER AsterX_PVConsSolve
     {
       LANG: C
       READS: LOflag(everywhere)
@@ -1240,7 +1144,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     } "Zero the HOFV point values and charge mask so shared blocks can read them"
   }
 
-  SCHEDULE AsterX_ApplyOuterBCOnPrim AS AsterX_Resistive_ApplyOuterBC IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim
+  SCHEDULE AsterX_Resistive_ApplyOuterBC IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Con2Prim
   {
     LANG: C
     OPTIONS: global
@@ -1291,70 +1195,94 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     } "Synchronize the charge and the GLM scalar after recovery"
   }
 
-  # gpu4 D1 (DESIGN 3.4, ledger K014(2)): under ODESolvers::imex_stage_base_poststep =
-  # "light" the driver calls ODESolvers_PreImplicitStep instead of ODESolvers_PostStep on
-  # an IMEX stage base before its implicit solve, and keeps the dependents of the state
-  # vector (the HydroBaseX primitives the solve seeds from, Evec, fluxes, Tmunu) valid
-  # with their previous-stage values. Linear routines only: the metric at the stage time,
-  # ghost sync and outer boundary conditions of every evolved group, B from A, the point
-  # values of the stage base and the charge mask. No recovery, floors, repair,
-  # primitive boundary conditions or Tmunu. AsterX_LightSync is scheduled directly in
-  # ODESolvers_PreImplicitStep so that test thorns can wrap it as they wrap AsterX_Sync
-  # in ODESolvers_PostStep.
-  SCHEDULE GROUP ADMBaseX_SetADMVars IN ODESolvers_PreImplicitStep
+  # A stage state before its implicit solve needs only the linear part of ODESolvers_PostStep:
+  # ghosts and outer boundaries of the evolved groups, B from A, point values and the charge mask.
+  # The solve starts from the primitives of the previous stage and leaves those of the solved
+  # state, so ODESolvers_PostImplicitStep only exchanges what the solve has changed. Both groups
+  # are called with ODESolvers::imex_stage_base_poststep = "light"; the driver falls back to
+  # ODESolvers_PostStep before and after the solve where they do not suffice.
+  # AsterX_LightSync is scheduled directly in ODESolvers_PreImplicitStep so that other thorns can
+  # wrap it as they wrap AsterX_Sync in ODESolvers_PostStep.
+  SCHEDULE AsterX_Sync AS AsterX_LightSync IN ODESolvers_PreImplicitStep
   {
-  } "Set ADM variables at the stage time"
-
-  if (CCTK_Equals(resistive_charge_mode, "evolved"))
-  {
-    SCHEDULE AsterX_Sync AS AsterX_LightSync IN ODESolvers_PreImplicitStep AFTER ADMBaseX_SetADMVars
-    {
-      LANG: C
-      OPTIONS: global
-      SYNC: cons_vector Avec_x Avec_y Avec_z Psi IG
-      SYNC: dEvec Qcons psi_E
-    } "Light stage base: synchronize and apply outer boundaries to the evolved groups"
-  }
-  else
-  {
-    SCHEDULE AsterX_Sync AS AsterX_LightSync IN ODESolvers_PreImplicitStep AFTER ADMBaseX_SetADMVars
-    {
-      LANG: C
-      OPTIONS: global
-      SYNC: cons_vector Avec_x Avec_y Avec_z Psi IG
-      SYNC: dEvec
-    } "Light stage base: synchronize and apply outer boundaries to the evolved groups"
-  }
+    LANG: C
+    OPTIONS: global
+    SYNC: cons_vector Avec_x Avec_y Avec_z Psi IG dEvec
+  } "Synchronize and apply outer boundaries to the evolved groups"
 
   SCHEDULE GROUP AsterX_Resistive_PreImplicitStepGroup IN ODESolvers_PreImplicitStep AFTER AsterX_LightSync
   {
-  } "Light stage base: B from A, point values, charge mask (no primitive recovery)"
+  } "B from A, point values and charge mask of a stage state before its implicit solve"
 
   # In resistive mode AsterX_Con2PrimGroup holds only the B-from-A chain (row 274).
   SCHEDULE GROUP AsterX_Con2PrimGroup IN AsterX_Resistive_PreImplicitStepGroup
   {
-  } "B from A on the stage base"
+  } "B from A"
+
+  SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncSolved IN ODESolvers_PostImplicitStep
+  {
+    LANG: C
+    OPTIONS: global
+    SYNC: dEvec saved_prims
+  } "Synchronize what the implicit solve has changed"
+
+  if (CCTK_Equals(resistive_charge_mode, "evolved"))
+  {
+    SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncChargeLight IN ODESolvers_PreImplicitStep BEFORE AsterX_Resistive_PreImplicitStepGroup
+    {
+      LANG: C
+      OPTIONS: global
+      SYNC: Qcons psi_E
+    } "Synchronize the charge and the GLM scalar"
+    SCHEDULE AsterX_Sync AS AsterX_Resistive_SyncChargeSolved IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncSolved
+    {
+      LANG: C
+      OPTIONS: global
+      SYNC: Qcons
+    } "Synchronize the charge after the implicit solve"
+    if (use_ho_fv)
+    {
+      SCHEDULE GROUP AsterX_Resistive_PVSolve IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncChargeSolved BEFORE AsterX_Resistive_Con2PrimRefinement
+      {
+      } "Point values of the charge after the implicit solve"
+    }
+  }
 
   if (use_ho_fv)
   {
     SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
     {
-    } "Deconvolve the stage-base cell averages to point values"
-    SCHEDULE AsterX_Resistive_SetQfaceLow AS AsterX_Resistive_SetQfaceLowLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Resistive_PVSolve
-    {
-      LANG: C
-      READS: LOflag(everywhere)
-      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "Low-order charge mask on the shock faces of the stage base (a16-e)"
+    } "Deconvolve the cell averages to point values"
   }
-  else
+
+  SCHEDULE AsterX_Resistive_Con2PrimRefinement IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncSolved
   {
-    SCHEDULE AsterX_Resistive_InitPointValues AS AsterX_Resistive_InitPointValuesLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
+    LANG: C
+    READS: AsterMasks::aster_mask_vc(everywhere)
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: cons_vector(everywhere) dB(everywhere) dEvec(everywhere)
+    READS: saved_prims(everywhere) cons_vector_pv(everywhere) dEvec_pv(everywhere)
+    READS: con2prim_flag(interior) diagnostics(interior) AsterMasks::aster_mask_cc(interior)
+    READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
+    READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
+    READS: zvec(interior) svec(interior) Evec(interior) resistive_c2p_outcome(interior)
+    WRITES: con2prim_flag(everywhere) diagnostics(everywhere) AsterMasks::aster_mask_cc(everywhere)
+    WRITES: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::press(everywhere) HydroBaseX::Bvec(everywhere)
+    WRITES: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere)
+    WRITES: saved_prims(everywhere) zvec(everywhere) svec(everywhere)
+    WRITES: Evec(everywhere) resistive_c2p_outcome(everywhere)
+  } "Recover the primitives where the exchange of E took values from another level"
+
+  SCHEDULE AsterX_Resistive_ApplyOuterBC AS AsterX_Resistive_SolvedOuterBC IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_Con2PrimRefinement
+  {
+    LANG: C
+    OPTIONS: global
+  } "Exchange the primitives and Evec and apply their outer boundary conditions"
+  if (update_tmunu)
+  {
+    SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SolvedOuterBC
     {
-      LANG: C
-      WRITES: dEvec_pv(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
-      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "Zero the HOFV point values and charge mask (DECISION B)"
+    } "Tmunu of the solved stage state"
   }
 }
 
