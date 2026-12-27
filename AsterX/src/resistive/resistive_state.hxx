@@ -103,34 +103,15 @@ struct state_fields {
       return prim_vars(atmo.rho_atmo, atmo.eps_atmo, atmo.ye_atmo, atmo.press_atmo,
                        atmo.temp_atmo, atmo.entropy_atmo, {0, 0, 0}, 1, c.B);
     const c2p_fixedE search = solver(atmo);
-    const CCTK_REAL ye = fmin(fmax(eos.rgye.min, c.cv.DYe / c.cv.dens), eos.rgye.max);
-    out = c2p_fixedE_outcome::closed;
     prim_vars pv;
     if (solved) {
       pv = *solved;
-      pv.Ye = ye;
+      pv.Ye = fmin(fmax(eos.rgye.min, c.cv.DYe / c.cv.dens), eos.rgye.max);
+      out = c2p_fixedE_outcome::closed;
       if (search.is_closed(eos, pv, c.cv, m, c.E))
         return pv;
     }
-    // The Newton iteration of the implicit solve without conduction (K = 0). From the last
-    // state it is cheaper than the bracketed search below, which stays the reference: a root
-    // far from the last state is left to it.
-    const prim_vars seed = saved_state(p, c);
-    const CCTK_REAL s = m.sqrtg;
-    const stage_problem pb{c.cv.dens / s, (c.cv.tau + c.cv.dens) / s, c.cv.mom / s, c.B, c.E,
-                           0, (eos.gamma - 1) / eos.gamma};
-    imp_params ip;
-    ip.tol = 1e-13;
-    ip.max_iter = 8;
-    const vec<CCTK_REAL, 3> w0 = seed.w_lor * seed.vel;
-    const newton_attempt at = stage_newton(m, pb, w0, ip);
-    const vec<CCTK_REAL, 3> dw = at.pt.w - w0;
-    if (at.ok && dot3(m, dw, dw) < 0.01 * (1 + dot3(m, w0, w0))) {
-      pv = stage_prims(eos, pb, at.pt, ye);
-      if (search.is_closed(eos, pv, c.cv, m, c.E))
-        return pv;
-    }
-    pv = seed;
+    pv = saved_state(p, c);
     cons_vars cv = c.cv;
     out = search.solve(eos, pv, cv, m, c.E);
     return pv;
