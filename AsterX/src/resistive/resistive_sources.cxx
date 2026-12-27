@@ -1,5 +1,5 @@
-// Right-hand side of resistive runs besides the hydro flux differences of AsterX_RHS:
-//   AsterX_Resistive_SourceTerms  geometric sources of tau and S_i, and dEvec_rhs
+// Right-hand side of the cell-centred variables of resistive runs (AsterX_RHS has the potentials):
+//   AsterX_Resistive_SourceTerms  geometric sources and flux differences of the fluid and E
 //   AsterX_Resistive_ChargeRHS    everything an evolved charge adds
 //   AsterX_Resistive_Freeze*      zero right-hand sides under freeze_evolution
 
@@ -134,7 +134,12 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
   const vec<GFc, 3> gf_beta{betax, betay, betaz};
   const smat<GFc, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   const smat<GFc, 3> gf_K{kxx, kxy, kxz, kyy, kyz, kzz};
-  const vec<vec<GFc, 3>, 3> gf_fE{{fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
+  const std::array<GF3D2<CCTK_REAL>, 10> rhs{densrhs, DEntrhs, DYe_rhs, taurhs, momxrhs,
+                                             momyrhs, momzrhs, dExrhs,  dEyrhs, dEzrhs};
+  const std::array<vec<GFc, 3>, 10> flux{
+      {{fxdens, fydens, fzdens}, {fxDEnt, fyDEnt, fzDEnt}, {fxDYe, fyDYe, fzDYe},
+       {fxtau, fytau, fztau}, {fxmomx, fymomx, fzmomx}, {fxmomy, fymomy, fzmomy},
+       {fxmomz, fymomz, fzmomz}, {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}}};
   const vec<GFc, 3> gf_dE = ho ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
                                : vec<GFc, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
   const vec<GFc, 3> gf_low{Qface_low_x, Qface_low_y, Qface_low_z};
@@ -246,30 +251,29 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
         return *q + weight / 24 * (q[-1] + q[1] + q[-layout.dj] + q[layout.dj] +
                                    q[-layout.dk] + q[layout.dk] - 6 * *q);
     };
-    const auto div_E = [&](const int i) ARITH_INLINE {
-      const auto &F = gf_fE(i);
+    const auto div = [&](const int n) ARITH_INLINE {
+      const auto &F = flux[n];
       return w2 * ((F(0)(p.I + p.DI[0]) - F(0)(p.I)) / dx[0] +
                    (F(1)(p.I + p.DI[1]) - F(1)(p.I)) / dx[1] +
                    (F(2)(p.I + p.DI[2]) - F(2)(p.I)) / dx[2]);
     };
     const CCTK_REAL w_E = std::fmax(w, average_E);
-    densrhs(p.I) = 0;
-    DEntrhs(p.I) = 0;
-    DYe_rhs(p.I) = 0;
-    taurhs(p.I) = mean(0, w);
-    momxrhs(p.I) = mean(1, w);
-    momyrhs(p.I) = mean(2, w);
-    momzrhs(p.I) = mean(3, w);
-    dExrhs(p.I) = mean(4, w_E) - div_E(0);
-    dEyrhs(p.I) = mean(5, w_E) - div_E(1);
-    dEzrhs(p.I) = mean(6, w_E) - div_E(2);
+    densrhs(p.I) = -div(0);
+    DEntrhs(p.I) = -div(1);
+    DYe_rhs(p.I) = -div(2);
+    taurhs(p.I) = mean(0, w) - div(3);
+    momxrhs(p.I) = mean(1, w) - div(4);
+    momyrhs(p.I) = mean(2, w) - div(5);
+    momzrhs(p.I) = mean(3, w) - div(6);
+    dExrhs(p.I) = mean(4, w_E) - div(7);
+    dEyrhs(p.I) = mean(5, w_E) - div(8);
+    dEzrhs(p.I) = mean(6, w_E) - div(9);
   });
   if (!two_point)
     grid.loop_int_device<1, 1, 1>(
         grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          dExrhs(p.I) += flux_diff(gf_fE(0), p);
-          dEyrhs(p.I) += flux_diff(gf_fE(1), p);
-          dEzrhs(p.I) += flux_diff(gf_fE(2), p);
+          for (int n = 0; n < 10; ++n)
+            rhs[n](p.I) += flux_diff(flux[n], p);
         });
 }
 

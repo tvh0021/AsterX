@@ -18,6 +18,7 @@
 #include "eigenvalues.hxx"
 #include "fluxes.hxx"
 #include "reconstruct.hxx"
+#include "resistive/resistive_rhs.hxx"
 #include "setup_eos.hxx"
 
 namespace AsterX {
@@ -1549,11 +1550,13 @@ extern "C" void AsterX_CalcAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
   const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
 
-  // Resistive runs take flux-CT here; AsterX_Resistive_CalcEdgeEMF replaces it.
+  // Resistive runs take flux-CT, or the upwind CT of AsterX_Resistive_CalcEdgeEMF.
   const bool uct = use_uct && !use_resistive;
-  CalcE<0>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
-  CalcE<1>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
-  CalcE<2>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
+  if (!(use_resistive && Resistive::upwind_edges())) {
+    CalcE<0>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
+    CalcE<1>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
+    CalcE<2>(CCTK_PASS_CTOC, uct, reconstruction, reconstruct_params);
+  }
 
   grid.loop_all_device<0, 0, 0>(grid.nghostzones,
                                 [=] CCTK_DEVICE(const PointDesc &p)

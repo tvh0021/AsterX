@@ -1495,52 +1495,28 @@ else
 }
 
 if (!use_resistive) {
-if (use_ho_fv) {
-  SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
-  {
-    LANG: C
-    READS: ADMBaseX::metric(everywhere)
-    READS: ADMBaseX::lapse(everywhere)
-    READS: ADMBaseX::shift(everywhere)
-    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
-    READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
-    READS: HydroBaseX::Bvec(everywhere)
-    READS: HydroBaseX::entropy(everywhere)
-    READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-    READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
-    READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
-    READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
-    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
-    READS: cons_vector(everywhere)
-    READS: LOflag(everywhere)
-    WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-    # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-    WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
-  } "Calculate the hydro fluxes"
-} else {
-  SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
-  {
-    LANG: C
-    READS: ADMBaseX::metric(everywhere)
-    READS: ADMBaseX::lapse(everywhere)
-    READS: ADMBaseX::shift(everywhere)
-    READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
-    READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
-    READS: HydroBaseX::Bvec(everywhere)
-    READS: HydroBaseX::entropy(everywhere)
-    READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-    READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
-    READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
-    READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
-    READS: cons_vector(everywhere)
-    READS: LOflag(everywhere)
-    WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-    # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-    WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
-    WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
-  } "Calculate the hydro fluxes"
-}
+SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
+{
+  LANG: C
+  READS: ADMBaseX::metric(everywhere)
+  READS: ADMBaseX::lapse(everywhere)
+  READS: ADMBaseX::shift(everywhere)
+  READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
+  READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere)
+  READS: HydroBaseX::Bvec(everywhere)
+  READS: HydroBaseX::entropy(everywhere)
+  READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+  READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
+  READS: zvec_x(everywhere) zvec_y(everywhere) zvec_z(everywhere)
+  READS: svec_x(everywhere) svec_y(everywhere) svec_z(everywhere)
+  READS: Avec_x(everywhere) Avec_y(everywhere) Avec_z(everywhere) Psi(everywhere)
+  READS: cons_vector(everywhere)
+  READS: LOflag(everywhere)
+  WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+  # WRITES: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+  WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
+  WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
+} "Calculate the hydro fluxes"
 } else {
   # Evolved charge: Jvec_cc holds cell q and psi_E, filled everywhere before the fluxes so that
   # no flux stencil reads a neighbouring tile's unwritten values; Jflux holds the GLM face value.
@@ -1741,9 +1717,10 @@ SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
     READS: HydroBaseX::rho(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere) HydroBaseX::vel(everywhere)
     READS: zvec(everywhere) HydroBaseX::Bvec(everywhere) Evec(everywhere) dEvec(everywhere) dEvec_pv(everywhere)
     READS: LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
+    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
     READS: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
     WRITES: rhs_vector(interior) dEvec_rhs(interior)
-  } "Geometric sources of tau and S_i, and the explicit RHS of E"
+  } "Geometric sources and flux differences of the hydro variables and E"
   if (CCTK_Equals(resistive_charge_mode, "evolved")) {
     SCHEDULE AsterX_Resistive_ChargeRHS IN AsterX_RHSGroup AFTER AsterX_Resistive_SourceTerms
     {

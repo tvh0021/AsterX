@@ -6,7 +6,6 @@
 
 #include "aster_utils.hxx"
 #include "gauge_register.hxx"
-#include "sync.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -154,14 +153,10 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_ftau{fxtau, fytau, fztau};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_fDYe{fxDYe, fyDYe, fzDYe};
 
-  // After AsterX_RestrictFluxes on a refined fourth-order resistive grid the fluxes are
-  // face averages: plain differences.
-  const bool averaged = fluxes_are_face_averages();
-  const int order = averaged ? 2 : int(hydro_correction_order);
   const auto calcupdate_hydro =
       [=] CCTK_DEVICE(const vec<GF3D2<const CCTK_REAL>, dim> &gf_fluxes,
                       const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (use_ho_fv && !averaged) {
+        if (use_ho_fv) {
           vec<CCTK_REAL, 3> dfluxes{calc_FV_flux<0>(gf_fluxes(0), p, LOflag),
                                     calc_FV_flux<1>(gf_fluxes(1), p, LOflag),
                                     calc_FV_flux<2>(gf_fluxes(2), p, LOflag)};
@@ -169,15 +164,16 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
         }
         else {
           vec<CCTK_REAL, 3> dfluxes{calc_fd_forward_midpoint<0>(
-                                        gf_fluxes(0), p, order),
+                                        gf_fluxes(0), p, hydro_correction_order),
                                     calc_fd_forward_midpoint<1>(
-                                        gf_fluxes(1), p, order),
+                                        gf_fluxes(1), p, hydro_correction_order),
                                     calc_fd_forward_midpoint<2>(
-                                        gf_fluxes(2), p, order)};
+                                        gf_fluxes(2), p, hydro_correction_order)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
       };
 
+  if (!use_resistive) // else in AsterX_Resistive_SourceTerms
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
