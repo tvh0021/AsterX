@@ -241,19 +241,19 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 | Tag | When | What it says |
 |---|---|---|
 | `RESISTIVE-COUNTERS` | after each stage of the integrator, and once at the end of the step | `flagged`: solves that failed for good. `adjusted`: cells whose recovery met a floor, and cells below the atmosphere cut. `cap_hits`: interior cells whose returned attempt used all `resistive_imp_max_iter` iterations; section 4 says what it leaves out. It has nothing to do with the caps of section 9 |
-| `RESISTIVE-TAU-CLAMP` | every step | `n_clamp`, `dT`: cells clamped and the change of tau (see below the table). `n_left`: failed dense cells left to the reset, without those whose energy is not finite. `cum_clamp`, `cum_dT`: totals since the start or restart. `r_max`, `r_min`: largest and smallest coordinate radius of the clamped cells, -1 if none. `dT_clamp_cap`: change of tau by clamp and caps together |
-| `RESISTIVE-TAU-CLAMP-CELL` | steps that clamp | one of the clamped cells: position, `D`, `q_before` (U_f minus sqrt(D^2 + S_f^2) before the clamp) and `dtau` |
-| `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S |
+| `RESISTIVE-TAU-CLAMP` | every step | `n_clamp`, `dT`: evolved cells clamped and the change of tau (see below the table). `n_left`: failed dense cells left to the reset, without those whose energy is not finite. `cum_clamp`, `cum_dT`: totals since the start or restart. `r_max`, `r_min`: largest and smallest coordinate radius of the clamped evolved cells, -1 if none. `dT_clamp_cap`: change of tau by clamp and caps together, covered cells included. `n_clamp_covered`, `dT_covered`, `n_left_covered`, `cum_dT_covered`: the same for coarse cells that a finer level covers |
+| `RESISTIVE-TAU-CLAMP-CELL` | steps that clamp an evolved cell | one of these cells: position, `D`, `q_before` (U_f minus sqrt(D^2 + S_f^2) before the clamp) and `dtau` |
+| `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S in evolved cells; `n_reset_covered`, `dD_covered` and `dT_covered` for coarse cells that a finer level covers |
 | `RESISTIVE-CAP`, `RESISTIVE-CAP-REGRID`, `RESISTIVE-CAP-RESTRICT` | with a cap on: every step; after a regrid or restriction only if a cell was capped | `n_cap`, `dD`, `dT`, `dS` for recovered cells. The same with `_reset` for cells that took the capped drift state in place of the atmosphere at rest; there the amounts are the difference between these two states |
 | `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off |
 | `RESISTIVE-FAIL-STREAK` | stops the run | section 10 |
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
 
-**Totals on refined grids.** The totals in the `RESISTIVE-CAP`, `RESISTIVE-REPAIR`, `RESISTIVE-TAU-CLAMP` and `RESISTIVE-COUNTERS` lines include coarse cells that are covered by a finer level, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What a total then means depends on the sign of its terms:
+**Totals on refined grids.** `RESISTIVE-REPAIR` and `RESISTIVE-TAU-CLAMP` count evolved cells and print coarse cells that are covered by a finer level apart, in the fields that end in `_covered`. The totals in the `RESISTIVE-CAP` and `RESISTIVE-COUNTERS` lines, and `dT_clamp_cap`, include the covered cells, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What such a total means depends on the sign of its terms:
 
-- The numbers of cells, and `dT` of the clamp, are upper bounds, because no cell lowers them.
-- `dD` and `dT` of the caps and of the reset, and with them `dT_clamp_cap`, are not bounds, because a cell can contribute with either sign. The pressure cap, for example, lowers D: it slows the gas along B at fixed density.
+- The numbers of cells are upper bounds, because no cell lowers them.
+- `dD` and `dT` of the caps, and with them `dT_clamp_cap`, are not bounds, because a cell can contribute with either sign. The pressure cap, for example, lowers D: it slows the gas along B at fixed density.
 
 CarpetX's own reductions, as in the norm files, leave covered cells out. A logged total divided by a total from a norm file therefore mixes two kinds of sum.
 
