@@ -27,6 +27,10 @@
     // Booleans controlling reconstruction fallbacks
     bool flag = false;
     bool useLO = false;
+    // Ye is an argument of the tabulated gas law only. IdealGas and Hybrid carry it
+    // as a passive number, so Ye <= 0 (start data that never set it) is no
+    // reason for them to lower the order of a face
+    constexpr bool eos_uses_Ye = std::is_same_v<EOSType, eos_3p_tabulated3d>;
 
     // Reconstruct density
     auto rho_rc = reconstruct_pt(rho, p, true, true);
@@ -128,11 +132,11 @@
       // Reconstruct temperature
       temp_rc = reconstruct_pt(temperature, p, false, false);
 
-      // Use lower-order if reconstructed rho, entropy, Ye or T is <= 0
+      // Use lower-order if reconstructed rho, entropy, T or (tabulated) Ye is <= 0
       if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-          (Ye_rc(0) <= 0.0) || (temp_rc(0) <= 0.0) ||
+          (eos_uses_Ye && Ye_rc(0) <= 0.0) || (temp_rc(0) <= 0.0) ||
           (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-          (Ye_rc(1) <= 0.0) || (temp_rc(1) <= 0.0) || useLO) {
+          (eos_uses_Ye && Ye_rc(1) <= 0.0) || (temp_rc(1) <= 0.0) || useLO) {
 
         useLO = true;
 
@@ -143,9 +147,9 @@
 
         // If reconstructed prims are still unphysical, force Godunov
         if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-            (Ye_rc(0) <= 0.0) || (temp_rc(0) <= 0.0) ||
+            (eos_uses_Ye && Ye_rc(0) <= 0.0) || (temp_rc(0) <= 0.0) ||
             (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-            (Ye_rc(1) <= 0.0) || (temp_rc(1) <= 0.0)) {
+            (eos_uses_Ye && Ye_rc(1) <= 0.0) || (temp_rc(1) <= 0.0)) {
           rho_rc(0) = rho(p.I - p.DI[dir_i]);
           temp_rc(0) = temperature(p.I - p.DI[dir_i]);
           Ye_rc(0) = Ye(p.I - p.DI[dir_i]);
@@ -181,11 +185,11 @@
       // Reconstruct pressure
       press_rc = reconstruct_pt(press, p, false, true);
 
-      // Use lower-order if reconstructed rho, entropy, Ye or press is <= 0
+      // Use lower-order if reconstructed rho, entropy, press or (tabulated) Ye is <= 0
       if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-          (Ye_rc(0) <= 0.0) || (press_rc(0) <= 0.0) ||
+          (eos_uses_Ye && Ye_rc(0) <= 0.0) || (press_rc(0) <= 0.0) ||
           (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-          (Ye_rc(1) <= 0.0) || (press_rc(1) <= 0.0) || useLO) {
+          (eos_uses_Ye && Ye_rc(1) <= 0.0) || (press_rc(1) <= 0.0) || useLO) {
 
         useLO = true;
 
@@ -196,9 +200,9 @@
 
         // If reconstructed prims are still unphysical, force Godunov
         if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-            (Ye_rc(0) <= 0.0) || (press_rc(0) <= 0.0) ||
+            (eos_uses_Ye && Ye_rc(0) <= 0.0) || (press_rc(0) <= 0.0) ||
             (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-            (Ye_rc(1) <= 0.0) || (press_rc(1) <= 0.0)) {
+            (eos_uses_Ye && Ye_rc(1) <= 0.0) || (press_rc(1) <= 0.0)) {
 
           rho_rc(0) = rho(p.I - p.DI[dir_i]);
           press_rc(0) = press(p.I - p.DI[dir_i]);
