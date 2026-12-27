@@ -191,7 +191,7 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 | The same torus for 50 M with caps 100 and 1000, conductivity 1e6 | A median of 48 cells per step and 17.5 units of energy, against 23 cells and 5.2 units with caps 100 and 200 at 1e4. On one step (step 45) it clamped 14 cells beyond 2 M, the farthest at 29.7 M; otherwise all cells lay within 2 M. 9 cells were reset at step 1 and none later |
 | Earlier torus at conductivity 1e6 without the clamp | One cell on the polar axis just outside the horizon failed on 8 steps in a row, and the run stopped after about 3,280 steps |
 
-The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log includes covered coarse cells (section 11).
+The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 1.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
 
 Evidence: log lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-TAU-CLAMP-CELL`; KNOWN-LIMITATIONS-resistive.md, section 5; project test records (not public).
 
@@ -201,7 +201,7 @@ File: `resistive_repair.cxx`. A cell takes the reset if it lies below the atmosp
 
     D = rho_atm,  tau = rho_atm eps_atm + (E^2 + B^2)/2,  S = E x B
 
-If the caps are on and B^2 is above one of the ceilings for this atmosphere, the cell takes a capped state that moves with the drift velocity E x B / B^2 instead, limited to W v at most `Con2PrimFactory::vw_lim`. Each repair that resets a cell prints one `RESISTIVE-REPAIR` line with the number of cells and the mass, energy and momentum it added.
+If the caps are on and B^2 is above one of the ceilings for this atmosphere, the cell takes a capped state that moves with the drift velocity E x B / B^2 instead, limited to W v at most `Con2PrimFactory::vw_lim`. Each repair that resets a cell prints one `RESISTIVE-REPAIR` line with the number of evolved cells, the mass, energy and momentum it added to them (at fourth order, to their point values), and apart from these the number, mass and energy for covered coarse cells. What a cap adds to such a cell on top of the reset is in the `RESISTIVE-CAP` line.
 
 ## 9. Caps
 
@@ -255,9 +255,9 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 - The numbers of cells are upper bounds, because no cell lowers them.
 - `dD` and `dT` of the caps, and with them `dT_clamp_cap`, are not bounds, because a cell can contribute with either sign. The pressure cap, for example, lowers D: it slows the gas along B at fixed density.
 
-CarpetX's own reductions, as in the norm files, leave covered cells out. A logged total divided by a total from a norm file therefore mixes two kinds of sum.
+CarpetX's own reductions, as in the norm files, leave covered cells out. A logged total that includes covered cells, divided by a total from a norm file, therefore mixes two kinds of sum. With `AsterX::use_ho_fv = yes` there is a second difference: the log adds up the changes of the point values, and the norm of a conserved variable adds up cell averages (section 9, "At fourth order").
 
-The log does not show how much too large a total is. In run 154358 (8 levels) the clamp acted on 31,919 steps, and on all of them the outermost and the innermost clamped cell were on the finest level, which is never covered. One clamped cell on a covered level is known, at step 1. The clamp totals of that run are therefore probably close to the true ones. This is not proven, because the log does not give the level of every clamped cell.
+The log does not show how much too large such a total is. The same holds for the clamp and repair totals of 1.2.2 and earlier, which included covered cells. In run 154358 (8 levels) the clamp acted on 31,919 steps, and on all of them the outermost and the innermost clamped cell were on the finest level, which is never covered. One clamped cell on a covered level is known, at step 1. The clamp totals of that run are therefore probably close to the true ones. This is not proven, because the log does not give the level of every clamped cell.
 
 **What the logged amounts are.** `dD`, `dT` and `dS` are signed sums of (new minus old value) times the cell volume, for the stored (densitized) conserved quantities D, tau and S. They can cancel between cells. tau leaves out the rest mass, and it contains the kinetic energy of the gas. So `dT` is not the heat that a repair adds: a cap can raise the pressure of a cell while its tau falls, because the cap also slows the gas along B and limits its speed. In run 154358 the sum of `dT` over all capped cells was negative on every step.
 

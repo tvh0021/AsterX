@@ -4,7 +4,7 @@ Changes to resistive mode in AsterX, newest first. Versions are tags on the `res
 
 ## 1.2.3 (not released yet)
 
-Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, and two refusals are gone. No parameter is added or removed.
+Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are gone, the low-order reconstruction at shocks covers a flagged region as a whole, and two log lines count evolved cells apart from covered ones. No parameter is added or removed.
 
 ### Changed
 
@@ -19,11 +19,31 @@ Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, and two refusals a
   1.2.2 already chose the field this way, but it stopped a run whose `use_uct` did not match `use_ho_fv`. Such a run now starts. A parameter file that sets `use_uct` still works, and the line can be deleted. Ideal runs still use the parameter; its default stays `no`.
 - **The refusals `RESISTIVE-REFUSE-UCT-2ND` and `RESISTIVE-REFUSE-HOFV-NO-UCT` are gone.** Nothing replaces them.
 - **Two start-up lines say more.** `RESISTIVE-HOFV` names the edge field and the reason for it, and `RESISTIVE-FLUX-CT` says that `use_uct` has no effect. The warning about flux-CT with `AsterX::use_ho_fv = yes` and `AsterX::use_uct = no` appears only in ideal runs.
+- **`RESISTIVE-TAU-CLAMP` and `RESISTIVE-REPAIR` count evolved cells.** With mesh refinement, 1.2.2 and earlier added up coarse cells that a finer level covers together with the cells that the run evolves, so the logged energy and mass were not those of the evolved cells alone. Covered cells are now in fields of their own at the end of the line:
+
+  | Line | Evolved cells | Covered cells |
+  |---|---|---|
+  | `RESISTIVE-TAU-CLAMP` | `n_clamp`, `dT`, `n_left`, `cum_clamp`, `cum_dT`, `r_max`, `r_min` | `n_clamp_covered`, `dT_covered`, `n_left_covered`, `cum_dT_covered` |
+  | `RESISTIVE-REPAIR`, also `-REGRID` and `-RESTRICT` | `n_reset`, `dD`, `dT`, `dS` | `n_reset_covered`, `dD_covered`, `dT_covered` |
+
+  - If a script reads these lines of a refined run: `n_reset + n_reset_covered` is the number that 1.2.2 printed as `n_reset`, and the same holds for the other fields that have a covered partner.
+  - `RESISTIVE-TAU-CLAMP-CELL` names an evolved cell and is no longer printed on a step that clamps only covered cells.
+  - `dT_clamp_cap`, `RESISTIVE-CAP` and `RESISTIVE-COUNTERS` still include covered cells (KNOWN-LIMITATIONS-resistive.md, "With mesh refinement, some logged totals include covered cells").
+  - On one level the new fields are 0 and the others are as before. The change acts on the log only.
+
+### Fixed
+
+- **With `AsterX::shock_recon_fallback = yes`, every face of a flagged cell is reconstructed at low order.** The flag is `AsterX::LOflag`. With `AsterX::use_deriv_shock_detector = yes` it is set at steep gradients and the cells next to them, in the atmosphere, and where the density is below `AsterX::loworder_rho_thresh`. In 1.2.2 and earlier the flag sent a face to low order (`ReconX::loworder_method`) only if it differed between the two cells of the face, as at the edge of a flagged region. A face between two cells with the same flag, inside the region, kept the high-order values unless one of them was unphysical, for example a pressure that is not positive. The edge electric field changes with the faces where it is made from face values: flux-CT averages the magnetic face fluxes, and the upwind form of ideal runs takes the face velocities and wave speeds. The upwind form of resistive runs is as before: at fourth order it already used low order at every flagged cell, and at second order it does not follow the flag (KNOWN-LIMITATIONS-resistive.md, section 6).
+  - Affected: resistive and ideal runs, at any order, that set `shock_recon_fallback` and `use_deriv_shock_detector` to `yes`. Their results can change where cells are flagged, and the change can be large on a coarse grid.
+  - Check `ReconX::loworder_method` in such a run. Its default is `Godunov`, which is first order, and it now acts in the whole flagged region. `minmod` is less diffusive. In our rotor test (below), where about a fifth of the cells are flagged, D, tau and the momentum came out nearly equal to those of a run that uses the low-order method everywhere, with either choice.
+  - Not affected: runs with `shock_recon_fallback = no`, the default.
 
 ### Tests
 
 - Short runs of a 2D magnetic rotor (40 x 40 x 2 cells, 24 steps, one process, one level, Mac) with `use_uct = yes` and with `no` give the same checkpoint bit for bit, at fourth order (`wenoz`) and at second order (`minmod` and `ppm`). Each equals 1.2.2 with the setting that 1.2.2 accepts. Ideal runs also equal 1.2.2: at second order (`ppm`) with `yes` and with `no`, at fourth order (`wenoz`) with `no`.
 - The 27 suite tests that run on a Mac pass. Their data equal those of 1.2.2 bit for bit, except in one test that writes no data and in two runs of `C1b`. These two set `use_uct` against `use_ho_fv`: 1.2.2 refuses them, and the test now requires that they start.
+- The change of `shock_recon_fallback`, on the same rotor at fourth order (`wenoz`) with the shock detector and `AsterX::shock_pv_fallback` on. With `shock_recon_fallback = no`, the checkpoint equals that of the code before the change bit for bit. With `yes` it differs, in a resistive and in an ideal run. In the resistive runs D, tau, S_x and S_y are then within 0.2% of the largest value of each, B^x within 3% and B^y within 8%, of a second-order run with the same low-order method everywhere, `Godunov` or `minmod`. In these runs 20 to 23% of the cells are flagged at the last step. No suite test sets the parameter to `yes`.
+- The new log fields, in a two-level run in which up to 957 covered cells per step fail: evolved plus covered cells equal the count of the code before the change on every step, on one and on two processes. The data files of the suite tests that run on a Mac (26 of the 27 write some) and their other `RESISTIVE-` lines do not change. The excision test `BH-EXC` now reads `n_reset_covered`.
 - Not tested: a GPU build, and `use_uct` set against `use_ho_fv` on a refined mesh or on several processes.
 
 ## 1.2.2 (tag `resistive/v1.2.2`), 2026-12-26
@@ -82,7 +102,7 @@ All of them belong to the thorn AsterX. HOFV is the fourth-order finite-volume o
   - With the fix the same test runs all its 16 steps with both integrators at products of 3e3 and 3e4, and the error in the corner cells stays at 3e-8. Numbers: METHODS-resistive.md, section 5.
 - **A failing coarse cell under a finer level no longer stops the run.** With mesh refinement, 1.2.1 and earlier also counted failed steps in coarse cells that a finer level covers. The values there are replaced by averages from the finer level, but on the 8th failed step in a row (`AsterX::resistive_fail_streak_limit`) the run stopped with `RESISTIVE-FAIL-STREAK`. In our test, gas falling onto a non-spinning excised black hole on two levels, 1.2.1 stopped at step 8 because of two covered coarse cells at the edge of the excised region, while no cell on the finer level failed. The code no longer counts covered cells.
   - Not affected, and unchanged bit for bit: runs on one level. On refined grids only the counter `AsterX::resistive_fail_streak` in covered cells changes, and with it whether the run stops there. A cell that no finer level covers still stops the run, on every level.
-  - The totals in the log still include covered cells (KNOWN-LIMITATIONS-resistive.md, "With mesh refinement, the logged totals are too large").
+  - The totals in the log still include covered cells (KNOWN-LIMITATIONS-resistive.md, "With mesh refinement, some logged totals include covered cells").
 
 ### New start-up message
 
