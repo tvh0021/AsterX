@@ -21,9 +21,8 @@
 #include <cstring>
 #include <vector>
 
-#include <driver.hxx>
-
 #include "../hofv_options.hxx"
+#include "covered_cells.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
@@ -43,6 +42,8 @@ enum acc_slot : int {
   // Magnetization cap: recovered cells (U_new - U_old) dV, and reset
   // cells on the capped drift branch (U_cap - U_rest) dV.
   k_ncap, k_cD, k_cT, k_cSx, k_cSy, k_cSz, k_ncapr, k_rD, k_rT, k_rSx, k_rSy, k_rSz,
+  // Resets of cells that a finer level covers; k_nreset to k_dSz hold those of the evolved cells.
+  k_nresetc, k_dDc, k_dTc,
   k_n
 };
 
@@ -54,27 +55,6 @@ CCTK_REAL *acc() {
     return p;
   }();
   return a;
-}
-
-// The interior cells of this tile that a finer level covers, as boxes of local cell indices. The
-// boxes of the next finer level are those of the grid as it is now, so nothing has to be
-// refreshed after a regrid or a recovery; every process knows all of them.
-std::vector<amrex::Box> covered_boxes(const GridDescBase &grid) {
-  std::vector<amrex::Box> boxes;
-  const auto &levels = CarpetX::ghext->patchdata.at(grid.patch).leveldata;
-  if (grid.level + 1 >= int(levels.size()))
-    return boxes;
-  vect<int, dim> imin, imax;
-  grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
-  const vect<int, dim> org = grid.lbnd - grid.nghostzones; // global index of local cell 0
-  const amrex::IntVect off(org[0], org[1], org[2]);
-  const amrex::Box tile(off + amrex::IntVect(imin[0], imin[1], imin[2]),
-                        off + amrex::IntVect(imax[0] - 1, imax[1] - 1, imax[2] - 1));
-  const amrex::IntVect ratio(2, 2, 2); // as in CarpetX
-  for (const auto &isect :
-       amrex::coarsen(levels.at(grid.level + 1).fab->boxArray(), ratio).intersections(tile))
-    boxes.push_back(amrex::shift(isect.second, -off));
-  return boxes;
 }
 
 // Totals of a capped recovered cell, rebuilt from the capped primitives at
@@ -158,9 +138,13 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   // Every statement it adds below sits in a cap_on branch.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
   const CCTK_REAL cap_sigma = resistive_sigma_max, cap_ibeta = resistive_inv_beta_max;
+  const std::vector<amrex::Box> cov_boxes = covered_boxes(grid);
+  const amrex::Gpu::AsyncArray<amrex::Box> cov_array(cov_boxes.data(), cov_boxes.size());
+  const amrex::Box *const cov = cov_array.data();
+  const int ncov = int(cov_boxes.size());
   // A covered cell starts at -1, so that the kernel leaves 0 there, whether it fails or not.
   if (mode == m_final)
-    for (const amrex::Box &box : covered_boxes(grid))
+    for (const amrex::Box &box : cov_boxes)
       amrex::ParallelFor(box, [=] CCTK_DEVICE(int i, int j, int k) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         resistive_fail_streak(i, j, k) = -1;
       });
@@ -261,12 +245,15 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             const vec<CCTK_REAL, 3> dS = cv.mom - c0.mom;
             if (cv.dens != c0.dens || cv.tau != c0.tau || dS(0) != 0 || dS(1) != 0 ||
                 dS(2) != 0) {
-              atomics::Add(a + k_nreset, CCTK_REAL(1));
-              atomics::Add(a + k_dD, (cv.dens - c0.dens) * dV);
-              atomics::Add(a + k_dT, (cv.tau - c0.tau) * dV);
-              atomics::Add(a + k_dSx, dS(0) * dV);
-              atomics::Add(a + k_dSy, dS(1) * dV);
-              atomics::Add(a + k_dSz, dS(2) * dV);
+              const bool covered = is_covered(cov, ncov, p.I);
+              atomics::Add(a + (covered ? k_nresetc : k_nreset), CCTK_REAL(1));
+              atomics::Add(a + (covered ? k_dDc : k_dD), (cv.dens - c0.dens) * dV);
+              atomics::Add(a + (covered ? k_dTc : k_dT), (cv.tau - c0.tau) * dV);
+              if (!covered) {
+                atomics::Add(a + k_dSx, dS(0) * dV);
+                atomics::Add(a + k_dSy, dS(1) * dV);
+                atomics::Add(a + k_dSz, dS(2) * dV);
+              }
             }
             if (cap_on) {
               // A rest atmosphere above either ceiling takes the capped
@@ -413,8 +400,9 @@ extern "C" void AsterX_Resistive_RepairApplyHO(CCTK_ARGUMENTS) {
 }
 
 // Global part of the repair: reduce the accumulators, print RESISTIVE-REPAIR[-REGRID|
-// -RESTRICT], publish resistive_nflag_after_repair, and act on the fail streak or,
-// at regrid and restrict, on a failed recovery under resistive_imp_fallback = "abort".
+// -RESTRICT] (evolved cells, then those under a finer level), publish
+// resistive_nflag_after_repair, and act on the fail streak or, at regrid and restrict,
+// on a failed recovery under resistive_imp_fallback = "abort".
 // At end of step it also consumes the stage counters of the last PostStep and prints
 // RESISTIVE-COUNTERS (AdvanceStage's counters line only covers the
 // stage solves, so failures of the last PostStep would otherwise land on the next step.
@@ -430,10 +418,12 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
   }
   MPI_Allreduce(loc, sum, k_n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   static const char *const tag[] = {"", "-REGRID", "-RESTRICT"};
-  if (sum[k_nreset] > 0)
-    CCTK_VINFO("RESISTIVE-REPAIR%s it=%d n_reset=%d dD=%.17g dT=%.17g dS=(%.17g, %.17g, %.17g)",
+  if (sum[k_nreset] > 0 || sum[k_nresetc] > 0)
+    CCTK_VINFO("RESISTIVE-REPAIR%s it=%d n_reset=%d dD=%.17g dT=%.17g dS=(%.17g, %.17g, %.17g) "
+               "n_reset_covered=%d dD_covered=%.17g dT_covered=%.17g",
                tag[cur_mode], int(cctk_iteration), int(sum[k_nreset]), double(sum[k_dD]),
-               double(sum[k_dT]), double(sum[k_dSx]), double(sum[k_dSy]), double(sum[k_dSz]));
+               double(sum[k_dT]), double(sum[k_dSx]), double(sum[k_dSy]), double(sum[k_dSz]),
+               int(sum[k_nresetc]), double(sum[k_dDc]), double(sum[k_dTc]));
   // Every final-mode call when the cap is on, other modes when a count is nonzero.
   const bool cap_on = resistive_sigma_max < 1e100 || resistive_inv_beta_max < 1e100;
   if (cap_on) {

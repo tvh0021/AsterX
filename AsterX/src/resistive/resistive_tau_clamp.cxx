@@ -6,7 +6,8 @@
 // changes only their stored tau. The repair kernel itself is unchanged: it recovers such a
 // cell again from the new totals, writes its primitives and applies the magnetization cap as
 // for any recovered cell. A cell the clamp does not close is left as it was and takes the
-// usual reset.
+// usual reset. The log line counts the evolved cells; the cells under a finer level, whose
+// data come from that level, are printed apart.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -22,6 +23,7 @@
 #include <limits>
 
 #include "../hofv_options.hxx"
+#include "covered_cells.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "setup_eos.hxx"
@@ -34,8 +36,9 @@ namespace {
 
 // Accumulators (process-local, device-visible); the report reduces and clears them.
 // a_have elects one sample cell per process, held in the slots after it.
+// The first three count evolved cells, the next three (_c) cells that a finer level covers.
 enum clamp_slot : int {
-  a_n, a_dT, a_left, n_sums,
+  a_n, a_dT, a_left, a_nc, a_dTc, a_leftc, n_sums,
   a_rmax = n_sums, a_rmin,
   a_have, a_x, a_y, a_z, a_D, a_q0, a_dtau,
   n_slots
@@ -109,6 +112,10 @@ extern "C" void AsterX_Resistive_TauClamp(CCTK_ARGUMENTS) {
   const vec<GFr, 7> U = ho ? vec<GFr, 7>{dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv}
                            : vec<GFr, 7>{dens, momx, momy, momz, tau, DYe, DEnt};
   const vec<GFc, 3> gE = ho ? vec<GFc, 3>{dEx_pv, dEy_pv, dEz_pv} : vec<GFc, 3>{dEx, dEy, dEz};
+  const std::vector<amrex::Box> cov_boxes = covered_boxes(grid);
+  const amrex::Gpu::AsyncArray<amrex::Box> cov_array(cov_boxes.data(), cov_boxes.size());
+  const amrex::Box *const cov = cov_array.data();
+  const int ncov = int(cov_boxes.size());
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
@@ -169,6 +176,11 @@ extern "C" void AsterX_Resistive_TauClamp(CCTK_ARGUMENTS) {
           if (out == c2p_fixedE_outcome::closed ||
               (out == c2p_fixedE_outcome::adjusted && pv.rho > atmo.rho_cut)) {
             U(4)(p.I) = cv.tau;
+            if (is_covered(cov, ncov, p.I)) {
+              atomics::Add(a + a_nc, CCTK_REAL(1));
+              atomics::Add(a + a_dTc, (cv.tau - tau0) * (p.dx * p.dy * p.dz));
+              return;
+            }
             atomics::Add(a + a_n, CCTK_REAL(1));
             atomics::Add(a + a_dT, (cv.tau - tau0) * (p.dx * p.dy * p.dz));
             atomics::Max(a + a_rmax, r);
@@ -184,13 +196,14 @@ extern "C" void AsterX_Resistive_TauClamp(CCTK_ARGUMENTS) {
             return;
           }
         }
-        atomics::Add(a + a_left, CCTK_REAL(1));
+        atomics::Add(a + (is_covered(cov, ncov, p.I) ? a_leftc : a_left), CCTK_REAL(1));
       });
 }
 
 // One reduction and one line per step, plus one sample cell on the steps that clamp. The
 // totals run since start or recovery. cap_dT is the energy the magnetization cap added in the
-// same end-of-step repair (dT + dT_reset of RESISTIVE-CAP), already reduced.
+// same end-of-step repair (dT + dT_reset of RESISTIVE-CAP), already reduced; it counts covered
+// cells too, and so does dT_clamp_cap.
 void Resistive::report_tau_clamp(const int it, const CCTK_REAL cap_dT) {
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = clamp_acc();
@@ -202,16 +215,19 @@ void Resistive::report_tau_clamp(const int it, const CCTK_REAL cap_dT) {
   static double cum[n_sums] = {};
   for (int i = 0; i < n_sums; ++i)
     cum[i] += sum[i];
-  // Coordinate radius of the outermost and innermost clamped cell; -1 if there is none.
+  // Coordinate radius of the outermost and innermost evolved cell clamped; -1 if there is none.
   double r_max = -1, r_min = -1;
   if (sum[a_n] > 0) {
     MPI_Allreduce(&loc[a_rmax], &r_max, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     MPI_Allreduce(&loc[a_rmin], &r_min, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
   }
   CCTK_VINFO("RESISTIVE-TAU-CLAMP it=%d n_clamp=%lld dT=%.17g n_left=%lld cum_clamp=%lld "
-             "cum_dT=%.17g r_max=%.17g r_min=%.17g dT_clamp_cap=%.17g",
+             "cum_dT=%.17g r_max=%.17g r_min=%.17g dT_clamp_cap=%.17g n_clamp_covered=%lld "
+             "dT_covered=%.17g n_left_covered=%lld cum_dT_covered=%.17g",
              it, (long long)sum[a_n], double(sum[a_dT]), (long long)sum[a_left],
-             (long long)cum[a_n], cum[a_dT], r_max, r_min, double(sum[a_dT] + cap_dT));
+             (long long)cum[a_n], cum[a_dT], r_max, r_min,
+             double(sum[a_dT] + sum[a_dTc] + cap_dT), (long long)sum[a_nc], double(sum[a_dTc]),
+             (long long)sum[a_leftc], cum[a_dTc]);
   if (sum[a_n] > 0) {
     // The sample of the lowest rank that has one.
     int rank, src;
