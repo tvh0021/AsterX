@@ -10,10 +10,10 @@ SRCS = \
   fluxes.cxx \
   gauge_register.cxx \
   hofv_amr.cxx \
-  hofv_ghost_sync.cxx \
   check_prims.cxx \
   lo_flag.cxx \
   prim2con.cxx \
+  resistive_point_values.cxx \
   rhs.cxx \
   sync.cxx \
   source.cxx \

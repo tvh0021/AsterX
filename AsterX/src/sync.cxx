@@ -7,7 +7,6 @@
 #include "../../../CarpetX/CarpetX/src/schedule.hxx"
 #include "../../../CarpetX/CarpetX/src/task_manager.hxx"
 
-#include "hofv_ghost_sync.hxx"
 #include "hofv_options.hxx"
 #include "sync.hxx"
 
@@ -179,7 +178,7 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
         CCTK_GroupIndex("AsterX::zvec"),
         CCTK_GroupIndex("AsterX::svec"),
         CCTK_GroupIndex("AsterX::Evec")};
-    HofvGhost::exchange_refinement_ghosts(recovered);
+    SyncRefinementGhosts(recovered);
   }
 }
 

@@ -9,7 +9,6 @@
 #include <loop_device.hxx>
 
 #include "../hofv_options.hxx"
-#include "../hofv_ghost.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
 
@@ -73,77 +72,6 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_y(p.I) = 0; });
   grid.loop_all_device<1, 1, 0>(grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p)
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_z(p.I) = 0; });
-}
-
-// a2, (e1): initial cell averages of the densitized E from its point values (HOFV).
-extern "C" void AsterX_Resistive_SetCellAverage_Initial(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetCellAverage_Initial;
-  DECLARE_CCTK_PARAMETERS;
-  const vec<GF3D2<const CCTK_REAL>, 3> pv{dEx_pv, dEy_pv, dEz_pv};
-  const vec<GF3D2<CCTK_REAL>, 3> avg{dEx, dEy, dEz};
-  const bool fb = shock_pv_fallback;
-  grid.loop_int_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool theta_c = LOflag(p.I) == 0 || !fb;
-        for (int d = 0; d < 3; ++d)
-          avg(d)(p.I) = hofv_cell_avg_Ad(pv(d), p, theta_c);
-      });
-}
-
-// (e2): copy previous iterate (first pass: average) into _rhs scratch
-// in a separate LOCAL routine so SetPointValues never stencil-reads across tile boundaries.
-extern "C" void AsterX_Resistive_SetPVnMinus1(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPVnMinus1;
-  DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
-  const bool first = *cons_pv_iter == n_conspv_iters;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<const CCTK_REAL>, 5> pv{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv), cgf(Qcons_pv), cgf(psiE_pv)};
-  grid.loop_all_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        for (int d = 0; d < n; ++d)
-          scr(d)(p.I) = first ? avg(d)(p.I) : pv(d)(p.I);
-        if (n == 3)
-          Qcons_pv(p.I) = psiE_pv(p.I) = 0;
-      });
-}
-
-// (e2): one pass of the PV solve for dEvec (evolved: also Qcons, psi_E),
-// pv = avg - theta_c L(scratch)/24, with the one-sided form in the
-// physical outer ghosts (gpu4 C2). Fourth-order runs only.
-extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPointValues;
-  DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
-  const bool fb = shock_pv_fallback;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<const CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<CCTK_REAL>, 5> pv{dEx_pv, dEy_pv, dEz_pv, Qcons_pv, psiE_pv};
-  constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
-  grid.loop_allmn_device<1, 1, 1>(
-      grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool thetac = LOflag(p.I) == 0.0 || !fb;
-        for (int d = 0; d < n; ++d)
-          pv(d)(p.I) = avg(d)(p.I) - thetac * one_over_24 * AsterUtils::laplace_3d(scr(d), p);
-      });
-  // gpu4 C2: one-sided deconvolution at physical outer ghosts; a copy across inter-process
-  // and periodic faces, which the group sync then overwrites.
-  const vect<bool, dim> per = HofvGhost::periodic_dirs();
-  const vect<int, dim> lsh = grid.lsh;
-  grid.loop_outer_n_device<1, 1, 1>(
-      grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        vect<int, dim> side;
-        if (HofvGhost::outer_stencil(p, lsh, per, side)) {
-          const bool thetac = LOflag(p.I) == 0.0 || !fb;
-          for (int d = 0; d < n; ++d)
-            pv(d)(p.I) = avg(d)(p.I) -
-                         thetac * one_over_24 * HofvGhost::outer_laplace(scr(d), p, side);
-          return;
-        }
-        for (int d = 0; d < n; ++d)
-          pv(d)(p.I) = avg(d)(p.I);
-      });
 }
 
 } // namespace AsterX
