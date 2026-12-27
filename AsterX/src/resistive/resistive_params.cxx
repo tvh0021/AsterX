@@ -31,6 +31,7 @@
 #include "resistive_ohm.hxx"
 #include "resistive_projection.hxx"
 #include "resistive_recon1d.hxx"
+#include "resistive_rhs.hxx"
 #include "resistive_sources.hxx"
 #include "resistive_types.hxx"
 
@@ -190,6 +191,11 @@ void check_refusals(const bool startup) {
 }
 
 } // namespace
+
+bool Resistive::upwind_edges() {
+  DECLARE_CCTK_PARAMETERS;
+  return use_ho_fv || upwind_ct_2nd();
+}
 
 // RESISTIVE-REFUSE-EOS, at CCTK_WRAGH before EOSX_Setup_EOSID opens a table.
 extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {

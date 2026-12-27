@@ -12,6 +12,7 @@
 #include "sync.hxx"
 
 #include <cassert>
+#include <string>
 #include <vector>
 
 namespace AsterX {
@@ -284,11 +285,24 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::flux_x"), CCTK_GroupIndex("AsterX::flux_y"),
       CCTK_GroupIndex("AsterX::flux_z")};
 
-  // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B
-  // fluxes after them are read by flux-CT only and are left as they are.
-  if (fluxes_are_face_averages())
+  std::vector<int> groups = restrict_groups;
+  if (use_resistive) {
+    for (const char *const g : {"Eflux_x", "Eflux_y", "Eflux_z"})
+      groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
+    if (CCTK_EQUALS(resistive_charge_mode, "evolved"))
+      for (const char *const g : {"Qflux_x", "Qflux_y", "Qflux_z", "PsiEflux_x", "PsiEflux_y",
+                                  "PsiEflux_z", "Jflux_x", "Jflux_y", "Jflux_z"})
+        groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
+  }
+  if (fluxes_are_face_averages()) {
+    // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B fluxes after
+    // them are read by flux-CT only and are left as they are, and so is Jflux, which carries
+    // the GLM face value psi_E-hat to the Ediag split.
+    const int n = std::min(int(groups.size()), 12);
     FluxesToFaceAverages(restrict_groups, 7);
-  RestrictFromAlignedChildren(cctkGH, restrict_groups);
+    FluxesToFaceAverages({groups.begin() + 3, groups.begin() + n}, -1);
+  }
+  RestrictFromAlignedChildren(cctkGH, groups);
   // The restriction only rewrites the coarse valid regions. At
   // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
   // laplace_perp), the flux-difference stencil in AsterX_RHS reads one face
@@ -297,34 +311,7 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   // interprocess boundary sees a restricted flux on one side and the stale
   // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
   if (use_ho_fv || hydro_correction_order > 2)
-    FillGhostsFromNeighbours(cctkGH, restrict_groups);
-  if (use_resistive) { // AsterX_Resistive_RestrictFluxes
-    static const std::vector<int> resistive_groups = {
-        CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
-        CCTK_GroupIndex("AsterX::Eflux_z")};
-    if (fluxes_are_face_averages())
-      FluxesToFaceAverages(resistive_groups, -1);
-    RestrictFromAlignedChildren(cctkGH, resistive_groups);
-    if (use_ho_fv || hydro_correction_order > 2)
-      FillGhostsFromNeighbours(cctkGH, resistive_groups);
-    // Evolved charge (a14-e): the Q and GLM fluxes, and Jflux, which carries the
-    // GLM face value psi_E-hat to the Ediag split here.
-    if (CCTK_EQUALS(resistive_charge_mode, "evolved")) {
-      const std::vector<int> evolved_groups = {
-          CCTK_GroupIndex("AsterX::Qflux_x"),    CCTK_GroupIndex("AsterX::Qflux_y"),
-          CCTK_GroupIndex("AsterX::Qflux_z"),    CCTK_GroupIndex("AsterX::PsiEflux_x"),
-          CCTK_GroupIndex("AsterX::PsiEflux_y"), CCTK_GroupIndex("AsterX::PsiEflux_z"),
-          CCTK_GroupIndex("AsterX::Jflux_x"),    CCTK_GroupIndex("AsterX::Jflux_y"),
-          CCTK_GroupIndex("AsterX::Jflux_z")};
-      // Not Jflux: built from cell averages (Q) or holding psi_E-hat.
-      if (fluxes_are_face_averages())
-        FluxesToFaceAverages(
-            {evolved_groups.begin(), evolved_groups.begin() + 6}, -1);
-      RestrictFromAlignedChildren(cctkGH, evolved_groups);
-      if (use_ho_fv || hydro_correction_order > 2)
-        FillGhostsFromNeighbours(cctkGH, evolved_groups);
-    }
-  }
+    FillGhostsFromNeighbours(cctkGH, groups);
 }
 
 extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
