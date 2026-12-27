@@ -57,14 +57,6 @@ template <typename F> void with_scheme(const bool general, const F &f) {
     method == minmod ? f(minmod, second) : f(any, second);
 }
 
-// Cells that a reconstruction reads on each side of a face
-constexpr int half_width(const ReconX::reconstruction_t rec) {
-  using ReconX::reconstruction_t;
-  if (rec == reconstruction_t::Godunov)
-    return 1;
-  return rec == reconstruction_t::minmod || rec == reconstruction_t::monocentral ? 2 : 3;
-}
-
 inline ReconX::reconstruct_params_t recon_params() {
   DECLARE_CCTK_PARAMETERS;
   return {bool(ppm_shock_detection), bool(ppm_zone_flattening), poly_k, poly_gamma, ppm_eta1,

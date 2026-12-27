@@ -259,7 +259,8 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
         for (int a = 0; a < 3; ++a)
           out_B(a)(p.I) = 0;
         if (any(p.I < lo) || any(p.I >= hi)) {
-          write(p.I, all_fluxes{}, 0, 0);
+          const vec<CCTK_REAL, 3> o{0, 0, 0}; // vec{} would be NaN
+          write(p.I, {{0, 0, o, o, o, 0, 0}, 0, 0, 0}, 0, 0);
           return;
         }
         const bool again = all || mask(layout, p.I) != 0;

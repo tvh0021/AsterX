@@ -14,6 +14,14 @@
 namespace AsterX {
 namespace Resistive {
 
+// Cells that a reconstruction reads on each side of a face
+constexpr int half_width(const ReconX::reconstruction_t rec) {
+  using ReconX::reconstruction_t;
+  if (rec == reconstruction_t::Godunov)
+    return 1;
+  return rec == reconstruction_t::minmod || rec == reconstruction_t::monocentral ? 2 : 3;
+}
+
 // ReconX::minmod without branches, so that loops over it vectorize.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
 minmod(const CCTK_REAL x, const CCTK_REAL y) {
@@ -95,15 +103,15 @@ reconstruct_edge_2d_sym(const std::array<std::array<CCTK_REAL, 6>, 6> &s,
 // (Godunov, minmod, monocentral). NaN for any other method.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::array<CCTK_REAL, 2>
 reconstruct_1d_2nd(const std::array<CCTK_REAL, 4> &q, ReconX::reconstruction_t method) {
-  using ReconX::reconstruction_t;
-  if (method != reconstruction_t::Godunov && method != reconstruction_t::minmod &&
-      method != reconstruction_t::monocentral)
+  if (half_width(method) > 2)
     return {nan_real(), nan_real()};
   return reconstruct_1d({0, q[0], q[1], q[2], q[3], 0}, method, 1, {});
 }
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::array<CCTK_REAL, 4>
 reconstruct_edge_2d_sym_2nd(const std::array<std::array<CCTK_REAL, 4>, 4> &s,
                             ReconX::reconstruction_t method) {
+  if (half_width(method) > 2)
+    return {nan_real(), nan_real(), nan_real(), nan_real()};
   std::array<std::array<CCTK_REAL, 6>, 6> q{};
   for (int a = 0; a < 4; ++a)
     for (int b = 0; b < 4; ++b)
