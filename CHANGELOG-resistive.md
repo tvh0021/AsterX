@@ -2,6 +2,30 @@
 
 Changes to resistive mode in AsterX, newest first. Versions are tags on the `resistive/v1` branch of AsterX and CarpetX and, from 1.1.0, on branch `resistive/next` of the SpacetimeX fork. Known limits are in KNOWN-LIMITATIONS-resistive.md.
 
+## 1.2.3 (not released yet)
+
+Changes since 1.2.2: resistive runs ignore `AsterX::use_uct`, and two refusals are gone. No parameter is added or removed.
+
+### Changed
+
+- **`AsterX::use_uct` has no effect in a resistive run.** The edge electric field follows from two other settings:
+
+  | `AsterX::use_ho_fv` | `ReconX::reconstruction_method` | Edge field | Start-up line |
+  |---|---|---|---|
+  | `yes` | any that the option accepts | upwind constrained transport | `RESISTIVE-HOFV` |
+  | `no` | `Godunov` (the default), `minmod`, `monocentral` | upwind constrained transport | `RESISTIVE-UPWIND-CT-2ND` |
+  | `no` | `ppm`, `eppm`, `wenoz`, `wenozp`, `mp5` | flux-CT, because no upwind form exists for these at second order | `RESISTIVE-FLUX-CT` |
+
+  1.2.2 already chose the field this way, but it stopped a run whose `use_uct` did not match `use_ho_fv`. Such a run now starts. A parameter file that sets `use_uct` still works, and the line can be deleted. Ideal runs still use the parameter; its default stays `no`.
+- **The refusals `RESISTIVE-REFUSE-UCT-2ND` and `RESISTIVE-REFUSE-HOFV-NO-UCT` are gone.** Nothing replaces them.
+- **Two start-up lines say more.** `RESISTIVE-HOFV` names the edge field and the reason for it, and `RESISTIVE-FLUX-CT` says that `use_uct` has no effect. The warning about flux-CT with `AsterX::use_ho_fv = yes` and `AsterX::use_uct = no` appears only in ideal runs.
+
+### Tests
+
+- Short runs of a 2D magnetic rotor (40 x 40 x 2 cells, 24 steps, one process, one level, Mac) with `use_uct = yes` and with `no` give the same checkpoint bit for bit, at fourth order (`wenoz`) and at second order (`minmod` and `ppm`). Each equals 1.2.2 with the setting that 1.2.2 accepts. Ideal runs also equal 1.2.2: at second order (`ppm`) with `yes` and with `no`, at fourth order (`wenoz`) with `no`.
+- The 27 suite tests that run on a Mac pass. Their data equal those of 1.2.2 bit for bit, except in one test that writes no data and in two runs of `C1b`. These two set `use_uct` against `use_ho_fv`: 1.2.2 refuses them, and the test now requires that they start.
+- Not tested: a GPU build, and `use_uct` set against `use_ho_fv` on a refined mesh or on several processes.
+
 ## 1.2.2 (tag `resistive/v1.2.2`), 2026-12-26
 
 Changes since 1.2.1: 17 AsterX parameters are removed and none is added, the magnetization caps work with the fourth-order option, two faults are fixed, one in the fourth-order implicit step and one in the count that stops a run after repeated failures, and one start-up message and one refusal are new. METHODS-resistive.md is a new file: it describes the implicit solve and the end-of-step repair, two parts that now have fewer settings or none.

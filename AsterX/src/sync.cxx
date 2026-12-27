@@ -331,7 +331,8 @@ extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   if (CCTK_MyProc(nullptr) != 0)
     return;
-  if (!use_uct) {
+  // Resistive runs choose the edge EMF without use_uct (resistive_params.cxx).
+  if (!use_resistive && !use_uct) {
     CCTK_VWARN(CCTK_WARN_ALERT,
                "AsterX::use_ho_fv = yes with AsterX::use_uct = no: default "
                "Flux-CT uses a 2nd-order midpoint average of face fluxes and "

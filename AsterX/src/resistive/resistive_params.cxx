@@ -140,10 +140,6 @@ void check_refusals(const bool startup) {
     CCTK_VERROR("RESISTIVE-REFUSE-ENTROPY: c2p_prime = \"%s\", c2p_second = "
                 "\"%s\", use_entropy_fix = %d",
                 c2p_prime, c2p_second, int(use_entropy_fix));
-  if (!use_ho_fv && use_uct)
-    CCTK_VERROR("RESISTIVE-REFUSE-UCT-2ND: use_uct = yes without use_ho_fv");
-  if (use_ho_fv && !use_uct)
-    CCTK_VERROR("RESISTIVE-REFUSE-HOFV-NO-UCT: use_ho_fv = yes needs use_uct = yes");
   if (loworder_flux)
     CCTK_VERROR("RESISTIVE-REFUSE-LOWORDER-FLUX: loworder_flux = yes");
   // The second-order edge EMF reconstructs on a 4x4 cell block (reconstruct_1d_2nd).
@@ -233,9 +229,10 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_INFO("flux_type = \"LxF\" is ignored: resistive fluxes use the "
               "light-cone HLLE solver (a11)");
   if (use_ho_fv)
-    CCTK_INFO("RESISTIVE-HOFV active: point values and one-sided conversions in the physical "
-              "ghosts, pointwise source quadrature, fourth-order metric interpolation. The "
-              "metric stays at 2nd order in the Lorenz gauge (CalcFstag) and in "
+    CCTK_INFO("RESISTIVE-HOFV active: every interior edge takes the upwind-CT EMF (Cheong eq. "
+              "85) because use_ho_fv = yes; point values and one-sided conversions in the "
+              "physical ghosts, pointwise source quadrature, fourth-order metric "
+              "interpolation. The metric stays at 2nd order in the Lorenz gauge (CalcFstag) and in "
               "AsterX_CheckPrims, and where the 4-point 3-metric is not positive definite, "
               "as next to a puncture");
   if (use_ho_fv && local_spatial_order != 4)
@@ -249,7 +246,8 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
                reconstruction_method);
   else if (!use_ho_fv)
     CCTK_VINFO("RESISTIVE-FLUX-CT recon=%s: every edge keeps the flux-CT EMF; the upwind-CT "
-               "EMF at second order needs Godunov, minmod or monocentral",
+               "EMF at second order needs Godunov, minmod or monocentral (AsterX::use_uct has "
+               "no effect in resistive runs)",
                reconstruction_method);
   if (!(resistive_sigma_max < 1e100) && !(resistive_inv_beta_max < 1e100))
     CCTK_INFO("RESISTIVE-NOTE-CAPS-OFF: resistive_sigma_max and resistive_inv_beta_max are off. A "
