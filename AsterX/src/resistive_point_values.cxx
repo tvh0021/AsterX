@@ -365,11 +365,6 @@ extern "C" void AsterX_Resistive_FacePointValues(CCTK_ARGUMENTS) {
     convert({averages[d]}, {points[d]}, d, n_dBstagpv_iters, Edge::convert_all);
 }
 
-extern "C" void AsterX_Resistive_ConsAverage_Initial(CCTK_ARGUMENTS) {
-  convert(group_indices({"AsterX::cons_vector_pv"}), group_indices({"AsterX::cons_vector"}), -1, 0,
-          Edge::keep_outermost);
-}
-
 extern "C" void AsterX_Resistive_SetCellAverage_Initial(CCTK_ARGUMENTS) {
   convert(group_indices({"AsterX::dEvec_pv"}), group_indices({"AsterX::dEvec"}), -1, 0,
           Edge::keep_outermost);
