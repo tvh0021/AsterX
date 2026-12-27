@@ -41,7 +41,7 @@ A refusal stops the run before the first step, with exit status 1 and a tag that
   Evidence: message `RESISTIVE-REFUSE-EXCISE-PARAMS`.
 - **The fourth-order option has preconditions.** `AsterX::use_ho_fv = yes` needs at least three ghost zones (this refusal was not run) and a reconstruction other than `eppm` (run in the suite test `C1b`).
   Evidence: messages `RESISTIVE-REFUSE-GHOSTS`, `RESISTIVE-REFUSE-RECON-EPPM-HOFV`.
-- **No entropy recovery, low-order flux fallback or interpolation of failed recoveries.** A con2prim slot set to `Entropy`, or `AsterX::use_entropy_fix`, `AsterX::loworder_flux` or `AsterX::interpolate_failed_c2p` set to yes, is refused (only the last was run).
+- **No entropy recovery, low-order flux fallback or interpolation of failed recoveries.** A con2prim slot set to `Entropy`, or `AsterX::use_entropy_fix`, `AsterX::loworder_flux` or `AsterX::interpolate_failed_c2p` set to yes, is refused (the suite test `C1b` runs each of these refusals).
   Evidence: messages `RESISTIVE-REFUSE-ENTROPY`, `RESISTIVE-REFUSE-LOWORDER-FLUX`, `RESISTIVE-REFUSE-INTERP-FAILED-C2P`.
 - **Z4cow replaces the initial lapse by default.** `Z4cow::set_initial_lapse_to_W` is on by default in the SpacetimeX fork, matching upstream Z4cow. A run on neutron-star or linear-wave data must set it to `no` so that Z4cow keeps the lapse of the initial data.
   Evidence: setting `Z4cow::set_initial_lapse_to_W`; CHANGELOG-resistive.md, section 1.1.0.
