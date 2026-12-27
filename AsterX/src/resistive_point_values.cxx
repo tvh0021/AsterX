@@ -4,8 +4,8 @@
 // A = 1 + theta L / 24, where L is the sum of the second differences over the cell (three
 // directions) or face (two), and theta = 0 in cells flagged for low order. The eigenvalues of A
 // lie in [1/2, 1] for cells and [2/3, 1] for faces. The ideal runs invert A with n passes
-// pv = avg - (A - 1) pv; here Chebyshev iteration on the same operator reaches at least the
-// accuracy of n such passes with about half as many.
+// pv = avg - (A - 1) pv; here Chebyshev iteration on the same operator reaches the accuracy of
+// 22 such passes with 13.
 //
 // Ghosts that no box of a level owns (beyond an outer face without a boundary condition, or
 // beyond the edge of a refined level) are unknowns too where nothing else sets them. For them
@@ -28,7 +28,6 @@
 #include <cassert>
 #include <cmath>
 #include <map>
-#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -51,11 +50,11 @@ std::vector<int> group_indices(const std::vector<const char *> &names) {
 
 struct ExtendedBoxes {
   amrex::BoxArray level;
-  amrex::DistributionMapping dmap;
-  amrex::BoxArray boxes;
-  // 1 in the ghosts next to a box that no box holds. It also keeps AMReX's cached
-  // communication patterns of `boxes` alive.
-  std::unique_ptr<amrex::iMultiFab> beyond;
+  // On the extended boxes: 1 in the ghosts next to a box that no box holds. It also keeps
+  // AMReX's cached communication patterns of these boxes alive.
+  amrex::iMultiFab beyond;
+
+  bool extended() const { return beyond.boxArray() != level; }
 };
 
 // Layers to add beyond each outer face, indexed by amrex::Orientation
@@ -69,12 +68,11 @@ const ExtendedBoxes &extended_boxes(const LevelData &leveldata, const MultiFab &
   using Key = std::tuple<int, amrex::IndexType, OuterLayers, int>;
   static auto *const cache = new std::map<Key, ExtendedBoxes>;
   ExtendedBoxes &ext = (*cache)[{leveldata.level, mfab.ixType(), outer, edge}];
-  if (ext.level == mfab.boxArray() && ext.dmap == mfab.DistributionMap())
+  if (ext.level == mfab.boxArray() && ext.beyond.DistributionMap() == mfab.DistributionMap())
     return ext;
   const amrex::Geometry &geom = geometry(leveldata);
   const amrex::BoxArray cells = amrex::convert(mfab.boxArray(), IntVect::TheCellVector());
   amrex::BoxList boxes(mfab.ixType());
-  bool extended = false;
   for (int n = 0; n < cells.size(); ++n) {
     amrex::Box box = mfab.boxArray()[n];
     for (amrex::OrientationIter it; it; ++it) {
@@ -85,15 +83,13 @@ const ExtendedBoxes &extended_boxes(const LevelData &leveldata, const MultiFab &
       else if (edge > 0 && !cells.contains(amrex::adjCell(cells[n], face, edge)))
         layers = edge;
       box.grow(face, layers);
-      extended |= layers > 0;
     }
     boxes.push_back(box);
   }
   ext.level = mfab.boxArray();
-  ext.dmap = mfab.DistributionMap();
-  ext.boxes = extended ? amrex::BoxArray(std::move(boxes)) : ext.level;
-  ext.beyond = std::make_unique<amrex::iMultiFab>(ext.boxes, ext.dmap, 1, 1);
-  ext.beyond->BuildMask(geom.Domain(), geom.periodicity(), 0, 1, 1, 0);
+  ext.beyond.clear();
+  ext.beyond.define(amrex::BoxArray(std::move(boxes)), mfab.DistributionMap(), 1, 1);
+  ext.beyond.BuildMask(geom.Domain(), geom.periodicity(), 0, 1, 1, 0);
   return ext;
 }
 
@@ -132,9 +128,9 @@ void take_owner_values(const LevelData &leveldata, const std::vector<int> &group
   for (const int gi : groups) {
     MultiFab &mfab = *leveldata.groupdata.at(gi)->mfab.at(0);
     const ExtendedBoxes &ext = extended_boxes(leveldata, mfab, outer, edge);
-    if (ext.boxes == ext.level)
+    if (!ext.extended())
       continue;
-    MultiFab owner(ext.boxes, ext.dmap, mfab.nComp(), 0);
+    MultiFab owner(ext.beyond.boxArray(), mfab.DistributionMap(), mfab.nComp(), 0);
     copy(owner, 0, mfab);
     mfab.ParallelCopy(owner, 0, 0, mfab.nComp(), IntVect(0), mfab.nGrowVect(),
                       geometry(leveldata).periodicity());
@@ -153,22 +149,21 @@ struct Pass {
   CCTK_REAL momentum;
 };
 
-// Chebyshev passes that leave at most the error of `old_passes` passes pv = avg - (A - 1) pv.
-// The factor 12 covers the maximum norm. A one-sided difference makes A non-normal, with
-// eigenvalues up to 1, which costs the added passes and the upper bound above 1. All three
-// numbers were measured with random data on small dense matrices.
-std::vector<Pass> chebyshev_passes(const int old_passes, const int ndirs, const bool onesided) {
+// Passes that leave at most the error of `old_passes` passes pv = avg - (A - 1) pv. Chebyshev
+// iteration alone leaves the same relative error at all scales, which for smooth fields would be of
+// order h^2. The two simple passes at the start make it of order h^6. The factor 50 covers the
+// maximum norm. An upper bound above the eigenvalue 1 is needed because a one-sided difference
+// makes A non-normal. Both numbers were measured with random data on small dense matrices.
+std::vector<Pass> solver_passes(const int old_passes, const int ndirs) {
   const CCTK_REAL rate = ndirs / CCTK_REAL(6);
-  const CCTK_REAL digits = std::log(CCTK_REAL(12)) - old_passes * std::log(rate);
-  int npasses = std::ceil(digits / std::acosh((2 - rate) / rate));
-  if (onesided)
-    npasses += ndirs == 3 ? 3 : 1;
+  const CCTK_REAL digits = std::log(CCTK_REAL(50)) - (old_passes - 2) * std::log(rate);
+  const std::size_t npasses = 2 + std::ceil(digits / std::acosh((2 - rate) / rate));
   const CCTK_REAL upper = 1.03;
   const CCTK_REAL centre = (upper + 1 - rate) / 2;
   const CCTK_REAL radius = (upper - 1 + rate) / 2;
-  std::vector<Pass> passes{{1 / centre, 0}};
+  std::vector<Pass> passes{{1, 0}, {1, 0}, {1 / centre, 0}};
   CCTK_REAL rho = radius / centre;
-  while (int(passes.size()) < npasses) {
+  while (passes.size() < npasses) {
     const CCTK_REAL next = 1 / (2 * centre / radius - rho);
     passes.push_back({2 * next / radius, next * rho});
     rho = next;
@@ -210,7 +205,7 @@ void extrapolate(MultiFab &mfab, const ExtendedBoxes &ext, const IntVect &nghost
       if (mfab.nGrow(d) == 0 || mfi.validbox()[face] != array_box[face])
         continue;
       const IntVect in = IntVect::TheDimensionVector(d) * (face.isLow() ? 1 : -1);
-      const auto beyond = ext.beyond->const_array(mfi);
+      const auto beyond = ext.beyond.const_array(mfi);
       const auto f = mfab.array(mfi);
       amrex::ParallelFor(amrex::adjCell(mfi.validbox(), face), mfab.nComp(),
                          [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
@@ -262,7 +257,7 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
       layers = nghosts.min() - (edge == Edge::keep_outermost);
     const ExtendedBoxes &ext =
         extended_boxes(leveldata, field(to[0]), open_faces(leveldata, to), layers);
-    const bool extended = ext.boxes != ext.level;
+    const bool extended = ext.extended();
 
     std::vector<int> first{0};
     for (const int gi : to)
@@ -273,7 +268,7 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
     // Two iterates that swap roles, for all groups together
     std::array<MultiFab, 2> iterate;
     for (MultiFab &x : iterate)
-      x.define(ext.boxes, ext.dmap, first.back(), stencil);
+      x.define(ext.beyond.boxArray(), ext.beyond.DistributionMap(), first.back(), stencil);
 
     const auto fill_ghosts = [&](MultiFab &x) {
       x.FillBoundary(0, x.nComp(), stencil, geometry(leveldata).periodicity(), true);
@@ -300,8 +295,7 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
     }
 
     const std::vector<Pass> passes =
-        old_passes > 0 ? chebyshev_passes(old_passes, normal < 0 ? 3 : 2, extended)
-                       : std::vector<Pass>{{-1, 0}};
+        old_passes > 0 ? solver_passes(old_passes, normal < 0 ? 3 : 2) : std::vector<Pass>{{-1, 0}};
     const int npasses = passes.size();
     for (int k = 0; k < npasses; ++k) {
       MultiFab &out = iterate[(k + 1) % 2];
@@ -312,9 +306,8 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
           const auto in = k == 0 && !has_fixed_ghosts
                               ? avg
                               : iterate[k % 2].const_array(mfi.index(), first[g]);
-          const auto old = k == 0   ? in
-                           : k == 1 ? avg
-                                    : out.const_array(mfi.index(), first[g]);
+          // The first passes have no momentum, and `out` holds no iterate yet.
+          const auto old = k < 2 ? in : out.const_array(mfi.index(), first[g]);
           const auto flag = normal < 0 && shock_pv_fallback
                                 ? field(flag_group).const_array(mfi.index())
                                 : amrex::Array4<const CCTK_REAL>{};
