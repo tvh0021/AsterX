@@ -1,4 +1,4 @@
-> **Resistive mode, version 1.2.2.** The release is tag `resistive/v1.2.2` on branch `resistive/v1`; development continues on `resistive/next`. Read [README-resistive.md](README-resistive.md) first. The changes are in [CHANGELOG-resistive.md](CHANGELOG-resistive.md) and the known limits in [KNOWN-LIMITATIONS-resistive.md](KNOWN-LIMITATIONS-resistive.md). The rest of this file is the AsterX README.
+> **Resistive mode, version 1.2.3.** The release is tag `resistive/v1.2.3` on branch `resistive/v1`; development continues on `resistive/next`. Read [README-resistive.md](README-resistive.md) first. The changes are in [CHANGELOG-resistive.md](CHANGELOG-resistive.md) and the known limits in [KNOWN-LIMITATIONS-resistive.md](KNOWN-LIMITATIONS-resistive.md). The rest of this file is the AsterX README.
 
 <img align="top" src="Docs/figures/asterx.png" width="140">
 
