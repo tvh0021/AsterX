@@ -323,7 +323,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
 // CarpetX boundary condition, where a scheduled routine sets the ghost cells of the state.
 // The point values of the stage base come from cell averages that include those ghost cells,
 // so A_d(delta p) next to the face undoes that conversion only if the ghost cell takes the
-// increment of the same solve. Up to v1.2.1 the increment was extrapolated from the interior
+// increment of the same solve. Up to 0.2.1 (then v1.2.1) the increment was extrapolated from the interior
 // instead. That left a fixed fraction of an error of calE_* behind: about 0.15 next to one
 // such face; where two meet, about 0.3 for an error that is uniform along the edge and about
 // 0.4 for one that varies along it. IMEX42L and ARK436L2SA multiply what is left by about

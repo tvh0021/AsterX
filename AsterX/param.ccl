@@ -204,7 +204,7 @@ KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
 KEYWORD resistive_charge_mode "How the charge density enters Ohm's law" STEERABLE=never
 {
   "derived" :: "Q = D_k E^k at every evaluation"
-  "evolved" :: "evolve Q and the GLM scalar Psi_E (deprecated since 1.2.2, planned for removal in 1.3)"
+  "evolved" :: "evolve Q and the GLM scalar Psi_E (deprecated since 0.2.2, planned for removal in 0.3)"
 } "derived"
 
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never

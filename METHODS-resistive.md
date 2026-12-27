@@ -1,6 +1,6 @@
 # How resistive mode solves and repairs a cell
 
-This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 1.2.2. The text follows the code in `AsterX/src/resistive/`; each section names the file.
+This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 0.2.3. The releases 0.0.1 to 0.2.2 were published as 1.0.1 to 1.2.2; CHANGELOG-resistive.md has the table. The text follows the code in `AsterX/src/resistive/`; each section names the file.
 
 Contents:
 
@@ -79,7 +79,7 @@ Following a parameter in this way is a general technique for nonlinear equations
 How often it acts:
 
 - In the test that solves 30,000 random admissible states, with conductivity times time step from 1e-3 to 1e8, 120 states (0.4%) needed step 3 or 4 and none failed. With the continuation switched off in a private build, step 3 alone solved 110 of them. The other 10, between 2 and 5 at each of Gamma = 4/3, 5/3 and 2, stayed unsolved. So about one state in 3,000 of this test is solved only by the continuation.
-- Five short runs with v1.2.1 were made with the continuation on and off: a prepared cell that needs repair, the decay of E at conductivity 1e8, the Balsara 1 shock tube at 1e6 and 1e8, and an excised black hole. The output was the same bit for bit, apart from the timer files. In all of them together 7 solves failed for good, with and without it.
+- Five short runs with v0.2.1 were made with the continuation on and off: a prepared cell that needs repair, the decay of E at conductivity 1e8, the Balsara 1 shock tube at 1e6 and 1e8, and an excised black hole. The output was the same bit for bit, apart from the timer files. In all of them together 7 solves failed for good, with and without it.
 - The log of a run does not count successful continuations. `flagged` in `RESISTIVE-COUNTERS` counts the solves for which the whole chain, continuation included, found nothing. In a magnetically arrested torus at conductivity 1e4 (spin 0.9375, 16.8 million cells) the mean was at most 31 solves per step over the first 769 M (an upper bound, see "Totals on refined grids" in section 11).
 
 Evidence: suite test `Census` and the five runs, on a Mac; torus run 154358. Project test records (not public).
@@ -124,13 +124,13 @@ The solve gives the change of the point value of E in each cell. The formula abo
 - **Periodic faces and faces with a CarpetX boundary condition** get it from the synchronisation.
 - **Faces where a scheduled routine fills the ghost cells** have no such source. There the code runs the same solve in the first layer of ghost cells (`AsterX_Resistive_ImplicitStep_SolveGhosts`).
 
-Up to v1.2.1 the change was extrapolated from the interior at the second kind of face. A part of an error in the last cell then stayed behind: about 0.15 of it next to one such face, and where two such faces meet about 0.3 of an error that is uniform along the edge and about 0.4 of one that varies along it. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about sigma times the time step in the next step, so such runs stopped within a few steps when that product was large.
+Up to v0.2.1 the change was extrapolated from the interior at the second kind of face. A part of an error in the last cell then stayed behind: about 0.15 of it next to one such face, and where two such faces meet about 0.3 of an error that is uniform along the edge and about 0.4 of one that varies along it. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about sigma times the time step in the next step, so such runs stopped within a few steps when that product was large.
 
 The conversion back reads only the neighbours across the faces of a cell, so the ghost cells at edges and corners need no solve. A ghost cell in which the solve fails follows the rule of step 5 in section 2. It is not counted in the log, and it does not stop a run with `resistive_imp_fallback = "abort"`.
 
 The test for this is a charged vortex at rest, which is an exact solution, on 32 x 32 cells, with the exact values written into the ghost cells by a routine. The routine also writes the ghosts of the periodic z faces, and it has to: once one outer face has neither a symmetry nor a CarpetX boundary condition, a CarpetX sync leaves the ghosts of all outer faces invalid, the periodic ones included. A repeat in which the z ghosts of E kept their periodic values gave the same errors with the fixed code. The table gives the largest change of E in the corner cells, which should be zero up to the error of the scheme:
 
-| Integrator | sigma times time step | v1.2.1 | v1.2.2 |
+| Integrator | sigma times time step | v0.2.1 | v0.2.2 |
 |---|---|---|---|
 | `ARK436L2SA` | 94 | stopped in step 10 | not run |
 | `ARK436L2SA` | 312 | stopped in step 7 | not run |
@@ -163,7 +163,7 @@ The repair changes the conserved mass, momentum and energy. It breaks exact cons
 
 ## 7. The tau clamp
 
-File: `resistive_tau_clamp.cxx`. It is new in 1.2.1 as an option and is always on from 1.2.2 on.
+File: `resistive_tau_clamp.cxx`. It is new in 0.2.1 as an option and is always on from 0.2.2 on.
 
 **Which cells.** A cell with D above the atmosphere cut, not excised, whose last recovery failed, or met the atmosphere floor, or whose implicit solve was flagged during the step. The recovery is run again from the saved state. If it does not fail, the cell is left alone.
 
@@ -191,7 +191,7 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 | The same torus for 50 M with caps 100 and 1000, conductivity 1e6 | A median of 48 cells per step and 17.5 units of energy, against 23 cells and 5.2 units with caps 100 and 200 at 1e4. On one step (step 45) it clamped 14 cells beyond 2 M, the farthest at 29.7 M; otherwise all cells lay within 2 M. 9 cells were reset at step 1 and none later |
 | Earlier torus at conductivity 1e6 without the clamp | One cell on the polar axis just outside the horizon failed on 8 steps in a row, and the run stopped after about 3,280 steps |
 
-The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 1.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
+The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 0.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
 
 Evidence: log lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-TAU-CLAMP-CELL`; KNOWN-LIMITATIONS-resistive.md, section 5; project test records (not public).
 
@@ -257,7 +257,7 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 
 CarpetX's own reductions, as in the norm files, leave covered cells out. A logged total that includes covered cells, divided by a total from a norm file, therefore mixes two kinds of sum. With `AsterX::use_ho_fv = yes` there is a second difference: the log adds up the changes of the point values, and the norm of a conserved variable adds up cell averages (section 9, "At fourth order").
 
-The log does not show how much too large such a total is. The same holds for the clamp and repair totals of 1.2.2 and earlier, which included covered cells. In run 154358 (8 levels) the clamp acted on 31,919 steps, and on all of them the outermost and the innermost clamped cell were on the finest level, which is never covered. One clamped cell on a covered level is known, at step 1. The clamp totals of that run are therefore probably close to the true ones. This is not proven, because the log does not give the level of every clamped cell.
+The log does not show how much too large such a total is. The same holds for the clamp and repair totals of 0.2.2 and earlier, which included covered cells. In run 154358 (8 levels) the clamp acted on 31,919 steps, and on all of them the outermost and the innermost clamped cell were on the finest level, which is never covered. One clamped cell on a covered level is known, at step 1. The clamp totals of that run are therefore probably close to the true ones. This is not proven, because the log does not give the level of every clamped cell.
 
 **What the logged amounts are.** `dD`, `dT` and `dS` are signed sums of (new minus old value) times the cell volume, for the stored (densitized) conserved quantities D, tau and S. They can cancel between cells. tau leaves out the rest mass, and it contains the kinetic energy of the gas. So `dT` is not the heat that a repair adds: a cap can raise the pressure of a cell while its tau falls, because the cap also slows the gas along B and limits its speed. In run 154358 the sum of `dT` over all capped cells was negative on every step.
 

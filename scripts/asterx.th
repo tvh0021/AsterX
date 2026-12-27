@@ -696,7 +696,7 @@ Numerical/AEILocalInterp
 !TARGET   = $ARR
 !TYPE     = git
 !URL      = https://github.com/tvh0021/CarpetX.git
-!REPO_BRANCH = resistive/v1
+!REPO_BRANCH = resistive/stable
 !REPO_PATH= $2
 !CHECKOUT =
 CarpetX/ADMBaseX
