@@ -70,6 +70,11 @@ bool upwind_ct_2nd() {
 // Startup value of use_deriv_shock_detector, for RESISTIVE-REFUSE-STEER-SHOCK.
 int startup_shock_detector = -1;
 
+// upwind_edges() at startup, when the schedule took or left out AsterX_Resistive_CalcEdgeEMF.
+// A run that started with flux-CT keeps it, and its magnetic fluxes, if reconstruction_method
+// is steered.
+bool startup_upwind_edges = false;
+
 // Refusals on parameters. Startup and runtime (steerable parameters) share them.
 void check_refusals(const bool startup) {
   DECLARE_CCTK_PARAMETERS;
@@ -189,10 +194,7 @@ void check_refusals(const bool startup) {
 
 } // namespace
 
-bool Resistive::upwind_edges() {
-  DECLARE_CCTK_PARAMETERS;
-  return use_ho_fv || upwind_ct_2nd();
-}
+bool Resistive::upwind_edges() { return startup_upwind_edges; }
 
 // RESISTIVE-REFUSE-EOS, at CCTK_WRAGH before EOSX_Setup_EOSID opens a table.
 extern "C" void AsterX_CheckResistiveEOS(CCTK_ARGUMENTS) {
@@ -227,6 +229,7 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     CCTK_VERROR("RESISTIVE-REFUSE-EOS: evolution_eos = \"%s\"", evolution_eos);
   check_refusals(true);
   startup_shock_detector = use_deriv_shock_detector;
+  startup_upwind_edges = use_ho_fv || upwind_ct_2nd();
 
   if (CCTK_EQUALS(flux_type, "LxF"))
     CCTK_INFO("flux_type = \"LxF\" is ignored: resistive fluxes use the "

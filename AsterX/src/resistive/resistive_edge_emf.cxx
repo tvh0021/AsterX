@@ -195,9 +195,9 @@ template <int R, int ORDER> void edge_fields(CCTK_ARGUMENTS) {
 
 extern "C" void AsterX_Resistive_CalcEdgeEMF(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
-  // The schedule calls this routine only where upwind_edges() holds at startup, but
-  // reconstruction_method is steerable.
-  if (!upwind_edges())
+  // The schedule calls this routine only where upwind_edges() holds, but reconstruction_method
+  // is steerable.
+  if (!use_ho_fv && half_width(recon_method(reconstruction_method)) > 2)
     CCTK_VERROR("RESISTIVE-REFUSE-UPWIND-CT-2ND-RECON: reconstruction_method = \"%s\"",
                 reconstruction_method);
   with_scheme(false, [&](const auto R, const auto order) {
