@@ -118,6 +118,14 @@ is_covered(const amrex::Box *const box, const int n, const Arith::vect<int, Loop
   return false;
 }
 
+// Up to cap boxes passed by value in kernel arguments, avoiding AsyncArray's GPU host callback.
+struct small_boxes {
+  static constexpr int cap = 12;
+  int n = 0;
+  amrex::Box box[cap];
+  const amrex::Box *ptr = nullptr;
+};
+
 } // namespace Resistive
 } // namespace AsterX
 

@@ -20,11 +20,10 @@ using namespace Resistive;
 // First kernel caps Palenzuela at few iterations with no RePrimAnd fallback so slow cells do not
 // stretch every warp; the second kernel finishes only the open cells with zero device waits.
 static void recover_cells(const GridDescBaseDevice &grid, const state_fields &st, const bool save,
-                          const bool all, const amrex::Box *const box, const int n) {
+                          const bool all_cells, const bool ho, const small_boxes &sb) {
   vect<int, dim> lo, hi;
   grid.box_int<1, 1, 1>(grid.nghostzones, lo, hi);
-  const int ncells = prod(grid.tmax - grid.tmin);
-  amrex::Gpu::AsyncVector<vect<int, dim>> list(ncells);
+  amrex::Gpu::AsyncVector<vect<int, dim>> list(prod(grid.tmax - grid.tmin));
   amrex::Gpu::AsyncVector<int> count(1);
   vect<int, dim> *const open = list.data();
   int *const nopen = count.data();
@@ -32,18 +31,17 @@ static void recover_cells(const GridDescBaseDevice &grid, const state_fields &st
   const int few = std::min(12, st.max_iter);
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (all || is_covered(box, n, p.I)) {
-          if (!st.recover<true>(p, st.load(p), nullptr, save, true, few))
-            open[atomics::Add(nopen, 1)] = p.I;
-        } else {
+        if (!all_cells && !(ho && all(p.I >= lo && p.I < hi)) &&
+            !is_covered(sb.ptr ? sb.ptr : sb.box, sb.n, p.I))
           st.save(p);
-        }
+        else if (!st.recover<true>(p, st.load(p), nullptr, save, true, few))
+          open[atomics::Add(nopen, 1)] = p.I;
       });
-  const int nwork = std::max(1, ncells / 4);
+  const int nwork = std::max(1, int(list.size()) / 4);
   amrex::ParallelFor(nwork, [=] CCTK_DEVICE(const int tid) CCTK_ATTRIBUTE_ALWAYS_INLINE {
     for (int i = tid, m = *nopen; i < m; i += nwork) {
-      const PointDesc p = grid.point_desc({true, true, true}, open[i], 0, {0, 0, 0}, {0, 0, 0},
-                                          {0, 0, 0}, lo, hi, lo, hi);
+      const PointDesc p =
+          grid.point_desc({true, true, true}, open[i], 0, {}, {}, {}, lo, hi, lo, hi);
       st.recover(p, st.load(p), nullptr, save);
     }
   });
@@ -76,7 +74,7 @@ state_fields Resistive::read_state(CCTK_ARGUMENTS) {
 // implicit solve starts from them, as it does in a run that was not interrupted.
 extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2Prim;
-  recover_cells(grid, read_state(CCTK_PASS_CTOC), *resistive_imex_stage >= 0, true, nullptr, 0);
+  recover_cells(grid, read_state(CCTK_PASS_CTOC), *resistive_imex_stage >= 0, true, false, {});
 }
 
 // After an implicit solve and the exchange of E: the cells whose primitives are not those of the
@@ -91,17 +89,16 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimSolved;
   DECLARE_CCTK_PARAMETERS;
   std::vector<amrex::Box> boxes = refinement_ghost_boxes(grid);
-  if (use_ho_fv) {
-    vect<int, dim> imin, imax;
-    grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
-    // first, since every cell tests the boxes in this order
-    boxes.insert(boxes.begin(), global_box(amrex::IntVect(0), imin, imax));
-  } else {
+  if (!use_ho_fv) {
     const std::vector<amrex::Box> covered = covered_boxes(grid);
     boxes.insert(boxes.end(), covered.begin(), covered.end());
   }
-  const amrex::Gpu::AsyncArray<amrex::Box> array(boxes.data(), boxes.size());
-  recover_cells(grid, read_state(CCTK_PASS_CTOC), true, false, array.data(), int(boxes.size()));
+  const int n = int(boxes.size());
+  const amrex::Gpu::AsyncArray<amrex::Box> array(boxes.data(), n > small_boxes::cap ? n : 0);
+  small_boxes sb{n, {}, array.data()};
+  if (!array.data())
+    std::copy(boxes.begin(), boxes.end(), sb.box);
+  recover_cells(grid, read_state(CCTK_PASS_CTOC), true, false, use_ho_fv, sb);
 }
 
 extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
