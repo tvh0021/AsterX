@@ -86,6 +86,7 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
 }
 
 extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
   static const std::vector<int> recovered = {
       CCTK_GroupIndex("HydroBaseX::rho"),
       CCTK_GroupIndex("HydroBaseX::vel"),
@@ -102,7 +103,9 @@ extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
                                           CCTK_GroupIndex("AsterX::dBy_stag"),
                                           CCTK_GroupIndex("AsterX::dBz_stag")};
   ApplyOuterBC(CCTK_PASS_CTOC, recovered);
-  ApplyOuterBC(CCTK_PASS_CTOC, face_B);
+  // At fourth order the conversion to point values has done this.
+  if (!use_ho_fv)
+    ApplyOuterBC(CCTK_PASS_CTOC, face_B);
   // The edge electric field also reads the ghosts beyond a refinement boundary.
   if (keep_local_edge_E())
     SyncRefinementGhosts(recovered);
