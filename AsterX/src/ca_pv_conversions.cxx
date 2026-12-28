@@ -22,9 +22,6 @@ static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SetCellAverage;
   DECLARE_CCTK_PARAMETERS;
 
-  if (!use_ho_fv)
-    return;
-
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
 
   grid.loop_allmn_device<1, 1, 1>(

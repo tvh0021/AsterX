@@ -453,9 +453,6 @@ extern "C" void AsterX_CommdB(CCTK_ARGUMENTS) {
 }
 
 extern "C" void AsterX_CommConsCA(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-  if (!use_ho_fv)
-    return;
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::cons_vector")};
 
   SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
