@@ -1078,8 +1078,13 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   {
     LANG: C
     OPTIONS: global
-    SYNC: cons_vector Avec_x Avec_y Avec_z Psi IG dEvec
+    SYNC: cons_vector Avec_x Avec_y Avec_z Psi dEvec
   } "Synchronize and apply outer boundaries to the evolved groups"
+  SCHEDULE AsterX_GaugeRegisterInit AS AsterX_Resistive_ZeroIG IN ODESolvers_PreImplicitStep
+  {
+    LANG: C
+    WRITES: IG(everywhere)
+  } "IG is zero without subcycling, and only then is this group called"
 
   SCHEDULE GROUP AsterX_Resistive_PreImplicitStepGroup IN ODESolvers_PreImplicitStep AFTER AsterX_LightSync
   {
