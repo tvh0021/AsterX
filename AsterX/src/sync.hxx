@@ -31,6 +31,9 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
+// Same-level ghost exchange and outer boundary conditions of `groups`; the validity marks stay.
+void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups);
+
 // True if any of `groups` has an outer face with neither a symmetry nor a boundary condition.
 bool has_open_faces(const std::vector<int> &groups);
 

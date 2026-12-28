@@ -136,12 +136,7 @@ void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups) {
 }
 
 extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-  static const std::vector<int> staggered = {
-      CCTK_GroupIndex("AsterX::dBx_stag"),
-      CCTK_GroupIndex("AsterX::dBy_stag"),
-      CCTK_GroupIndex("AsterX::dBz_stag")};
-  std::vector<int> recovered = {
+  static const std::vector<int> groups = {
       CCTK_GroupIndex("HydroBaseX::rho"),
       CCTK_GroupIndex("HydroBaseX::vel"),
       CCTK_GroupIndex("HydroBaseX::eps"),
@@ -151,15 +146,12 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("HydroBaseX::entropy"),
       CCTK_GroupIndex("HydroBaseX::Ye"),
       CCTK_GroupIndex("AsterX::zvec"),
-      CCTK_GroupIndex("AsterX::svec")};
-  if (use_resistive)
-    recovered.push_back(CCTK_GroupIndex("AsterX::Evec"));
+      CCTK_GroupIndex("AsterX::svec"),
+      CCTK_GroupIndex("AsterX::dBx_stag"),
+      CCTK_GroupIndex("AsterX::dBy_stag"),
+      CCTK_GroupIndex("AsterX::dBz_stag")};
 
-  ApplyOuterBC(CCTK_PASS_CTOC, recovered);
-  ApplyOuterBC(CCTK_PASS_CTOC, staggered);
-  // The edge electric field reads the recovered fields beyond a refinement boundary.
-  if (keep_local_edge_E())
-    SyncRefinementGhosts(recovered);
+  ApplyOuterBC(CCTK_PASS_CTOC, groups);
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an

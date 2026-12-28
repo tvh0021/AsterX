@@ -96,13 +96,4 @@ extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
   qface_low<2>(grid, Qface_low_z, LOflag);
 }
 
-// Refill same-level and periodic ghosts after the schedule SYNC where an outer face is open:
-// SyncGroupsByDirI then leaves valid_outer false and poisons periodic faces
-// (CarpetX/src/schedule.cxx:267).
-extern "C" void AsterX_Resistive_RefillImpTmpGhosts(CCTK_ARGUMENTS) {
-  static const std::vector<int> group = {CCTK_GroupIndex("AsterX::dEvec_imp_tmp")};
-  if (has_open_faces(group))
-    SyncGhostsOnly(cctkGH, group);
-}
-
 } // namespace AsterX

@@ -1,0 +1,110 @@
+// Primitive recovery of the resistive mode at the stored electric field (d1)-(d3), its outer
+// boundary conditions, and the cells it has to visit after an implicit solve.
+
+#include <cctk.h>
+#include <cctk_Arguments.h>
+#include <cctk_Parameters.h>
+
+#include <vector>
+
+#include "../hofv_options.hxx"
+#include "../sync.hxx"
+#include "covered_cells.hxx"
+#include "resistive_state.hxx"
+
+namespace AsterX {
+using namespace Loop;
+using namespace Resistive;
+
+state_fields Resistive::read_state(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2Prim;
+  DECLARE_CCTK_PARAMETERS;
+  using GFc = GF3D2<const CCTK_REAL>;
+  const bool ho = use_ho_fv;
+  return state_fields{
+      alp, aster_mask_vc, {betax, betay, betaz}, {gxx, gxy, gxz, gyy, gyz, gzz},
+      ho ? vec<GFc, 7>{dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv}
+         : vec<GFc, 7>{dens, momx, momy, momz, tau, DYe, DEnt},
+      ho ? vec<GFc, 3>{dEx_pv, dEy_pv, dEz_pv} : vec<GFc, 3>{dEx, dEy, dEz},
+      {dBx, dBy, dBz}, {rho, eps, Ye, press, temperature, entropy},
+      {saved_rho, saved_eps, saved_Ye, saved_velx, saved_vely, saved_velz},
+      {w_lorentz, B_norm, b2small, volform}, {velx, vely, velz}, {Bvecx, Bvecy, Bvecz},
+      {Evecx, Evecy, Evecz}, {zvec_x, zvec_y, zvec_z}, {svec_x, svec_y, svec_z},
+      aster_mask_cc, con2prim_flag, resistive_c2p_outcome,
+      EOSX::global_eos_1p_poly, EOSX::global_eos_3p_ig, stage_counters(),
+      metric_order(), int(max_iter),
+      bool(use_mask), bool(excise), bool(thermal_eos_atmo), bool(use_press_atmo),
+      alp_thresh, r_atmo, rho_abs_min, n_rho_atmo, p_atmo, n_press_atmo, t_atmo, n_temp_atmo,
+      Ye_atmo, atmo_tol, rho_BH, eps_BH, vwlim_BH, vw_lim,
+      c2p_tol};
+}
+
+// Right after a restart (stage index -1) saved_prims keeps the values of the checkpoint: the next
+// implicit solve starts from them, as it does in a run that was not interrupted.
+extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2Prim;
+  const bool save = *resistive_imex_stage >= 0;
+  const state_fields st = read_state(CCTK_PASS_CTOC);
+  grid.loop_all_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        st.recover(p, st.load(p), nullptr, save);
+      });
+}
+
+// After an implicit solve and the exchange of E: the cells whose primitives are not those of the
+// stored field. At second order the exchange took their field from another level: the ghosts
+// beyond a refinement boundary and the cells under a finer level. At fourth order these ghosts
+// and all interior cells, since the point values of E come from the averages again. All other
+// ghosts get the primitives of their owner, or of the boundary condition, from
+// AsterX_Resistive_ApplyOuterBC.
+// A ghost whose recovery fails keeps the exchanged saved_prims, those of the state before the
+// solve. The other cells save the solved state only here, after that exchange.
+extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimSolved;
+  DECLARE_CCTK_PARAMETERS;
+  std::vector<amrex::Box> boxes = refinement_ghost_boxes(grid);
+  if (use_ho_fv) {
+    vect<int, dim> imin, imax;
+    grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
+    boxes.push_back(global_box(amrex::IntVect(0), imin, imax));
+  } else {
+    const std::vector<amrex::Box> covered = covered_boxes(grid);
+    boxes.insert(boxes.end(), covered.begin(), covered.end());
+  }
+  const amrex::Gpu::AsyncArray<amrex::Box> array(boxes.data(), boxes.size());
+  const amrex::Box *const box = array.data();
+  const int n = int(boxes.size());
+  const state_fields st = read_state(CCTK_PASS_CTOC);
+  grid.loop_all_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        if (is_covered(box, n, p.I))
+          st.recover(p, st.load(p));
+        else
+          st.save(p);
+      });
+}
+
+extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
+  static const std::vector<int> recovered = {
+      CCTK_GroupIndex("HydroBaseX::rho"),
+      CCTK_GroupIndex("HydroBaseX::vel"),
+      CCTK_GroupIndex("HydroBaseX::eps"),
+      CCTK_GroupIndex("HydroBaseX::press"),
+      CCTK_GroupIndex("HydroBaseX::Bvec"),
+      CCTK_GroupIndex("HydroBaseX::temperature"),
+      CCTK_GroupIndex("HydroBaseX::entropy"),
+      CCTK_GroupIndex("HydroBaseX::Ye"),
+      CCTK_GroupIndex("AsterX::zvec"),
+      CCTK_GroupIndex("AsterX::svec"),
+      CCTK_GroupIndex("AsterX::Evec")};
+  static const std::vector<int> face_B = {CCTK_GroupIndex("AsterX::dBx_stag"),
+                                          CCTK_GroupIndex("AsterX::dBy_stag"),
+                                          CCTK_GroupIndex("AsterX::dBz_stag")};
+  ApplyOuterBC(CCTK_PASS_CTOC, recovered);
+  ApplyOuterBC(CCTK_PASS_CTOC, face_B);
+  // The edge electric field also reads the ghosts beyond a refinement boundary.
+  if (keep_local_edge_E())
+    SyncRefinementGhosts(recovered);
+}
+
+} // namespace AsterX

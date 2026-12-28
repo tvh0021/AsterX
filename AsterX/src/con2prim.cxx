@@ -5,7 +5,6 @@
 #include <cctk_Parameters.h>
 #include <cmath>
 
-#include "hofv_options.hxx"
 #include "c2p.hxx"
 #include "c2p_1DEntropy.hxx"
 #include "c2p_1DPalenzuela.hxx"
@@ -14,8 +13,6 @@
 
 #include "aster_utils.hxx"
 #include "setup_eos.hxx"
-#include "resistive/resistive_c2p.hxx"
-#include "resistive/resistive_grid.hxx"
 
 namespace AsterX {
 using namespace std;
@@ -39,7 +36,7 @@ enum C2PFlag : CCTK_INT {
   C2P_FAIL = 8     // when C2P fails
 };
 
-template <typename EOSIDType, typename EOSType, bool resistive = false>
+template <typename EOSIDType, typename EOSType>
 void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
                              EOSType *eos_3p) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Con2Prim;
@@ -79,7 +76,6 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
   const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
 
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_order(); // gpu4 E2 (S3)
 
   const auto c2p_impl = [=] CCTK_DEVICE(
                             const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -177,26 +173,16 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
 
     // ----------
 
-    /* Lapse, shift and covariant metric at the cell centre. gpu4 E2 (S3):
-       mio = 4 uses the 4-point vertex-to-centre interpolation;
-       the default (2) arm keeps the v1 expressions verbatim (bit identity). */
     /* Get lapse */
-    const CCTK_REAL alp_avg =
-        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).alp
-                 : calc_avg_v2c(alp, p);
+    const CCTK_REAL alp_avg = calc_avg_v2c(alp, p);
 
     /* Get shift */
-    const vec<CCTK_REAL, 3> beta_avg =
-        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).beta
-                 : vec<CCTK_REAL, 3>(
-                       [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
+    const vec<CCTK_REAL, 3> beta_avg(
+        [&](int i) ARITH_INLINE { return calc_avg_v2c(gf_beta(i), p); });
 
     /* Get covariant metric */
-    const smat<CCTK_REAL, 3> glo =
-        mio == 4 ? calc_metric_v2c<4>(alp, gf_beta, gf_g, p).g
-                 : smat<CCTK_REAL, 3>([&](int i, int j) ARITH_INLINE {
-                     return calc_avg_v2c(gf_g(i, j), p);
-                   });
+    const smat<CCTK_REAL, 3> glo(
+        [&](int i, int j) ARITH_INLINE { return calc_avg_v2c(gf_g(i, j), p); });
 
     /* Get mask */
     CCTK_REAL mask_local = use_mask ? calc_avg_v2c(aster_mask_vc, p) : 1.0;
@@ -563,106 +549,7 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
     volform(p.I) = sqrt_detg;
   };
 
-  if constexpr (!resistive) {
-    cctk_grid.loop_all_device<1, 1, 1>(grid.nghostzones, c2p_impl);
-  } else {
-    // c2p_fixedE at the stored E = dEvec / sqrt(gamma); the
-    // conserved variables are read only. A failed cell keeps the
-    // saved_prims seed with p, T, s from the EOS and resistive_c2p_outcome = failed.
-    // It is not counted in the flagged entry of RESISTIVE-COUNTERS, which counts
-    // implicit solves only; the end-of-step repair reports it (RESISTIVE-REPAIR
-    // n_reset, and the fail streak). saved_prims is written on success. Below the atmosphere cut the cell takes the
-    // graded atmosphere state as adjusted; the totals are reset by the
-    // end-of-step repair.
-    using namespace Resistive;
-    CCTK_INT *const cnt = stage_counters();
-    // Under HOFV (e3) the recovery reads the point values of the totals and of E.
-    using GFc = GF3D2<const CCTK_REAL>;
-    const vec<GFc, 3> gf_dE = use_ho_fv ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
-                                    : vec<GFc, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
-    const vec<GFc, 7> U = use_ho_fv ? vec<GFc, 7>{cgf(dens_pv), cgf(momx_pv), cgf(momy_pv), cgf(momz_pv), cgf(tau_pv), cgf(DYe_pv), cgf(DEnt_pv)}
-                                    : vec<GFc, 7>{cgf(dens), cgf(momx), cgf(momy), cgf(momz), cgf(tau), cgf(DYe), cgf(DEnt)};
-    grid.loop_all_device<1, 1, 1>(
-        grid.nghostzones,
-        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
-          CCTK_REAL mask_local = use_mask ? calc_avg_v2c(aster_mask_vc, p) : 1.0;
-          if (m.alp < alp_thresh)
-            mask_local = 0.0;
-          aster_mask_cc(p.I) = mask_local;
-          const bool excised = excise && (mask_local != 1.0);
-          const atmosphere atmo = graded_atmosphere(
-              eos_1p, eos_3p, sqrt(p.x * p.x + p.y * p.y + p.z * p.z), r_atmo,
-              rho_abs_min, n_rho_atmo, thermal_eos_atmo, use_press_atmo, p_atmo,
-              n_press_atmo, t_atmo, n_temp_atmo, Ye_atmo, atmo_tol);
-          cons_vars cv{U(0)(p.I), {U(1)(p.I), U(2)(p.I), U(3)(p.I)}, U(4)(p.I),
-                       U(5)(p.I), U(6)(p.I), {dBx(p.I), dBy(p.I), dBz(p.I)}};
-          const vec<CCTK_REAL, 3> E(
-              [&](int i) ARITH_INLINE { return gf_dE(i)(p.I) / m.sqrtg; });
-          const vec<CCTK_REAL, 3> B(
-              [&](int i) ARITH_INLINE { return cv.dBvec(i) / m.sqrtg; });
-          prim_vars pv;
-          c2p_fixedE_outcome out = c2p_fixedE_outcome::adjusted;
-          if (excised) {
-            pv = bh_interior_state(*eos_3p, m, E, B, cv.mom, rho_BH, eps_BH,
-                                   vwlim_BH, atmo.ye_atmo);
-          } else {
-            // Seed as the ideal path: saved velocity, capped at vw_lim if v >= 1.
-            vec<CCTK_REAL, 3> v{saved_velx(p.I), saved_vely(p.I), saved_velz(p.I)};
-            const CCTK_REAL vsq = dot3(m, v, v);
-            const CCTK_REAL zsq = vsq < 1 ? vsq / (1 - vsq) : vw_lim * vw_lim;
-            if (vsq >= 1)
-              v *= vw_lim / sqrt(1 + zsq) / sqrt(vsq);
-            CCTK_REAL rs = saved_rho(p.I), es = saved_eps(p.I), ys = saved_Ye(p.I);
-            pv = prim_vars(rs, es, ys, eos_3p->press_from_rho_eps_ye(rs, es, ys),
-                           eos_3p->temp_from_rho_eps_ye(rs, es, ys),
-                           eos_3p->kappa_from_rho_eps_ye(rs, es, ys), v,
-                           sqrt(1 + zsq), B);
-            if (cv.dens <= m.sqrtg * atmo.rho_cut)
-              pv = prim_vars(atmo.rho_atmo, atmo.eps_atmo, atmo.ye_atmo,
-                             atmo.press_atmo, atmo.temp_atmo, atmo.entropy_atmo,
-                             {0, 0, 0}, 1, B);
-            else {
-              // ideal_solver_call runs the temperature floor (use_pressure_atmo = no);
-              // floors are tests only here, so it sees the EOS minimum.
-              atmosphere atmo_solve = atmo;
-              atmo_solve.temp_atmo = eos_3p->rgtemp.min;
-              out = c2p_fixedE(c2p_tol, max_iter, atmo_solve).solve(*eos_3p, pv, cv, m, E);
-            }
-          }
-          if (!excised && out == c2p_fixedE_outcome::adjusted)
-            atomics::Add(cnt + cnt_adjusted, CCTK_INT(1));
-          con2prim_flag(p.I) =
-              out == c2p_fixedE_outcome::failed ? C2P_FAIL : C2P_PRIME;
-          resistive_c2p_outcome(p.I) = CCTK_REAL(int(out));
-          CCTK_REAL Ex, Ey, Ez;
-          pv.scatter(rho(p.I), eps(p.I), Ye(p.I), press(p.I), temperature(p.I),
-                     entropy(p.I), velx(p.I), vely(p.I), velz(p.I), pv.w_lor,
-                     Bvecx(p.I), Bvecy(p.I), Bvecz(p.I), Ex, Ey, Ez);
-          Evecx(p.I) = E(0);
-          Evecy(p.I) = E(1);
-          Evecz(p.I) = E(2);
-          const CCTK_REAL W = pv.w_lor, hW2 = (pv.rho * (1 + pv.eps) + pv.press) * W * W;
-          zvec_x(p.I) = W * pv.vel(0);
-          zvec_y(p.I) = W * pv.vel(1);
-          zvec_z(p.I) = W * pv.vel(2);
-          svec_x(p.I) = hW2 * pv.vel(0);
-          svec_y(p.I) = hW2 * pv.vel(1);
-          svec_z(p.I) = hW2 * pv.vel(2);
-          if (out != c2p_fixedE_outcome::failed) {
-            saved_rho(p.I) = pv.rho;
-            saved_eps(p.I) = pv.eps;
-            saved_Ye(p.I) = pv.Ye;
-            saved_velx(p.I) = pv.vel(0);
-            saved_vely(p.I) = pv.vel(1);
-            saved_velz(p.I) = pv.vel(2);
-          }
-          w_lorentz(p.I) = W;
-          B_norm(p.I) = sqrt(dot3(m, pv.Bvec, pv.Bvec));
-          b2small(p.I) = comoving_b2(m, W, pv.vel, em_state{E, B});
-          volform(p.I) = m.sqrtg;
-        });
-  }
+  cctk_grid.loop_all_device<1, 1, 1>(grid.nghostzones, c2p_impl);
 }
 
 extern "C" void AsterX_Con2Prim(CCTK_ARGUMENTS) {
@@ -700,12 +587,7 @@ extern "C" void AsterX_Con2Prim(CCTK_ARGUMENTS) {
     auto eos_1p_poly = global_eos_1p_poly;
     auto eos_3p_ig = global_eos_3p_ig;
 
-    if (use_resistive) // the resistive variant is IdealGas only
-      AsterX_Con2Prim_typeEoS<std::remove_pointer_t<decltype(eos_1p_poly)>,
-                              std::remove_pointer_t<decltype(eos_3p_ig)>, true>(
-          CCTK_PASS_CTOC, eos_1p_poly, eos_3p_ig);
-    else
-      AsterX_Con2Prim_typeEoS(CCTK_PASS_CTOC, eos_1p_poly, eos_3p_ig);
+    AsterX_Con2Prim_typeEoS(CCTK_PASS_CTOC, eos_1p_poly, eos_3p_ig);
     break;
   }
   case eos_3param::Hybrid: {

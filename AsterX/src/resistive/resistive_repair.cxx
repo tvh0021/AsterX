@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "../hofv_options.hxx"
+#include "covered_cells.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
@@ -40,26 +41,6 @@ namespace {
 
 enum repair_mode : int { m_final = 0, m_regrid = 1, m_restrict = 2 };
 int cur_mode = m_final;
-
-// The interior cells of this tile that a finer level covers, as boxes of local cell indices. Their
-// data come from that level at the next restriction. The boxes of the finer level are those of
-// the grid as it is now, so nothing has to be refreshed after a regrid or a recovery.
-std::vector<amrex::Box> covered_boxes(const GridDescBase &grid) {
-  std::vector<amrex::Box> boxes;
-  const auto &levels = CarpetX::ghext->patchdata.at(grid.patch).leveldata;
-  if (grid.level + 1 >= int(levels.size()))
-    return boxes;
-  vect<int, dim> imin, imax;
-  grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
-  const vect<int, dim> org = grid.lbnd - grid.nghostzones; // global index of local cell 0
-  const amrex::IntVect off(org[0], org[1], org[2]);
-  const amrex::Box tile(off + amrex::IntVect(imin[0], imin[1], imin[2]),
-                        off + amrex::IntVect(imax[0] - 1, imax[1] - 1, imax[2] - 1));
-  const amrex::BoxArray fine = levels.at(grid.level + 1).fab->boxArray();
-  for (const auto &isect : amrex::coarsen(fine, 2).intersections(tile))
-    boxes.push_back(amrex::shift(isect.second, -off));
-  return boxes;
-}
 
 // What the kernel counts, one array per process in device-visible memory. A ledger holds the
 // number of cells and the volume integrals of the change of D, tau and S_i.
@@ -269,9 +250,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             out0 == int(c2p_fixedE_outcome::adjusted) && rho(p.I) <= atmo.rho_cut;
         const bool need = below ? out0 != int(c2p_fixedE_outcome::closed)
                                 : out0 == int(c2p_fixedE_outcome::failed) || atmo0 || stages > 0;
-        bool covered = false;
-        for (int i = 0; i < ncov; ++i)
-          covered = covered || cov[i].contains(p.I[0], p.I[1], p.I[2]);
+        const bool covered = is_covered(cov, ncov, p.I);
 
         // The new state of the cell: primitives pv, totals cv and outcome.
         prim_vars pv;

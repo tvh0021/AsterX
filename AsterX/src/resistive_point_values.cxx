@@ -328,11 +328,18 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
 }
 } // namespace
 
+// Right after a restart the point values stay those of the checkpoint: the next implicit solve
+// starts from what the last repair left, not from a new conversion of the averages. Behind an open
+// outer face a scheduled routine sets the ghosts of the averages, and the driver recovers the
+// primitives on every stage state, which needs the conversion.
 extern "C" void AsterX_Resistive_CellPointValues(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_CellPointValues;
   DECLARE_CCTK_PARAMETERS;
   static const std::vector<int> averages = group_indices({"AsterX::cons_vector", "AsterX::dEvec"});
   static const std::vector<int> points =
       group_indices({"AsterX::cons_vector_pv", "AsterX::dEvec_pv"});
+  if (*resistive_imex_stage < 0 && !has_open_faces(points))
+    return;
   // Under subcycling the point values of the coarser level belong to another time.
   convert(averages, points, -1, n_conspv_iters,
           use_subcycling ? Edge::keep_outermost : Edge::from_coarse);
@@ -381,6 +388,13 @@ void SyncRefinementGhosts(const std::vector<int> &groups) {
     if (leveldata.level > 0)
       take_owner_values(leveldata, groups, outer, nghosts - 1);
   });
+}
+
+// An implicit solve changes E alone. The driver solves this way without subcycling only.
+extern "C" void AsterX_Resistive_SolvedPointValues(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_PARAMETERS;
+  convert(group_indices({"AsterX::dEvec"}), group_indices({"AsterX::dEvec_pv"}), -1,
+          n_conspv_iters, Edge::from_coarse);
 }
 
 } // namespace AsterX
