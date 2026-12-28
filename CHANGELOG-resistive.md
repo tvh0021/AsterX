@@ -26,9 +26,15 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
   - Affected: ideal and resistive runs, for example `reconstruction_method = "minmod"` with `loworder_method = "ppm"` on two ghost zones. Such a run stops even if no face would have fallen back. Raise `CarpetX::ghost_size`, or choose a low-order method that needs fewer.
   - Not affected: runs with the default `loworder_method`, `Godunov`, and every run whose low-order method needs no more ghost zones than `reconstruction_method`.
 
+### Changed
+
+- **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change apart from rounding. The arrays are no longer synced between the clamp and the repair. At fourth order the change of the point values is carried to the cell averages once per step and not twice.
+- **One reduction per repair.** The log lines of the end of a step come from a single MPI reduction. `RESISTIVE-FAIL-STREAK` now prints the same cell and the largest streak on every process. The last digits of the logged sums can differ on more than one process.
+- **The parameter checks run before the equation of state is set up.** Tags and conditions of the refusals are the same; some messages are shorter.
+
 ### Removed
 
-- **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change.
+- **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change, apart from rounding: the compiler groups the shorter expressions differently.
   - `AsterX::resistive_charge_mode` keeps the single value `"derived"` for one release, so that parameter files that set it still run. A file that sets `"evolved"` stops at start-up.
   - `AsterX::resistive_glm_kappa` is removed, and with it the lines `RESISTIVE-GLM-BOUND`, `RESISTIVE-WARN-GLM-BOUND` and `RESISTIVE-REFUSE-GLM-BOUND`. Delete the parameter from files that set it.
   - The code with the mode stays on branch `resistive/evolved`.
