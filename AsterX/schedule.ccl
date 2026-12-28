@@ -1004,7 +1004,8 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   {
   } "Resistive PostStep: sync the electric field, recover primitives, outer boundaries"
 
-  SCHEDULE AsterX_Sync AS AsterX_Resistive_Sync IN AsterX_Resistive_PostStepGroup
+  # Not in the group, which also runs where E has kept the ghosts of the last ODESolvers_PostStep.
+  SCHEDULE AsterX_Sync AS AsterX_Resistive_Sync IN ODESolvers_PostStep AFTER AsterX_Sync BEFORE AsterX_Resistive_PostStepGroup
   {
     LANG: C
     OPTIONS: global
