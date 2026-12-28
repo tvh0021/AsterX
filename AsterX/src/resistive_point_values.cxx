@@ -3,9 +3,10 @@
 // The average of a cell or face and the value at its centre obey avg = A pv with
 // A = 1 + theta L / 24, where L is the sum of the second differences over the cell (three
 // directions) or face (two), and theta = 0 in cells flagged for low order. The eigenvalues of A
-// lie in [1/2, 1] for cells and [2/3, 1] for faces. The ideal runs invert A with n passes
-// pv = avg - (A - 1) pv, and so do faces here. For cells and n > 7, Chebyshev iteration on the same
-// operator takes fewer passes, 13 for n = 22 (see cell_passes).
+// lie in [1/2, 1] for cells and [2/3, 1] for faces, except next to an open outer face, one without
+// symmetry and boundary condition. The ideal runs invert A with n passes pv = avg - (A - 1) pv, and
+// so do faces here, and cells on levels that touch an open face. For cells on other levels and
+// n > 7, Chebyshev iteration takes fewer passes, 13 for n = 22 (see cell_passes).
 // Ghosts that no box of a level owns (beyond an outer face without a boundary condition, or
 // beyond the edge of a refined level) are unknowns too where nothing else sets them. For them
 // each box is extended into its ghosts, so that every point belongs to a box and an ordinary
@@ -72,6 +73,7 @@ struct ExtendedBoxes {
   amrex::BoxArray level;
   int ncomp = 0;       // of all groups
   bool at_domain_edge; // some box is
+  bool open = false;   // some box, of any process, touches an open outer face (or any, with `all`)
   bool cuboid;         // the level is one cuboid, so all boxes end at the same outer faces
   std::vector<amrex::iMultiFab> grown; // by 0, 1, ... layers into other boxes, without data
   // On the extended boxes: 1 in ghosts that no box holds. It also keeps AMReX's caches alive.
@@ -118,6 +120,7 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
           open |= symmetries[side][d] == CarpetX::symmetry_t::none &&
                   leveldata.groupdata.at(gi)->boundaries[side][d] == CarpetX::boundary_t::none;
         box.grow(face, open ? nghosts[d] : 0);
+        ext.open |= open;
       } else if (edge > 0 && !cells.contains(amrex::adjCell(cells[n], face, edge)))
         box.grow(face, edge);
     }
@@ -229,12 +232,13 @@ struct Pass {
 // leaves the same relative error at all scales, which for smooth fields would be of order h^2. The
 // two simple passes at the start make it of order h^6. The factor 50 covers the maximum norm. An
 // upper bound above the eigenvalue 1 is needed because a one-sided difference makes A non-normal.
-// Both numbers were measured with random data on small dense matrices.
-std::vector<Pass> cell_passes(const int old_passes) {
+// Both numbers were measured with random data on small dense matrices. Next to an open outer face
+// limited cells give eigenvalues up to 1.25 and complex ones, so the plain passes stay there too.
+std::vector<Pass> cell_passes(const int old_passes, const bool open) {
   const CCTK_REAL rate = 0.5;
   const CCTK_REAL digits = std::log(CCTK_REAL(50)) - (old_passes - 2) * std::log(rate);
   const std::size_t npasses = 2 + std::ceil(digits / std::acosh((2 - rate) / rate));
-  if (old_passes <= int(npasses))
+  if (open || old_passes <= int(npasses))
     return std::vector<Pass>(old_passes, Pass{1, 0});
   const CCTK_REAL upper = 1.03;
   const CCTK_REAL centre = (upper + 1 - rate) / 2;
@@ -361,25 +365,34 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
   DECLARE_CCTK_PARAMETERS;
   assert(CarpetX::ghext->num_patches() == 1);
   const bool faces = edge == Edge::convert_all;
-  const std::vector<Pass> passes = old_passes == 0 ? std::vector<Pass>{{-1, 0}}
-                                   : faces ? std::vector<Pass>(old_passes, Pass{1, 0})
-                                           : cell_passes(old_passes);
-  // All levels share each round of messages, unless they need the result on the coarser level.
+  const auto boxes = [&](const LevelData &leveldata, const std::size_t s) -> auto & {
+    const bool converted = leveldata.level > 0 && edge != Edge::from_coarse;
+    const int layers = field(leveldata, to[s][0]).nGrow() - (edge == Edge::keep_outermost);
+    return extended_boxes(leveldata, to[s], converted ? layers : 0, false);
+  };
+  const auto level_passes = [&](const LevelData &leveldata) {
+    return old_passes == 0 ? std::vector<Pass>{{-1, 0}}
+           : faces         ? std::vector<Pass>(old_passes, Pass{1, 0})
+                           : cell_passes(old_passes, boxes(leveldata, 0).open);
+  };
+  // All levels share each round of messages, unless they need the result on the coarser level or
+  // take another number of passes.
   std::vector<std::vector<const LevelData *>> rounds;
   CarpetX::active_levels->loop_coarse_to_fine([&](const LevelData &leveldata) {
-    if (rounds.empty() || edge == Edge::from_coarse)
+    if (rounds.empty() || edge == Edge::from_coarse ||
+        level_passes(leveldata).size() != level_passes(*rounds.back()[0]).size())
       rounds.emplace_back();
     rounds.back().push_back(&leveldata);
   });
   for (const auto &levels : rounds) {
+    const std::vector<Pass> passes = level_passes(*levels[0]);
     std::vector<Part> parts;
     for (const LevelData *const level : levels) {
       const bool refined = level->level > 0;
       const bool interpolated = refined && edge == Edge::from_coarse;
       const int nghosts = field(*level, to[0][0]).nGrow();
-      const int layers = refined && !interpolated ? nghosts - (edge == Edge::keep_outermost) : 0;
       for (std::size_t s = 0; s < to.size(); ++s) {
-        const ExtendedBoxes &ext = extended_boxes(*level, to[s], layers, false);
+        const ExtendedBoxes &ext = boxes(*level, s);
         if (interpolated)
           interpolate_from_coarse(*level, from[s], to[s]);
         // The averages were exchanged. Outside the level, though, boxes may differ, except in face
