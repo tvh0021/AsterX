@@ -28,8 +28,7 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
 
 ### Changed
 
-- **The tau clamp is part of the repair routine.** Which evolved cells are clamped, reset or capped, and the state they get, do not change apart from rounding. The arrays are no longer synced between the clamp and the repair. At fourth order the change of the point values is carried to the cell averages once per step and not twice.
-- **Covered coarse cells are not clamped.** A failing coarse cell under a finer level goes straight to the reset. Before, the clamp acted on it, the sync that followed replaced its totals by the average of the finer level, and the repair recovered the cell from that average or reset it. The reset can reach evolved cells of the finer level next to the refinement edge, through its ghost cells: in one step of a fourth-order black hole test with 52 such cells, D changed by up to 2.4e-4 (relative) in 144 cells at the edge, and Ye there rose to about 1e-4. The fields of `RESISTIVE-TAU-CLAMP` that end in `_covered` are gone.
+- **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change apart from rounding. The arrays are no longer synced between the clamp and the repair. At fourth order the change of the point values is carried to the cell averages once per step and not twice.
 - **One reduction per repair.** The log lines of the end of a step come from a single MPI reduction. `RESISTIVE-FAIL-STREAK` now prints the same cell and the largest streak on every process. The last digits of the logged sums can differ on more than one process.
 - **The parameter checks run before the equation of state is set up.** Tags and conditions of the refusals are the same; some messages are shorter.
 

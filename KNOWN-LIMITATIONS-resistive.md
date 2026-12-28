@@ -10,7 +10,7 @@ Read this before you rely on 0.2.3. The releases 0.0.1 to 0.2.2 were published a
   Evidence: CHANGELOG-resistive.md, section 0.2.3, "Changed".
 - **`AsterX::shock_recon_fallback = yes` now acts on more faces, also in ideal runs.** With the shock detector on, every face of a flagged cell takes `ReconX::loworder_method`, whose default, `Godunov`, is first order. A run that used the setting with 0.2.2 can give other results. No suite test sets it to `yes`. Section 6 lists its remaining limits.
   Evidence: CHANGELOG-resistive.md, section 0.2.3, "Fixed" and "Tests".
-- **A script that reads the lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-REPAIR` of a refined run gets smaller numbers.** Except for `dT_clamp_cap`, they count evolved cells only. The resets of covered cells have fields of their own that end in `_covered`.
+- **A script that reads the lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-REPAIR` of a refined run gets smaller numbers.** Except for `dT_clamp_cap`, they count evolved cells only. Counts of covered cells have fields of their own that end in `_covered`.
   Evidence: CHANGELOG-resistive.md, section 0.2.3, "Changed".
 - **A run whose start data leave the electron fraction at 0 can give other results, and it can stop.** With the ideal gas law such a run was partly first order in 0.2.2 and earlier. It now uses the reconstruction that its parameter file names, which is less diffusive and less robust. Section 10 has the entry.
   Evidence: CHANGELOG-resistive.md, section 0.2.3, "Fixed".
