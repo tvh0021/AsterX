@@ -16,7 +16,9 @@ using namespace EOSX;
 using namespace Arith;
 using namespace AsterUtils;
 
-extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
+// Cell averages of the conserved variables from their point values: in every cell if `all`,
+// which must not depend on con2prim_flag, else where the recovery changed a value of the stencil.
+static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SetCellAverage;
   DECLARE_CCTK_PARAMETERS;
 
@@ -43,7 +45,7 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
                                      (con2prim_flag(p.I - p.DI[1]) >= 6) ||
                                      (con2prim_flag(p.I + p.DI[2]) >= 6) ||
                                      (con2prim_flag(p.I - p.DI[2]) >= 6);
-        if ((con2prim_flag(p.I) >= 6) &&
+        if (!all && (con2prim_flag(p.I) >= 6) &&
             ((LOflag(p.I) > 0.0) && shock_pv_fallback)) {
           dens(p.I) = dens_pv(p.I);
           momx(p.I) = momx_pv(p.I);
@@ -52,7 +54,7 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
           tau(p.I) = tau_pv(p.I);
           DYe(p.I) = DYe_pv(p.I);
           DEnt(p.I) = DEnt_pv(p.I);
-        } else if (c2pflag_stencil || (cctk_iteration == 0)) {
+        } else if (c2pflag_stencil || all) {
           // Eq. (17) from https://arxiv.org/pdf/2310.11831
           bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
           dens(p.I) =
@@ -93,47 +95,13 @@ extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
       });
 }
 
-// Unconditional point-value -> cell-average conversion used at initial data
-// and delayed magnetic seeding (where cctk_iteration > 0, so AsterX_SetCellAverage
-// would skip smooth cells without C2P repairs).
+extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
+  set_cell_averages(CCTK_PASS_CTOC, cctkGH->cctk_iteration == 0);
+}
+
+// At initial data and at delayed magnetic seeding, where cctk_iteration > 0
 extern "C" void AsterX_SetCellAverage_Initial(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_SetCellAverage_Initial;
-  DECLARE_CCTK_PARAMETERS;
-
-  if (!use_ho_fv)
-    return;
-
-  constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
-
-  grid.loop_allmn_device<1, 1, 1>(
-      grid.nghostzones, 1,
-      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
-        dens(p.I) =
-            dens_pv(p.I) + thetac * one_over_24 * laplace_3d(dens_pv, p);
-        momx(p.I) =
-            momx_pv(p.I) + thetac * one_over_24 * laplace_3d(momx_pv, p);
-        momy(p.I) =
-            momy_pv(p.I) + thetac * one_over_24 * laplace_3d(momy_pv, p);
-        momz(p.I) =
-            momz_pv(p.I) + thetac * one_over_24 * laplace_3d(momz_pv, p);
-        tau(p.I) = tau_pv(p.I) + thetac * one_over_24 * laplace_3d(tau_pv, p);
-        DYe(p.I) = DYe_pv(p.I) + thetac * one_over_24 * laplace_3d(DYe_pv, p);
-        DEnt(p.I) =
-            DEnt_pv(p.I) + thetac * one_over_24 * laplace_3d(DEnt_pv, p);
-      });
-
-  grid.loop_outer_n_device<1, 1, 1>(
-      grid.nghostzones, 1,
-      [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        dens(p.I) = dens_pv(p.I);
-        momx(p.I) = momx_pv(p.I);
-        momy(p.I) = momy_pv(p.I);
-        momz(p.I) = momz_pv(p.I);
-        tau(p.I) = tau_pv(p.I);
-        DYe(p.I) = DYe_pv(p.I);
-        DEnt(p.I) = DEnt_pv(p.I);
-      });
+  set_cell_averages(CCTK_PASS_CTOC, true);
 }
 
 extern "C" void AsterX_InitPointValues(CCTK_ARGUMENTS) {
