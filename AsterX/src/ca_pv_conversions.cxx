@@ -17,7 +17,7 @@ using namespace Arith;
 using namespace AsterUtils;
 
 // Cell averages of the conserved variables from their point values: in every cell if `all`,
-// which must not depend on con2prim_flag, else where the recovery changed a value of the stencil.
+// where the caller has not declared con2prim_flag, else where the recovery changed a value of the stencil.
 static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SetCellAverage;
   DECLARE_CCTK_PARAMETERS;
@@ -35,7 +35,7 @@ static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
         const CCTK_REAL DYeL = DYe(p.I);
         const CCTK_REAL DEntL = DEnt(p.I);
 
-        const bool c2pflag_stencil = (con2prim_flag(p.I) >= 6) ||
+        const bool c2pflag_stencil = all || (con2prim_flag(p.I) >= 6) ||
                                      (con2prim_flag(p.I + p.DI[0]) >= 6) ||
                                      (con2prim_flag(p.I - p.DI[0]) >= 6) ||
                                      (con2prim_flag(p.I + p.DI[1]) >= 6) ||
@@ -51,7 +51,7 @@ static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
           tau(p.I) = tau_pv(p.I);
           DYe(p.I) = DYe_pv(p.I);
           DEnt(p.I) = DEnt_pv(p.I);
-        } else if (c2pflag_stencil || all) {
+        } else if (c2pflag_stencil) {
           // Eq. (17) from https://arxiv.org/pdf/2310.11831
           bool thetac = ((LOflag(p.I) == 0.0) || !shock_pv_fallback);
           dens(p.I) =
