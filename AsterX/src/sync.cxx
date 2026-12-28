@@ -10,8 +10,9 @@
 #include "hofv_options.hxx"
 #include "sync.hxx"
 
+#include <algorithm>
 #include <cassert>
-#include <string>
+#include <set>
 #include <vector>
 
 namespace AsterX {
@@ -76,23 +77,15 @@ extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
   if (!(use_resistive && use_ho_fv))
     return;
 
-  static const std::vector<int> candidates = {
+  static const std::set<int> nodal = {
       CCTK_GroupIndex("AsterX::Avec_x"), CCTK_GroupIndex("AsterX::Avec_y"),
       CCTK_GroupIndex("AsterX::Avec_z"), CCTK_GroupIndex("AsterX::Psi"),
       CCTK_GroupIndex("AsterX::IG")};
-
   const cFunctionData *const fd = CCTK_ScheduleQueryCurrentFunction(cctkGH);
-  if (!fd)
-    return;
-  std::vector<int> selected;
-  for (const int gi : candidates)
-    for (int i = 0; i < fd->n_SyncGroups; ++i)
-      if (fd->SyncGroups[i] == gi) {
-        selected.push_back(gi);
-        break;
-      }
-  if (selected.empty())
-    return;
+  std::set<int> selected;
+  for (int i = 0; fd && i < fd->n_SyncGroups; ++i)
+    if (nodal.count(fd->SyncGroups[i]))
+      selected.insert(fd->SyncGroups[i]);
 
   assert(active_levels);
   active_levels->loop_serially([&](auto &leveldata) {
@@ -143,7 +136,12 @@ void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups) {
 }
 
 extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
-  static const std::vector<int> groups = {
+  DECLARE_CCTK_PARAMETERS;
+  static const std::vector<int> staggered = {
+      CCTK_GroupIndex("AsterX::dBx_stag"),
+      CCTK_GroupIndex("AsterX::dBy_stag"),
+      CCTK_GroupIndex("AsterX::dBz_stag")};
+  std::vector<int> recovered = {
       CCTK_GroupIndex("HydroBaseX::rho"),
       CCTK_GroupIndex("HydroBaseX::vel"),
       CCTK_GroupIndex("HydroBaseX::eps"),
@@ -153,34 +151,15 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("HydroBaseX::entropy"),
       CCTK_GroupIndex("HydroBaseX::Ye"),
       CCTK_GroupIndex("AsterX::zvec"),
-      CCTK_GroupIndex("AsterX::svec"),
-      CCTK_GroupIndex("AsterX::dBx_stag"),
-      CCTK_GroupIndex("AsterX::dBy_stag"),
-      CCTK_GroupIndex("AsterX::dBz_stag")};
+      CCTK_GroupIndex("AsterX::svec")};
+  if (use_resistive)
+    recovered.push_back(CCTK_GroupIndex("AsterX::Evec"));
 
-  ApplyOuterBC(CCTK_PASS_CTOC, groups);
-  DECLARE_CCTK_PARAMETERS;
-  if (use_resistive) { // AsterX_Resistive_ApplyOuterBC
-    static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
-    ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
-  }
-  if (keep_local_edge_E()) {
-    // The recovered fields that the edge electric field reads in the ghosts
-    // beyond a refinement boundary.
-    static const std::vector<int> recovered = {
-        CCTK_GroupIndex("HydroBaseX::rho"),
-        CCTK_GroupIndex("HydroBaseX::vel"),
-        CCTK_GroupIndex("HydroBaseX::eps"),
-        CCTK_GroupIndex("HydroBaseX::press"),
-        CCTK_GroupIndex("HydroBaseX::Bvec"),
-        CCTK_GroupIndex("HydroBaseX::temperature"),
-        CCTK_GroupIndex("HydroBaseX::entropy"),
-        CCTK_GroupIndex("HydroBaseX::Ye"),
-        CCTK_GroupIndex("AsterX::zvec"),
-        CCTK_GroupIndex("AsterX::svec"),
-        CCTK_GroupIndex("AsterX::Evec")};
+  ApplyOuterBC(CCTK_PASS_CTOC, recovered);
+  ApplyOuterBC(CCTK_PASS_CTOC, staggered);
+  // The edge electric field reads the recovered fields beyond a refinement boundary.
+  if (keep_local_edge_E())
     SyncRefinementGhosts(recovered);
-  }
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an
@@ -234,8 +213,7 @@ bool fluxes_are_face_averages() {
 // misses the coarse point value by H^2/32 lap_perp(F), and a transverse
 // correction added after the restriction differs between the levels. Averages
 // of face-averaged fluxes: McCorquodale & Colella 2011.
-// The first `ncomp` components of each group are converted (all if ncomp < 0).
-// `groups` come in triples x, y, z.
+// Of each group the first `ncomp` components are converted. `groups` come in triples x, y, z.
 static void FluxesToFaceAverages(const std::vector<int> &groups,
                                  const int ncomp) {
   const int gi_flag = CCTK_GroupIndex("AsterX::LOflag");
@@ -247,7 +225,7 @@ static void FluxesToFaceAverages(const std::vector<int> &groups,
     active_levels->loop_serially([&](LevelData &leveldata) {
       auto &mfab = *leveldata.groupdata.at(groups[g])->mfab.at(0);
       const auto &flag = *leveldata.groupdata.at(gi_flag)->mfab.at(0);
-      const int nc = ncomp < 0 ? mfab.nComp() : ncomp;
+      const int nc = std::min(ncomp, mfab.nComp());
       amrex::MultiFab old(mfab.boxArray(), mfab.DistributionMap(), nc,
                           mfab.nGrowVect());
       amrex::MultiFab::Copy(old, mfab, 0, 0, nc, mfab.nGrowVect());
@@ -284,17 +262,16 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::flux_x"), CCTK_GroupIndex("AsterX::flux_y"),
       CCTK_GroupIndex("AsterX::flux_z")};
 
+  static const std::vector<int> E_groups = {
+      CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
+      CCTK_GroupIndex("AsterX::Eflux_z")};
   std::vector<int> groups = restrict_groups;
-  if (use_resistive) {
-    for (const char *const g : {"Eflux_x", "Eflux_y", "Eflux_z"})
-      groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
-  }
-  if (fluxes_are_face_averages()) {
-    // The first seven components (D, S_i, tau, DYe, DEnt) enter the right-hand side. The B
-    // fluxes after them are read by flux-CT only and are left as they are.
-    FluxesToFaceAverages(restrict_groups, 7);
-    FluxesToFaceAverages({groups.begin() + 3, groups.end()}, -1);
-  }
+  if (use_resistive)
+    groups.insert(groups.end(), E_groups.begin(), E_groups.end());
+  // The first seven components (D, S_i, tau, DYe, DEnt) enter the right-hand side. The B
+  // fluxes after them are read by flux-CT only and are left as they are.
+  if (fluxes_are_face_averages())
+    FluxesToFaceAverages(groups, 7);
   RestrictFromAlignedChildren(cctkGH, groups);
   // The restriction only rewrites the coarse valid regions. At
   // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
