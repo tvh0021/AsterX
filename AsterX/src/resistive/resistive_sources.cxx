@@ -155,6 +155,7 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
   const auto source = [=] CCTK_DEVICE(const row_point &p, const geometry &G,
                                       const vec<vec<CCTK_REAL, 3>, 3> &d_beta_E)
                           CCTK_ATTRIBUTE_ALWAYS_INLINE {
+    captured(gf_low);
     const metric3 &m = G.m;
     const vec<CCTK_REAL, 3> z{zvec_x(p.I), zvec_y(p.I), zvec_z(p.I)};
     const CCTK_REAL W = std::sqrt(1 + dot3(m, z, z));
@@ -164,7 +165,7 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
       const auto X = [&](const int r) ARITH_INLINE { return gf_dE(k)(p.I + r * p.DI[k]); };
       const auto face = [&](const int r) ARITH_INLINE {
         const CCTK_REAL low = dc_face_2nd(X(r - 1), X(r));
-        if constexpr (!ho)
+        if constexpr (S != metric_stencil::fourth)
           return low;
         else {
           const CCTK_REAL w = gf_low(k)(p.I + r * p.DI[k]); // 0 or 1
@@ -187,9 +188,10 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
       each(six, [&](const int n) ARITH_INLINE { K_c[n](layout, p.I) = K.elts[n]; });
     });
   loop_rows(lo, hi, [=] CCTK_DEVICE(const row_point &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+    captured(gf_K, dx, source, minor);
     const auto K_at = [&](const int n) ARITH_INLINE { return K_c[n](layout, p.I); };
     smat<CCTK_REAL, 3> K;
-    if constexpr (more != 0)
+    if constexpr (S != metric_stencil::second)
       K = {K_at(0), K_at(1), K_at(2), K_at(3), K_at(4), K_at(5)};
     else
       K = curvature_v2c<S>(gf_K, p, dx);
@@ -198,7 +200,7 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
       source(p, G, geometry_v2c<metric_stencil::second>(alp, gf_beta, gf_g, K, p, dx).d_beta);
     else
       source(p, G, G.d_beta);
-    if constexpr (ho)
+    if constexpr (S == metric_stencil::fourth)
       minor(layout, p.I) = interp4_detail::least_minor(G.m.glo);
   });
   // Nearest vertices where the fourth-order 3-metric is not positive definite, as
@@ -225,7 +227,7 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
     const CCTK_REAL w = 1 - LOflag(p.I);
     const auto mean = [&](const int n, const CCTK_REAL weight) ARITH_INLINE {
       const CCTK_REAL *const q = &s[n](layout, p.I);
-      if constexpr (!ho)
+      if constexpr (S != metric_stencil::fourth)
         return *q;
       else
         return *q + weight / 24 * (q[-1] + q[1] + q[-layout.dj] + q[layout.dj] +

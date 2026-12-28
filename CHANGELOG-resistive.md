@@ -26,6 +26,10 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
   - Affected: ideal and resistive runs, for example `reconstruction_method = "minmod"` with `loworder_method = "ppm"` on two ghost zones. Such a run stops even if no face would have fallen back. Raise `CarpetX::ghost_size`, or choose a low-order method that needs fewer.
   - Not affected: runs with the default `loworder_method`, `Godunov`, and every run whose low-order method needs no more ghost zones than `reconstruction_method`.
 
+### Changed
+
+- **The HLL flux of the resistive mode is rounded differently.** It is now the weighted sum `w+ F_L + w- F_R - w+ a- (U_R - U_L)` with `w+ = a+ / (a+ + a-)` and `w- = a- / (a+ + a-)`, not one quotient. The formula is the same, so results differ from 0.2.3 by rounding only. `AsterX::Resistive::hll_component` returns the new form.
+
 ### Removed
 
 - **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change.
