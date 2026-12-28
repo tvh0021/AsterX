@@ -990,11 +990,11 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     WRITES: Evec(everywhere) resistive_c2p_outcome(everywhere)
   } "Recover primitives at fixed E (c2p_fixedE); conserved variables are not written"
 
+  SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync BEFORE AsterX_Resistive_Con2Prim
+  {
+  } "Point values and charge mask of the state"
   if (use_ho_fv)
   {
-    SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_Sync BEFORE AsterX_Resistive_Con2Prim
-    {
-    } "Convert the cell averages to point values"
     SCHEDULE AsterX_Resistive_CellPointValues IN AsterX_Resistive_PVSolve
     {
       LANG: C
@@ -1002,7 +1002,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
       READS: cons_vector(everywhere) dEvec(everywhere) LOflag(everywhere)
       WRITES: cons_vector_pv(everywhere) dEvec_pv(everywhere)
     } "Point values of the fluid and E (e2)"
-    SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PostStepGroup AFTER AsterX_Resistive_PVSolve BEFORE AsterX_Resistive_Con2Prim
+    SCHEDULE AsterX_Resistive_SetQfaceLow IN AsterX_Resistive_PVSolve AFTER AsterX_Resistive_CellPointValues
     {
       LANG: C
       READS: LOflag(everywhere)
@@ -1011,7 +1011,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   }
   else
   {
-    SCHEDULE AsterX_Resistive_InitPointValues IN AsterX_Resistive_PostStepGroup BEFORE AsterX_Resistive_Con2Prim
+    SCHEDULE AsterX_Resistive_InitPointValues IN AsterX_Resistive_PVSolve
     {
       LANG: C
       WRITES: dEvec_pv(everywhere)
@@ -1070,27 +1070,9 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   {
   } "B from A on the stage base"
 
-  if (use_ho_fv)
+  SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
   {
-    SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
-    {
-    } "Convert the stage-base cell averages to point values"
-    SCHEDULE AsterX_Resistive_SetQfaceLow AS AsterX_Resistive_SetQfaceLowLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Resistive_PVSolve
-    {
-      LANG: C
-      READS: LOflag(everywhere)
-      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "Low-order charge mask on the shock faces of the stage base (a16-e)"
-  }
-  else
-  {
-    SCHEDULE AsterX_Resistive_InitPointValues AS AsterX_Resistive_InitPointValuesLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
-    {
-      LANG: C
-      WRITES: dEvec_pv(everywhere)
-      WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
-    } "Zero the HOFV point values and charge mask (DECISION B)"
-  }
+  } "Point values and charge mask of the stage base"
 }
 
 if(freeze_evolution) {
