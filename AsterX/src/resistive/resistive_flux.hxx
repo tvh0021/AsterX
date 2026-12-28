@@ -89,6 +89,14 @@ struct hll_solver {
   }
 };
 
+// One value or vector of that flux. The acceptance suite (row K7) tests the solver through it.
+template <typename T>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
+hll_component(const T &FL, const T &FR, const T &UL, const T &UR, const CCTK_REAL ap,
+              const CCTK_REAL am) {
+  return hll_solver(ap, am)(FL, FR, UL, UR);
+}
+
 // lam_m, lam_p are the bounding speeds: a+ = max(0, lam_p), a- = max(0, -lam_m).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
 hll_flux(const face_state &FL, const face_state &FR, const face_state &UL,
