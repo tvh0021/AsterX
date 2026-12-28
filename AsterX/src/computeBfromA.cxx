@@ -392,29 +392,22 @@ extern "C" void AsterX_ComputeBFromdB(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_ComputeBFromdB;
   DECLARE_CCTK_PARAMETERS;
 
-  const int mio = metric_order(); // gpu4 E2 (S3)
+  const bool order4 = metric_order() == 4;
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         /* Interpolate metric terms from vertices to center */
         metric g;
-        if (mio == 4) {
-          // gpu4 E2 (S3): 4-point vertex-to-centre interpolation.
+        g.gxx = calc_avg_v2c(gxx, p);
+        g.gxy = calc_avg_v2c(gxy, p);
+        g.gxz = calc_avg_v2c(gxz, p);
+        g.gyy = calc_avg_v2c(gyy, p);
+        g.gyz = calc_avg_v2c(gyz, p);
+        g.gzz = calc_avg_v2c(gzz, p);
+        if (order4) {
           const smat<CCTK_REAL, 3> g4 = calc_gamma_v2c<4>(gf_g, p);
-          g.gxx = g4(0, 0);
-          g.gxy = g4(0, 1);
-          g.gxz = g4(0, 2);
-          g.gyy = g4(1, 1);
-          g.gyz = g4(1, 2);
-          g.gzz = g4(2, 2);
-        } else {
-          g.gxx = calc_avg_v2c(gxx, p);
-          g.gxy = calc_avg_v2c(gxy, p);
-          g.gxz = calc_avg_v2c(gxz, p);
-          g.gyy = calc_avg_v2c(gyy, p);
-          g.gyz = calc_avg_v2c(gyz, p);
-          g.gzz = calc_avg_v2c(gzz, p);
+          g = {g4(0, 0), g4(0, 1), g4(0, 2), g4(1, 1), g4(1, 2), g4(2, 2)};
         }
 
         /* Determinant of spatial metric */
