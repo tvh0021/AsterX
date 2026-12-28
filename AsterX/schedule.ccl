@@ -1168,21 +1168,6 @@ if (use_ho_fv) {
   {
   } "Iteratively calculate point valued cons"
 
-  SCHEDULE AsterX_SetCellAverage IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
-  {
-    LANG: C
-    READS: cons_vector(everywhere) cons_vector_pv(everywhere)
-    READS: LOflag(everywhere) con2prim_flag(everywhere)
-    WRITES: cons_vector(everywhere)
-  } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
-
-  SCHEDULE AsterX_CommConsCA IN AsterX_Con2PrimGroup AFTER AsterX_SetCellAverage
-  {
-    LANG: C
-    OPTIONS: global
-  } "Communicate cell-averaged conservatives between processes"
-  }
-
   SCHEDULE AsterX_SetPVConsnMinus1 IN AsterX_PVConsSolve 
   {
     LANG: C
@@ -1206,6 +1191,21 @@ if (use_ho_fv) {
     READS: cons_pv_iter(everywhere)
     WRITES: cons_pv_iter(everywhere)
   } "Decrement counter for cons iterative calculation"
+
+  SCHEDULE AsterX_SetCellAverage IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
+  {
+    LANG: C
+    READS: cons_vector(everywhere) cons_vector_pv(everywhere)
+    READS: LOflag(everywhere) con2prim_flag(everywhere)
+    WRITES: cons_vector(everywhere)
+  } "Recompute cell-averages of conserved variables if values were adjusted in C2P"
+
+  SCHEDULE AsterX_CommConsCA IN AsterX_Con2PrimGroup AFTER AsterX_SetCellAverage
+  {
+    LANG: C
+    OPTIONS: global
+  } "Communicate cell-averaged conservatives between processes"
+  }
 }
 else
 {
@@ -1340,51 +1340,6 @@ if (use_ho_fv) {
   } "Synchronize E for the line-average correction"
 }
 
-if (use_ho_fv) {
-  SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER (AsterX_SourceTerms AsterX_Resistive_SourceTerms)
-  {
-    LANG: C
-    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-    READS: rhs_vector(interior)
-    READS: Psi(everywhere)
-    READS: Ex(everywhere) Ey(everywhere) Ez(everywhere)
-    READS: G(everywhere)
-    READS: Fbeta(everywhere)
-    READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
-    # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-    READS: LOflag(everywhere) 
-    WRITES: rhs_vector(interior)
-    # WRITES: theta_tot(interior)
-    WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
-    WRITES: IG_rhs(interior)
-    # E is per-stage scratch. AsterX_SyncE makes its ghosts valid for the
-    # line-average correction; drop that validity after this last reader, so
-    # the next AsterX_CalcAuxTermsForAvecPsiRHS, whose Upwind-CT loop also
-    # writes ghost points, does not overwrite ghosts marked valid
-    INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
-  } "Update the RHS of the hydro equations with the flux contributions"
-} else {
-  SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER (AsterX_SourceTerms AsterX_Resistive_SourceTerms)
-  {
-    LANG: C
-    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-    READS: rhs_vector(interior)
-    READS: Psi(everywhere)
-    READS: Ex(interior) Ey(interior) Ez(interior)
-    READS: G(everywhere)
-    READS: Fbeta(everywhere)
-    READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
-    # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
-    READS: LOflag(everywhere) 
-    WRITES: rhs_vector(interior)
-    # WRITES: theta_tot(interior)
-    WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
-    WRITES: IG_rhs(interior)
-  } "Update the RHS of the hydro equations with the flux contributions"
-}
-
 if (!use_resistive) {
 SCHEDULE AsterX_TmunuSource IN AsterX_RHSGroup AFTER AsterX_FluxGroup
 {
@@ -1422,6 +1377,51 @@ SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
     READS: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
     WRITES: rhs_vector(interior) dEvec_rhs(interior)
   } "Geometric sources and flux differences of the hydro variables and E"
+}
+
+if (use_ho_fv) {
+  SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER (AsterX_SourceTerms AsterX_Resistive_SourceTerms)
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+    READS: rhs_vector(interior)
+    READS: Psi(everywhere)
+    READS: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+    READS: G(everywhere)
+    READS: Fbeta(everywhere)
+    READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
+    # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+    READS: LOflag(everywhere) 
+    WRITES: rhs_vector(interior)
+    # WRITES: theta_tot(interior)
+    WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+    WRITES: IG_rhs(interior)
+    # E is per-stage scratch. AsterX_SyncE makes its ghosts valid for the
+    # line-average correction; drop that validity after this last reader, so
+    # the next AsterX_CalcAuxTermsForAvecPsiRHS, whose Upwind-CT loop also
+    # writes ghost points, does not overwrite ghosts marked valid
+    INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
+  } "Update the RHS of the hydro equations with the flux contributions"
+} else {
+SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER (AsterX_SourceTerms AsterX_Resistive_SourceTerms)
+{
+  LANG: C
+  READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+  READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
+  READS: rhs_vector(interior)
+  READS: Psi(everywhere)
+  READS: Ex(interior) Ey(interior) Ez(interior)
+  READS: G(everywhere)
+  READS: Fbeta(everywhere)
+  READS: Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere)
+  # READS: theta_x(everywhere) theta_y(everywhere) theta_z(everywhere)
+  READS: LOflag(everywhere) 
+  WRITES: rhs_vector(interior)
+  # WRITES: theta_tot(interior)
+  WRITES: Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior)
+  WRITES: IG_rhs(interior)
+} "Update the RHS of the hydro equations with the flux contributions"
 }
 
 if(update_tmunu && !use_resistive){
