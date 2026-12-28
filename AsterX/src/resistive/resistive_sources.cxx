@@ -145,14 +145,13 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
   hi = hi + int(ho);
   const GF3D5layout layout(lo, hi);
   const GF3D5vector<CCTK_REAL> points(layout, S == metric_stencil::second ? 7 : 14);
-  const std::array<GF3D5<CCTK_REAL>, 7> s{points(0), points(1), points(2), points(3),
-                                          points(4), points(5), points(6)};
-  // Curvature and least minor of the 3-metric, for the four-point stencils
+  // For the four-point stencils also the curvature and the least minor of the 3-metric
   constexpr int more = S == metric_stencil::second ? 0 : 7;
-  const auto extra = [&](const int n) { return points(more ? 7 + n : 0); };
-  const std::array<GF3D5<CCTK_REAL>, 6> K_c{extra(0), extra(1), extra(2),
-                                            extra(3), extra(4), extra(5)};
-  const GF3D5<CCTK_REAL> minor = extra(6);
+  const auto six = std::make_index_sequence<6>();
+  const auto seven = std::make_index_sequence<7>();
+  const auto s = array_of(seven, [&](const int n) { return points(n); });
+  const auto K_c = array_of(six, [&](const int n) { return points(more + n); });
+  const GF3D5<CCTK_REAL> minor = points(more + 6);
   const auto source = [=] CCTK_DEVICE(const row_point &p, const geometry &G,
                                       const vec<vec<CCTK_REAL, 3>, 3> &d_beta_E)
                           CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -179,24 +178,13 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
         G, HW2, press(p.I), z / W,
         {{Evecx(p.I), Evecy(p.I), Evecz(p.I)}, {Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)}}, dE,
         d_beta_E, {aQ * velx(p.I), aQ * vely(p.I), aQ * velz(p.I)});
-    s[0](layout, p.I) = r[0];
-    s[1](layout, p.I) = r[1];
-    s[2](layout, p.I) = r[2];
-    s[3](layout, p.I) = r[3];
-    s[4](layout, p.I) = r[4];
-    s[5](layout, p.I) = r[5];
-    s[6](layout, p.I) = r[6];
+    each(seven, [&](const int n) ARITH_INLINE { s[n](layout, p.I) = r[n]; });
   };
   // A loop of its own: the compiler vectorizes no more than 1000 loads.
   if constexpr (more != 0)
     loop_rows(lo, hi, [=] CCTK_DEVICE(const row_point &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
       const smat<CCTK_REAL, 3> K = curvature_v2c<S>(gf_K, p, dx);
-      K_c[0](layout, p.I) = K(0, 0);
-      K_c[1](layout, p.I) = K(0, 1);
-      K_c[2](layout, p.I) = K(0, 2);
-      K_c[3](layout, p.I) = K(1, 1);
-      K_c[4](layout, p.I) = K(1, 2);
-      K_c[5](layout, p.I) = K(2, 2);
+      each(six, [&](const int n) ARITH_INLINE { K_c[n](layout, p.I) = K.elts[n]; });
     });
   loop_rows(lo, hi, [=] CCTK_DEVICE(const row_point &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
     const auto K_at = [&](const int n) ARITH_INLINE { return K_c[n](layout, p.I); };

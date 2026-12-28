@@ -107,6 +107,12 @@ CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline auto array_of(std::index_sequenc
   return std::array{f(int(n))...};
 }
 
+// f(0); ...; f(N - 1) without a loop
+template <std::size_t... n, typename F>
+CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void each(std::index_sequence<n...>, const F &f) {
+  (f(int(n)), ...);
+}
+
 // States on both sides of the face between I - step and I with the method R. Only the cells
 // that it reads are loaded.
 template <int R, typename F>

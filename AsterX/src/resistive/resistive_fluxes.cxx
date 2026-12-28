@@ -38,11 +38,10 @@ using sides = std::array<CCTK_REAL, 2>; // left and right state of a face
 enum { RHO, ENTROPY, YE, HEAT, U, B = U + 3, E = B + 2, NVARS = E + 3 };
 using face_states = std::array<sides, NVARS>;
 
-// All fluxes of one face. The passive scalars ride on the D flux, F(D X) = F_D X per side.
-struct all_fluxes {
-  face_state F;
-  CCTK_REAL DEnt, DYe;
-};
+// Fluxes of one face, in the order of the groups flux_*, with E in place of B: D, S_i, tau, D Y_e,
+// D s, E^i; then B^i.
+enum { F_D, F_S, F_TAU = F_S + 3, F_DYE, F_DENT, F_E, F_B = F_E + 3, NFLUXES = F_B + 3 };
+using all_fluxes = std::array<CCTK_REAL, NFLUXES>;
 
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline all_fluxes
 light_cone_flux(const int dir, const metric3 &m, const CCTK_REAL ap, const CCTK_REAL am,
@@ -52,9 +51,12 @@ light_cone_flux(const int dir, const metric3 &m, const CCTK_REAL ap, const CCTK_
   const face_state FL = physical_flux(dir, m, pL, em_state{EL, pL.Bvec}, 0, 0, UL);
   const face_state FR = physical_flux(dir, m, pR, em_state{ER, pR.Bvec}, 0, 0, UR);
   const hll_solver hll(ap, am);
-  return {hll_flux(FL, FR, UL, UR, -am, ap),
+  const face_state F = hll_flux(FL, FR, UL, UR, -am, ap);
+  // The passive scalars ride on the D flux, F(D X) = F_D X per side.
+  return {F.D, F.S_lo(0), F.S_lo(1), F.S_lo(2), F.tau,
+          hll(FL.D * pL.Ye, FR.D * pR.Ye, UL.D * pL.Ye, UR.D * pR.Ye),
           hll(FL.D * pL.entropy, FR.D * pR.entropy, UL.D * pL.entropy, UR.D * pR.entropy),
-          hll(FL.D * pL.Ye, FR.D * pR.Ye, UL.D * pL.Ye, UR.D * pR.Ye)};
+          F.Econs(0), F.Econs(1), F.Econs(2), F.Bcons(0), F.Bcons(1), F.Bcons(2)};
 }
 
 // Not inlined: a kernel with one copy of every method per call would take minutes to compile.
@@ -99,14 +101,12 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
                                     gf_B(j), gf_B(k), gf_E(0), gf_E(1), gf_E(2)};
 
   using GF = GF3D2<CCTK_REAL>;
-  const std::array<GF, 7> out = std::array<std::array<GF, 7>, 3>{
-      {{fxdens, fxmomx, fxmomy, fxmomz, fxtau, fxDYe, fxDEnt},
-       {fydens, fymomx, fymomy, fymomz, fytau, fyDYe, fyDEnt},
-       {fzdens, fzmomx, fzmomy, fzmomz, fztau, fzDYe, fzDEnt}}}[d];
-  const vec<GF, 3> out_B =
-      vec<vec<GF, 3>, 3>{{fxBx, fxBy, fxBz}, {fyBx, fyBy, fyBz}, {fzBx, fzBy, fzBz}}(d);
-  const vec<GF, 3> out_E =
-      vec<vec<GF, 3>, 3>{{fxEx, fxEy, fxEz}, {fyEx, fyEy, fyEz}, {fzEx, fzEy, fzEz}}(d);
+  using face_gfs = std::array<GF, NFLUXES>;
+  const face_gfs out = std::array<face_gfs, 3>{
+      {{fxdens, fxmomx, fxmomy, fxmomz, fxtau, fxDYe, fxDEnt, fxEx, fxEy, fxEz, fxBx, fxBy, fxBz},
+       {fydens, fymomx, fymomy, fymomz, fytau, fyDYe, fyDEnt, fyEx, fyEy, fyEz, fyBx, fyBy, fyBz},
+       {fzdens, fzmomx, fzmomy, fzmomz, fztau, fzDYe, fzDEnt, fzEx, fzEy, fzEz, fzBx, fzBy,
+        fzBz}}}[d];
   const GF out_ap = vec<GF, 3>{amax_xface, amax_yface, amax_zface}(d);
   const GF out_am = vec<GF, 3>{amin_xface, amin_yface, amin_zface}(d);
   const GF vbar_j = vec<GF, 3>{vbar_y_xface, vbar_z_yface, vbar_x_zface}(d);
@@ -185,16 +185,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
   const auto write = [=] CCTK_DEVICE(const vect<int, dim> &I, const all_fluxes &H,
                                      const CCTK_REAL ap, const CCTK_REAL am)
                          CCTK_ATTRIBUTE_ALWAYS_INLINE {
-    out[0](I) = H.F.D;
-    out[1](I) = H.F.S_lo(0);
-    out[2](I) = H.F.S_lo(1);
-    out[3](I) = H.F.S_lo(2);
-    out[4](I) = H.F.tau;
-    out[5](I) = H.DYe;
-    out[6](I) = H.DEnt;
-    out_E(0)(I) = H.F.Econs(0);
-    out_E(1)(I) = H.F.Econs(1);
-    out_E(2)(I) = H.F.Econs(2);
+    each(std::make_index_sequence<F_B>(), [&](const int n) ARITH_INLINE { out[n](I) = H[n]; });
     // The edges read the light-cone bounds as one-sided speeds.
     out_ap(I) = ap;
     out_am(I) = am;
@@ -236,11 +227,10 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         vbar_j(p.I) = 0; // read by the ideal upwind CT only
         vbar_k(p.I) = 0;
-        for (int a = 0; a < 3; ++a)
-          out_B(a)(p.I) = 0;
+        for (int n = F_B; n < NFLUXES; ++n)
+          out[n](p.I) = 0;
         if (any(p.I < lo) || any(p.I >= hi)) {
-          const vec<CCTK_REAL, 3> o{0, 0, 0}; // vec{} would be NaN
-          write(p.I, {{0, 0, o, o, o, 0, 0}, 0, 0}, 0, 0);
+          write(p.I, all_fluxes{}, 0, 0);
           return;
         }
         const bool again = all || mask(layout, p.I) != 0;
@@ -339,22 +329,20 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
             mc.sqrtg = std::sqrt(det);
             const CCTK_REAL h = (f ? 6 : -6) * CCTK_DELTA_TIME / p.DX[d];
             const CCTK_REAL D_min = mc.sqrtg * rho_atmosphere(p, f);
-            const CCTK_REAL D_H = dens(I) + h * H.F.D, D_L = dens(I) + h * L.F.D;
+            const CCTK_REAL D_H = dens(I) + h * H[F_D], D_L = dens(I) + h * L[F_D];
             if (D_H < D_min)
               theta = std::min(theta, std::max(CCTK_REAL(0), (D_L - D_min) / (D_L - D_H)));
             const vec<CCTK_REAL, 3> Bc{gf_B(0)(I), gf_B(1)(I), gf_B(2)(I)};
             const auto admissible = [&](const CCTK_REAL t) {
-              const auto mix = [&](const CCTK_REAL l, const CCTK_REAL u) {
-                return h * ((1 - t) * l + t * u);
-              };
-              const CCTK_REAL D = (dens(I) + mix(L.F.D, H.F.D)) / mc.sqrtg;
+              const auto mix = [&](const int n) { return h * ((1 - t) * L[n] + t * H[n]); };
+              const CCTK_REAL D = (dens(I) + mix(F_D)) / mc.sqrtg;
               const vec<CCTK_REAL, 3> S([&](int a) ARITH_INLINE {
-                return (gf_mom(a)(I) + mix(L.F.S_lo(a), H.F.S_lo(a))) / mc.sqrtg;
+                return (gf_mom(a)(I) + mix(F_S + a)) / mc.sqrtg;
               });
               const vec<CCTK_REAL, 3> E([&](int a) ARITH_INLINE {
-                return gf_E(a)(I) + mix(L.F.Econs(a), H.F.Econs(a)) / mc.sqrtg;
+                return gf_E(a)(I) + mix(F_E + a) / mc.sqrtg;
               });
-              const CCTK_REAL U = (tau(I) + mix(L.F.tau, H.F.tau)) / mc.sqrtg + D -
+              const CCTK_REAL U = (tau(I) + mix(F_TAU)) / mc.sqrtg + D -
                                   CCTK_REAL(0.5) * (dot3(mc, E, E) + dot3(mc, Bc, Bc));
               return fixedE_admissible(mc, D, U, S - cross_lo(mc, E, Bc));
             };
@@ -367,17 +355,12 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
               theta = std::min(theta, t);
             }
           }
-          const auto blend = [&](const auto &l, const auto &h) {
-            return (1 - theta) * l + theta * h;
-          };
-          H = {{blend(L.F.D, H.F.D), blend(L.F.tau, H.F.tau), blend(L.F.S_lo, H.F.S_lo),
-                blend(L.F.Bcons, H.F.Bcons), blend(L.F.Econs, H.F.Econs), 0, 0},
-               blend(L.DEnt, H.DEnt),
-               blend(L.DYe, H.DYe)};
+          for (int n = 0; n < NFLUXES; ++n)
+            H[n] = (1 - theta) * L[n] + theta * H[n];
         }
         write(p.I, H, ap, am);
         for (int a = 0; a < 3 && magnetic; ++a)
-          out_B(a)(p.I) = a == d ? CCTK_REAL(0) : H.F.Bcons(a);
+          out[F_B + a](p.I) = a == d ? CCTK_REAL(0) : H[F_B + a];
       });
 }
 
