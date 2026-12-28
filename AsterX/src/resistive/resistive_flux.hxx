@@ -19,12 +19,6 @@ struct face_state {
   CCTK_REAL Q, psiE;
 };
 
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
-nan_face_state() {
-  return face_state{nan_real(), nan_real(), nan_vec3(), nan_vec3(),
-                    nan_vec3(), nan_real(), nan_real()};
-}
-
 // Unrearranged F_E^{ki} including the diagonal and evolved-path GLM terms
 // (+alpha gamma^{ki} PsiE in F_E^{ki} and alpha dE^k - beta^k PsiE in F_{PsiE}^k; a4, a16-e).
 // q is undensitized Eulerian charge density; PsiE = s * psi_E is densitized.

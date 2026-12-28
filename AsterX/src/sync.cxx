@@ -3,9 +3,9 @@
 #include <cctk_Parameters.h>
 #include <cctk_Schedule.h>
 
-#include "../../../CarpetX/CarpetX/src/fillpatch.hxx"
-#include "../../../CarpetX/CarpetX/src/schedule.hxx"
-#include "../../../CarpetX/CarpetX/src/task_manager.hxx"
+#include "CarpetX/CarpetX/src/fillpatch.hxx"
+#include "CarpetX/CarpetX/src/schedule.hxx"
+#include "CarpetX/CarpetX/src/task_manager.hxx"
 
 #include "hofv_options.hxx"
 #include "sync.hxx"

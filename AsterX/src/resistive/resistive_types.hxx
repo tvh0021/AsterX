@@ -35,11 +35,6 @@ nan_vec3() {
   return vec<CCTK_REAL, 3>::pure(nan_real());
 }
 
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<CCTK_REAL, 3>
-nan_smat3() {
-  return smat<CCTK_REAL, 3>::pure(nan_real());
-}
-
 // ADM metric at a point: lapse, contravariant shift, covariant and contravariant
 // spatial metric, sqrt(det gamma).
 struct metric3 {

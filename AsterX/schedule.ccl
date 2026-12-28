@@ -250,10 +250,6 @@ if (use_resistive)
       } "Apply A_d of the stage increment to E (e5)"
     }
 
-    # Evolved charge: the charge leaves through the current that
-    # the stiff E update removes, as D_k of the D^c faces of the synced, outer-copied
-    # stage-0 RHS or stage current, restricted fine-to-coarse like the explicit fluxes.
-
     SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
     {
       LANG: C
@@ -270,7 +266,7 @@ if (use_resistive)
     } "Reduce and print the stage counters, advance the stage index"
   }
 
-  # Repair, diagnostics and output projection.
+  # Repair and diagnostics.
   # One group holds the repair, scheduled at the end of step, regrid and restrict. SetRepairMode runs in each bin first:
   # a routine inside a group only sees the group name.
   SCHEDULE AsterX_Resistive_RepairCells IN AsterX_Resistive_EndOfStepRepair
@@ -1123,7 +1119,6 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     SYNC: dEvec dEvec_pv resistive_fail_streak
   } "Synchronize persistent resistive groups"
 
-
   # gpu4 D1 (DESIGN 3.4, ledger K014(2)): under ODESolvers::imex_stage_base_poststep =
   # "light" the driver calls ODESolvers_PreImplicitStep instead of ODESolvers_PostStep on
   # an IMEX stage base before its implicit solve, and keeps the dependents of the state
@@ -1159,7 +1154,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   {
     SCHEDULE GROUP AsterX_Resistive_PVSolve IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Con2PrimGroup
     {
-    } "Deconvolve the stage-base cell averages to point values"
+    } "Convert the stage-base cell averages to point values"
     SCHEDULE AsterX_Resistive_SetQfaceLow AS AsterX_Resistive_SetQfaceLowLight IN AsterX_Resistive_PreImplicitStepGroup AFTER AsterX_Resistive_PVSolve
     {
       LANG: C

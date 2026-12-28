@@ -21,11 +21,6 @@ struct tmunu_up_mixed {
   vec<CCTK_REAL, 3> Tt_lo;
 };
 
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline tmunu_up_mixed
-nan_tmunu_up_mixed() {
-  return tmunu_up_mixed{smat<CCTK_REAL, 4>::pure(nan_real()), nan_vec3()};
-}
-
 // Maxwell U, S_i, M_ij of (a7): U = (E^2 + B^2)/2, S = s E x B,
 // M_ij = U gamma_ij - E_i E_j - B_i B_j.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline em_split

@@ -18,7 +18,7 @@ inline bool resistive_ho() {
 }
 
 // The fourth-order treatment of refinement edges: how the cell-centred groups are filled and
-// restricted (hofv_amr.cxx), the staggered point values in fine ghosts (computeBfromA.cxx), the
+// restricted (hofv_amr.cxx), the point values in fine ghosts (resistive_point_values.cxx), the
 // edge E in fine ghosts and the face averages of the fluxes (sync.cxx). An ideal run keeps its
 // old form. The parts do not need Ohm's law: `return use_ho_fv;` would give them to ideal runs.
 inline bool hofv_refinement() { return resistive_ho(); }
