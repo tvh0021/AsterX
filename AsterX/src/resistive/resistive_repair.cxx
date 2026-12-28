@@ -170,9 +170,12 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // this step (end of step only), or when it lies below the atmosphere cut and the recovery was
 // not closed. The recovery runs again at the stored E, which with B never changes; the floors
 // are tests only. If it fails at the end of a step, the tau clamp makes the totals admissible
-// and it runs once more. A cell that still fails takes the graded atmosphere, and so does a
-// clamped cell whose totals the next sync restricts from a finer level: that would undo the
-// clamp and leave the totals that failed.
+// and it runs once more. A cell that still fails takes the graded atmosphere.
+//
+// At second order the clamp is a call of its own, AsterX_Resistive_ClampCells, which changes
+// tau only. Its sync restricts the clamped averages, so the repair sees a cell under a finer
+// level with the averages of that level. The point values of use_ho_fv are not restricted
+// (hofv_amr.cxx), and one call does both.
 //
 // The fail streak counts the steps in a row in which this recovery failed after the clamp, or
 // in which the first implicit stage flagged a cell above the cut. Later stages, and a failure of
@@ -185,6 +188,8 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   amrex::Gpu::streamSynchronize();
   CCTK_REAL *const a = acc();
   const bool at_end = cur_mode == m_final;
+  const bool clamp_only =
+      strcasestr(CCTK_ScheduleQueryCurrentFunction(cctkGH)->where, "evol") != nullptr;
   const CCTK_REAL limit = resistive_fail_streak_limit;
   int ptype;
   const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
@@ -201,6 +206,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const smat<GFc, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   const int mio = metric_order();
   const bool ho = use_ho_fv;
+  const bool clamp = clamp_only || (at_end && ho);
   const vec<GFr, 7> U =
       ho ? vec<GFr, 7>{dens_pv, momx_pv, momy_pv, momz_pv, tau_pv, DYe_pv, DEnt_pv}
          : vec<GFr, 7>{dens, momx, momy, momz, tau, DYe, DEnt};
@@ -211,21 +217,20 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const amrex::Gpu::AsyncArray<amrex::Box> cov_array(cov_boxes.data(), cov_boxes.size());
   const amrex::Box *const cov = cov_array.data();
   const int ncov = int(cov_boxes.size());
-  // The point values that use_ho_fv repairs carry the tag restrict="no" (hofv_amr.cxx).
-  const bool restricted =
-      !hofv_refinement() && *static_cast<const CCTK_INT *>(CCTK_ParameterGet(
-                                "restrict_during_sync", "CarpetX", &ptype));
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const int out0 = int(resistive_c2p_outcome(p.I));
         const int stages = at_end ? int(resistive_step_flagged(p.I)) : 0;
         const bool excised = excise && aster_mask_cc(p.I) != 1;
+        const bool closed = out0 == int(c2p_fixedE_outcome::closed) && stages == 0;
+        if (clamp_only && (excised || closed))
+          return;
         // b^2 <= B^2, so most cells pass the test of the cap without a metric. The margin is
         // for the rounding of b^2.
         const CCTK_REAL B2_test = CCTK_REAL(1.01) * B_norm(p.I) * B_norm(p.I);
         const bool may_cap = at_end && !(B2_test <= cap_sigma * rho(p.I) &&
                                         B2_test <= 2 * cap_ibeta * press(p.I));
-        if (!excised && out0 == int(c2p_fixedE_outcome::closed) && stages == 0 && !may_cap) {
+        if (!excised && closed && !may_cap) {
           U(6)(p.I) = U(0)(p.I) * entropy(p.I);
           if (at_end)
             resistive_fail_streak(p.I) = 0;
@@ -250,6 +255,8 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             out0 == int(c2p_fixedE_outcome::adjusted) && rho(p.I) <= atmo.rho_cut;
         const bool need = below ? out0 != int(c2p_fixedE_outcome::closed)
                                 : out0 == int(c2p_fixedE_outcome::failed) || atmo0 || stages > 0;
+        if (clamp_only && (below || !need))
+          return;
         const bool covered = is_covered(cov, ncov, p.I);
 
         // The new state of the cell: primitives pv, totals cv and outcome.
@@ -280,7 +287,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
             const c2p_fixedE c2p(c2p_tol, max_iter, atmo_solve);
             out = recover_fixedE(*eos_3p, c2p, m, cv, E, pv);
             failed = out == c2p_fixedE_outcome::failed;
-            if (failed && at_end) {
+            if (failed && clamp) {
               CCTK_REAL margin;
               cons_vars raised = entry;
               raised.tau = clamped_tau(*eos_3p, m, entry, E, B, atmo.press_atmo, margin);
@@ -298,15 +305,16 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
                   keep_first(a + k_clamp_cell,
                              {p.x, p.y, p.z, entry.dens, margin, raised.tau - entry.tau});
                 }
-                if (!(covered && restricted)) {
-                  failed = false;
-                  out = again;
-                  cv = raised;
-                }
+                failed = false;
+                out = again;
+                cv = raised;
+                U(4)(p.I) = cv.tau;
               } else if (std::isfinite(margin)) {
                 atomics::Add(a + (covered ? k_left_cov : k_left), CCTK_REAL(1));
               }
             }
+            if (clamp_only)
+              return;
           }
           reset = below || failed ||
                   (out == c2p_fixedE_outcome::adjusted && pv.rho <= atmo.rho_cut);
