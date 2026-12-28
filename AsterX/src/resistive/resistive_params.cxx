@@ -82,9 +82,7 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
   const int ghosts = fewest_ghost_zones();
   // The edge EMF of second-order runs (schedule.ccl).
   const bool upwind_ct_2nd =
-      !use_ho_fv && (CCTK_EQUALS(reconstruction_method, "Godunov") ||
-                     CCTK_EQUALS(reconstruction_method, "minmod") ||
-                     CCTK_EQUALS(reconstruction_method, "monocentral"));
+      !use_ho_fv && Resistive::half_width(Resistive::recon_method(reconstruction_method)) <= 2;
   if (at_start)
     upwind_edges_at_start = use_ho_fv || upwind_ct_2nd;
   const bool bh_state_ok = rho_BH > 0 && rho_BH < 1e90 && eps_BH >= 0 && eps_BH < 1e90 &&
