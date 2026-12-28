@@ -372,23 +372,22 @@ extern "C" void AsterX_RestrictAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
 }
 
+bool has_open_faces(const std::vector<int> &groups) {
+  bool open = false;
+  active_levels->loop_serially([&](const auto &leveldata) {
+    for (const int gi : groups)
+      open |= !leveldata.groupdata.at(gi)->all_faces_have_symmetries_or_boundaries();
+  });
+  return open;
+}
+
 extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::Ex"),
                                           CCTK_GroupIndex("AsterX::Ey"),
                                           CCTK_GroupIndex("AsterX::Ez")};
 
-  bool uncovered = false;
-  if (use_resistive) {
-    assert(active_levels);
-    active_levels->loop_serially([&](const auto &leveldata) {
-      for (const int gi : groups) {
-        const auto &gd = *leveldata.groupdata.at(gi);
-        if (!gd.mfab.empty() && !gd.all_faces_have_symmetries_or_boundaries())
-          uncovered = true;
-      }
-    });
-  }
+  const bool uncovered = use_resistive && has_open_faces(groups);
 
   // Under subcycling, exchange same-level and physical-boundary ghosts only so
   // UCT's stage-local longitudinal refinement ghosts are not overwritten by

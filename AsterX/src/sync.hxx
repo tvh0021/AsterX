@@ -31,6 +31,9 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
+// True if any of `groups` has an outer face with neither a symmetry nor a boundary condition.
+bool has_open_faces(const std::vector<int> &groups);
+
 // Give each ghost beyond the edge of a refined level, where several boxes hold
 // it, the value of a box in which it is not in the outermost layer. The recovery
 // computes these ghosts in every box, and in the outermost layer its metric is of

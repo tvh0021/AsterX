@@ -1,16 +1,10 @@
-// AsterX_InitElectricField: runs in CCTK_INITIAL, AsterX_InitialGroup,
-// AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial.
-//
+// Initial electric field, and the point values and charge masks that second-order runs leave zero.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
 #include <cctk_Parameters.h>
 
-#include <driver.hxx>
 #include <loop_device.hxx>
-#include <schedule.hxx>
-
-#include <cassert>
 
 #include "../hofv_options.hxx"
 #include "../sync.hxx"
@@ -33,23 +27,6 @@ void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const C
         Lk(p.I) = p.I[k] - 2 < 0 || p.I[k] + 1 > nk - 2 || LO(p.I - p.DI[k]) > 0 ||
                   LO(p.I) > 0;
       });
-}
-
-// Refill same-level and periodic ghosts after schedule SYNC when any face lacks both a
-// symmetry and a BC (SyncGroupsByDirI leaves valid_outer false and poisons periodic faces
-// via CarpetX/src/schedule.cxx:267). No-op when every face is covered.
-void refill_uncovered_ghosts(const cGH *const cctkGH, const int gi) {
-  assert(gi >= 0);
-  assert(CarpetX::active_levels);
-  using LevelData = CarpetX::GHExt::PatchData::LevelData;
-  bool all_covered = true;
-  CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
-    const auto &gd = *leveldata.groupdata.at(gi);
-    if (!gd.mfab.empty() && !gd.all_faces_have_symmetries_or_boundaries())
-      all_covered = false;
-  });
-  if (!all_covered)
-    SyncGhostsOnly(cctkGH, {gi});
 }
 } // namespace
 
@@ -119,9 +96,13 @@ extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
   qface_low<2>(grid, Qface_low_z, LOflag);
 }
 
+// Refill same-level and periodic ghosts after the schedule SYNC where an outer face is open:
+// SyncGroupsByDirI then leaves valid_outer false and poisons periodic faces
+// (CarpetX/src/schedule.cxx:267).
 extern "C" void AsterX_Resistive_RefillImpTmpGhosts(CCTK_ARGUMENTS) {
-  static const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
-  refill_uncovered_ghosts(cctkGH, gi);
+  static const std::vector<int> group = {CCTK_GroupIndex("AsterX::dEvec_imp_tmp")};
+  if (has_open_faces(group))
+    SyncGhostsOnly(cctkGH, group);
 }
 
 } // namespace AsterX
