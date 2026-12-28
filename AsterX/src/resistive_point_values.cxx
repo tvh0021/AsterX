@@ -5,7 +5,7 @@
 // directions) or face (two), and theta = 0 in cells flagged for low order. The eigenvalues of A
 // lie in [1/2, 1] for cells and [2/3, 1] for faces. The ideal runs invert A with n passes
 // pv = avg - (A - 1) pv, and so do faces here. For cells and n > 7, Chebyshev iteration on the same
-// operator leaves less of the shortest waves with fewer passes, 13 for n = 22.
+// operator takes fewer passes, 13 for n = 22 (see cell_passes).
 // Ghosts that no box of a level owns (beyond an outer face without a boundary condition, or
 // beyond the edge of a refined level) are unknowns too where nothing else sets them. For them
 // each box is extended into its ghosts, so that every point belongs to a box and an ordinary
@@ -224,12 +224,12 @@ struct Pass {
 };
 
 // Passes for cells whose error at any scale is at most the one that `old_passes` plain passes
-// pv = avg - (A - 1) pv leave at their worst scale. They are the plain ones where those are not more.
-// For faces, whose divergence needs the smooth part exact, the plain ones always stay. Chebyshev
-// iteration alone leaves the same relative error at all scales, which for smooth fields would be of
-// order h^2. The two simple passes at the start make it of order h^6. The factor 50 covers the
-// maximum norm. An upper bound above the eigenvalue 1 is needed because a one-sided difference
-// makes A non-normal. Both numbers were measured with random data on small dense matrices.
+// pv = avg - (A - 1) pv leave at their worst scale. Where they are not fewer, the plain ones stay,
+// and always for faces, whose divergence shows any error of smooth waves. Chebyshev iteration alone
+// leaves the same relative error at all scales, which for smooth fields would be of order h^2. The
+// two simple passes at the start make it of order h^6. The factor 50 covers the maximum norm. An
+// upper bound above the eigenvalue 1 is needed because a one-sided difference makes A non-normal.
+// Both numbers were measured with random data on small dense matrices.
 std::vector<Pass> cell_passes(const int old_passes) {
   const CCTK_REAL rate = 0.5;
   const CCTK_REAL digits = std::log(CCTK_REAL(50)) - (old_passes - 2) * std::log(rate);
@@ -301,7 +301,7 @@ void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
                         amrex::adjCell(part.ext.grown.back().box(box), it()), in.dim3()});
       }
   }
-  // The kernel waits for the device even without tags.
+  // The kernel waits for its stream even without tags.
   if (tags.empty() && !at_domain_edge)
     return;
   amrex::ParallelFor(tags, [=] AMREX_GPU_DEVICE(int i, int j, int k, const Tag &tag) noexcept {
@@ -398,9 +398,8 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
       const bool finished = k == passes.size();
       for (Part &part : parts)
         if (part.valid == 0 || finished) {
-          // Passes with momentum also use the iterate before, whose one valid layer allows two here.
-          const bool wide = part.ext.cuboid && edge != Edge::keep_outermost;
-          const int halo = wide ? (faces ? 3 : 2) : 1;
+          // Passes with momentum also use the iterate before, whose one valid layer allows two.
+          const int halo = part.ext.cuboid && edge != Edge::keep_outermost ? (faces ? 3 : 2) : 1;
           part.valid = finished ? part.values.nGrow() : halo;
           part.values.FillBoundary_nowait(in * part.ext.ncomp, part.ext.ncomp, IntVect(part.valid),
                                           geometry(part.leveldata).periodicity(), part.valid == 1);

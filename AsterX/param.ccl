@@ -218,7 +218,7 @@ CCTK_INT n_dBstagpv_iters "Number of times to iteratively correct dBstag point v
   1:* :: "1 = only calculate from <dBstag>, greater = use Taylor expansion"
 } 5
 
-CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value; above 7, resistive runs use fewer passes, more accurate for waves of up to 3 cells and less for longer ones" STEERABLE=always
+CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value; above 7, resistive runs use fewer passes, whose error at any scale is at most the one that this number of passes leaves at the worst scale" STEERABLE=always
 {
   1:* :: "1 = only calculate from <U>, greater = use Taylor expansion"
 } 5
