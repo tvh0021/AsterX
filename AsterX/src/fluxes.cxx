@@ -236,31 +236,15 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   } else {
     // Resistive tail (AsterX_Resistive_Fluxes): every face
     // flux is overwritten with the (a11) HLLE flux of (a4)-(a8) on the light-cone fan,
-    // and use_pplim is the admissibility limiter. Derived charge: Q = Psi_E = 0.
-    // Evolved charge (a14-e, a16-e): faces also carry Q V^k and the GLM flux, from
-    // reconstructed undensitized q = Q/s_c and psi_E = Psi_E/s_c densitized with s_f.
-    const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
+    // and use_pplim is the admissibility limiter.
     const vec<GF3D2<const CCTK_REAL>, dim> gf_Evecs{Evecx, Evecy, Evecz};
     const vec<vec<GF3D2<CCTK_REAL>, dim>, dim> fluxEs{
         {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
-    const vec<GF3D2<CCTK_REAL>, dim> fluxQs{fxQ, fyQ, fzQ};
-    const vec<GF3D2<CCTK_REAL>, dim> fluxPsiEs{fxPsiE, fyPsiE, fzPsiE};
-    // Jflux is free in ODESolvers_RHS: it carries the GLM face value psi_E-hat to the RHS
-    // for the Ediag split; Jvec_cc holds cell q (x) and psi_E (y) filled everywhere
-    // by AsterX_Resistive_PrepareChargeFlux.
-    const vec<GF3D2<CCTK_REAL>, dim> psiEhats{fxJ, fyJ, fzJ};
-    const GF3D2<const CCTK_REAL> gf_q(Jccx.layout, Jccx.ptr);
-    const GF3D2<const CCTK_REAL> gf_psi(Jccy.layout, Jccy.ptr);
     // Eflux is written everywhere: zero the faces loop_mixpn leaves out, as above.
     grid.loop_all_device<face_centred[0], face_centred[1], face_centred[2]>(
         grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
           for (int d = 0; d < dim; ++d)
             fluxEs(d)(dir_i)(p.I) = 0;
-          if (evolved) {
-            fluxQs(dir_i)(p.I) = 0;
-            fluxPsiEs(dir_i)(p.I) = 0;
-            psiEhats(dir_i)(p.I) = 0;
-          }
         });
     const vec<GF3D2<const CCTK_REAL>, dim> gf_moms{momx, momy, momz};
     grid.loop_mixpn_device<face_centred[0], face_centred[1], face_centred[2]>(
@@ -277,16 +261,11 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           };
           const vec<vec<CCTK_REAL, 2>, 3> Es_rc2{rc(gf_Evecs(0)), rc(gf_Evecs(1)),
                                                  rc(gf_Evecs(2))};
-          const vec<CCTK_REAL, 2> zero2{0, 0};
-          const vec<CCTK_REAL, 2> q_rc = evolved ? rc(gf_q) : zero2;
-          const vec<CCTK_REAL, 2> psi_rc = evolved ? rc(gf_psi) : zero2;
           // Face states of one side: physical flux, conserved state, entropy, Ye.
           const auto side = [&](const metric3 &m, const prim_vars &pv, const em_state &em,
-                                CCTK_REAL q, CCTK_REAL psi, face_state &F, face_state &U) {
-            F = physical_flux(dir_i, m, pv, em, q, m.sqrtg * psi);
+                                face_state &F, face_state &U) {
+            F = physical_flux(dir_i, m, pv, em, 0, 0);
             U = cons_state(m, pv, em);
-            U.Q = m.sqrtg * q;
-            U.psiE = m.sqrtg * psi;
           };
           face_state F[2], U[2];
           for (int f = 0; f < 2; ++f)
@@ -296,7 +275,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
                            w_lorentz_rc(f), {Bs_rc(0)(f), Bs_rc(1)(f), Bs_rc(2)(f)}),
                  em_state{{Es_rc2(0)(f), Es_rc2(1)(f), Es_rc2(2)(f)},
                           {Bs_rc(0)(f), Bs_rc(1)(f), Bs_rc(2)(f)}},
-                 q_rc(f), psi_rc(f), F[f], U[f]);
+                 F[f], U[f]);
           const face_state H = hll_flux(F[0], F[1], U[0], U[1], lam[0], lam[1]);
           const CCTK_REAL ap_r = lam[1] > 0 ? lam[1] : CCTK_REAL(0);
           const CCTK_REAL am_r = lam[0] < 0 ? -lam[0] : CCTK_REAL(0);
@@ -306,9 +285,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
                                  U[1].D * X(1), ap_r, am_r);
           };
           CCTK_REAL fDEnt = passive(entropy_rc), fDYe = passive(Ye_rc);
-          // GLM part of the HLL E flux, alpha_f gamma_f^{k.} s_f psi-hat (linear split).
-          CCTK_REAL psihat = hll_component(psi_rc(0), psi_rc(1), CCTK_REAL(0),
-                                           CCTK_REAL(0), ap_r, am_r);
           face_state Hb = H;
           if (use_pplim && !ppl_atmo) {
             // Second step of the limiter: first-order Godunov states at Im, Ip, all-light-cone HLLE.
@@ -324,14 +300,9 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
                                {Bvecx(I), Bvecy(I), Bvecz(I)});
             };
             const prim_vars pm = cell(Im), pp = cell(Ip);
-            const CCTK_REAL qm = evolved ? gf_q(Im) : 0, qp = evolved ? gf_q(Ip) : 0;
-            const CCTK_REAL psim = evolved ? gf_psi(Im) : 0;
-            const CCTK_REAL psip = evolved ? gf_psi(Ip) : 0;
             face_state FL[2], UL[2];
-            side(mf, pm, em_state{{Evecx(Im), Evecy(Im), Evecz(Im)}, pm.Bvec}, qm, psim,
-                 FL[0], UL[0]);
-            side(mf, pp, em_state{{Evecx(Ip), Evecy(Ip), Evecz(Ip)}, pp.Bvec}, qp, psip,
-                 FL[1], UL[1]);
+            side(mf, pm, em_state{{Evecx(Im), Evecy(Im), Evecz(Im)}, pm.Bvec}, FL[0], UL[0]);
+            side(mf, pp, em_state{{Evecx(Ip), Evecy(Ip), Evecz(Ip)}, pp.Bvec}, FL[1], UL[1]);
             const face_state L = hll_flux(FL[0], FL[1], UL[0], UL[1], lam[0], lam[1]);
             const auto passive_lo = [&](CCTK_REAL Xm, CCTK_REAL Xp) {
               return hll_component(FL[0].D * Xm, FL[1].D * Xp, UL[0].D * Xm,
@@ -398,10 +369,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
             Hb.S_lo = bl(L.S_lo, H.S_lo);
             Hb.Bcons = bl(L.Bcons, H.Bcons);
             Hb.Econs = bl(L.Econs, H.Econs);
-            Hb.Q = bl(L.Q, H.Q);
-            Hb.psiE = bl(L.psiE, H.psiE);
-            psihat = bl(hll_component(psim, psip, CCTK_REAL(0), CCTK_REAL(0), ap_r, am_r),
-                        psihat);
             fDEnt = bl(lDEnt, fDEnt);
             fDYe = bl(lDYe, fDYe);
           }
@@ -417,11 +384,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
           fluxBzs(dir_i)(p.I) = (dir_i != 2) * Hb.Bcons(2);
           for (int d = 0; d < 3; ++d)
             fluxEs(d)(dir_i)(p.I) = Hb.Econs(d);
-          if (evolved) {
-            fluxQs(dir_i)(p.I) = Hb.Q;
-            fluxPsiEs(dir_i)(p.I) = Hb.psiE;
-            psiEhats(dir_i)(p.I) = psihat;
-          }
           // (a11): the face speed grids hold the light-cone bounds the UCT edges read.
           ap_face(dir_i)(p.I) = ap_r;
           am_face(dir_i)(p.I) = am_r;

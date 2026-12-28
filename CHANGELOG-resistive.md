@@ -26,6 +26,13 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
   - Affected: ideal and resistive runs, for example `reconstruction_method = "minmod"` with `loworder_method = "ppm"` on two ghost zones. Such a run stops even if no face would have fallen back. Raise `CarpetX::ghost_size`, or choose a low-order method that needs fewer.
   - Not affected: runs with the default `loworder_method`, `Godunov`, and every run whose low-order method needs no more ghost zones than `reconstruction_method`.
 
+### Removed
+
+- **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change.
+  - `AsterX::resistive_charge_mode` keeps the single value `"derived"` for one release, so that parameter files that set it still run. A file that sets `"evolved"` stops at start-up.
+  - `AsterX::resistive_glm_kappa` is removed, and with it the lines `RESISTIVE-GLM-BOUND`, `RESISTIVE-WARN-GLM-BOUND` and `RESISTIVE-REFUSE-GLM-BOUND`. Delete the parameter from files that set it.
+  - The code with the mode stays on branch `resistive/evolved`.
+
 ## 0.2.3 (tag `resistive/v0.2.3`), 2026-12-27
 
 Changes since 0.2.2: resistive runs ignore `AsterX::use_uct`, two refusals are gone, the low-order reconstruction at shocks covers a flagged region as a whole, an electron fraction of 0 no longer makes a run first order, a reset cell above a magnetization cap stays finite for a very large `vw_lim`, and two log lines count evolved cells apart from covered ones. No parameter is added or removed.
