@@ -88,7 +88,7 @@ New settings:
 
 - `ODESolvers::method = "ARK436L2SA"`, a fourth-order integrator, for fourth-order runs on a uniform grid. `IMEX32L` remains recommended for second-order runs, and `IMEX42L` stays available through 0.x.
 - 0.2.0 also added four fourth-order settings for the metric, the sources and the outer ghost zones. 0.2.2 removed them: a resistive run with `AsterX::use_ho_fv = yes` always uses the fourth-order forms, and every other run the second-order ones.
-- `ODESolvers::imex_stage_base_poststep = "light"`, now the default; the driver uses `"full"` where the spacetime evolves.
+- `ODESolvers::imex_stage_base_poststep = "auto"`, the new default: `"light"` on a fixed spacetime, `"full"` where the spacetime evolves.
 
 Check earlier results if they come from one of these runs:
 

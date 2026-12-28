@@ -134,8 +134,8 @@ bool Resistive::has_uncovered_face(const int patch, const int level) {
 // Right after a restart the point values stay those of the checkpoint: the next implicit solve
 // starts from what the last repair left, not from a new conversion of the averages. With an
 // uncovered face the driver converts again before the solve, and the ghost cells need it.
-extern "C" void AsterX_Resistive_KeepPointValues(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_KeepPointValues;
+extern "C" void AsterX_Resistive_SkipPVSolveAfterRestart(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SkipPVSolveAfterRestart;
   if (*resistive_imex_stage < 0 && !has_uncovered_face(0, 0))
     *cons_pv_iter = 0;
 }
@@ -276,7 +276,7 @@ extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
     for (auto &valid : leveldata.groupdata.at(gi)->valid.at(0))
       valid.set_ghosts(false, []() { return "AsterX_Resistive_SyncIncrement: to be exchanged"; });
   });
-  CarpetX::SyncGroupsByDirI(cctkGH, 1, &gi, nullptr);
+  CCTK_SyncGroupsByDirI(cctkGH, 1, &gi, nullptr); // the version for subcycling where that is on
 }
 
 // (e5) under use_ho_fv: the point values take the increment everywhere, the averages A_d of it.

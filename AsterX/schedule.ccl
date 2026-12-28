@@ -1029,7 +1029,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
       OPTIONS: global
       WRITES: cons_pv_iter(everywhere)
     } "Start counter for PV cons iterative calculation"
-    SCHEDULE AsterX_Resistive_KeepPointValues IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter BEFORE AsterX_PVConsSolve
+    SCHEDULE AsterX_Resistive_SkipPVSolveAfterRestart IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter BEFORE AsterX_PVConsSolve
     {
       LANG: C
       OPTIONS: global
@@ -1099,7 +1099,7 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
   # ghosts and outer boundaries of the evolved groups, B from A, point values and the charge mask.
   # The solve starts from the primitives of the previous stage and leaves those of the solved
   # state, so ODESolvers_PostImplicitStep only exchanges what the solve has changed. Both groups
-  # are called with ODESolvers::imex_stage_base_poststep = "light"; the driver falls back to
+  # are called with ODESolvers::imex_stage_base_poststep = "auto" or "light"; the driver falls back to
   # ODESolvers_PostStep before and after the solve where they do not suffice.
   # AsterX_LightSync is scheduled directly in ODESolvers_PreImplicitStep so that other thorns can
   # wrap it as they wrap AsterX_Sync in ODESolvers_PostStep.

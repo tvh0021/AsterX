@@ -312,7 +312,7 @@ CCTK_REAL a_zface TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"'
 # conservative, order 1 (CarpetX maps it to the order-2 conservative cell-centred stencil,
 # the same operator as ddf order 3), chosen because it conserves the charge across coarse-fine boundaries and leaks least in AMR tests. The *_pv copies keep minmod 1.
 
-CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" implicit_step_sets_dependents="yes" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
+CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" implicit_step_sets="HydroBaseX::rho HydroBaseX::eps HydroBaseX::press HydroBaseX::temperature HydroBaseX::Ye HydroBaseX::Bvec HydroBaseX::vel HydroBaseX::entropy TmunuBaseX::eTtt TmunuBaseX::eTti TmunuBaseX::eTij AsterX::Evec" implicit_step_static_thorns="AsterMasks KerrSchildX TmunuBaseX" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
 {
   dEx, dEy, dEz
 } "Densitized electric field components: sqrt(det(gamma_ij))*E^k"
