@@ -187,13 +187,14 @@ stage_continuation(const metric3 &m, stage_problem pb, const vec<CCTK_REAL, 3> &
   const CCTK_REAL lK = std::log10(K);
   newton_attempt at{stage_eval(m, pb, w0), 0, false};
   CCTK_REAL lk = lK;
-  for (int j = 1; j <= 12 && !at.ok; ++j) {
+  using std::max;
+  for (int j = max(ip.first - 1, 1); j < ip.last && !at.ok; ++j) {
     lk = lK - j;
     pb.K = K * std::pow(CCTK_REAL(10), CCTK_REAL(-j));
     at = stage_newton(m, pb, w0, ip);
   }
   CCTK_REAL step = 1;
-  while (at.ok && lk < lK) {
+  while (at.ok && lk < lK && ip.last == 13) {
     const CCTK_REAL next = std::fmin(lK, lk + step);
     pb.K = next >= lK ? K : std::pow(CCTK_REAL(10), next);
     const newton_attempt up = stage_newton(m, pb, at.pt.w, ip);
@@ -266,14 +267,21 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   // Pre-check: an inadmissible stage base with no ideal-MHD root goes straight
   // to the last resort; with an ideal root it runs the full chain.
   if (!stage_base_admissible(m, pb, ip, pt_seed)) {
+    if (!ip.ideal)
+      return res;
     ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);
     ideal_tried = true;
     if (!ideal_ok)
       return res;
   }
-  newton_attempt at = stage_newton(m, pb, w_grid, ip);
-  res.rung = 0;
-  if (!at.ok) {
+  const bool climbs = ip.continuation && pb.K > 0;
+  const int first = climbs ? ip.first : 0;
+  newton_attempt at{};
+  if (first == 0) {
+    at = stage_newton(m, pb, w_grid, ip);
+    res.rung = 0;
+  }
+  if (!at.ok && first <= 1 && ip.last >= 1) {
     if (!ideal_tried)
       ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);
     if (ideal_ok) {
@@ -281,7 +289,7 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
       res.rung = 1;
     }
   }
-  if (!at.ok && ip.continuation && pb.K > 0) {
+  if (!at.ok && climbs && ip.last >= 2) {
     at = stage_continuation(m, pb, w_grid, ip);
     res.rung = 2;
   }

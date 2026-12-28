@@ -107,6 +107,11 @@ struct imp_params {
   // (a_imp[0][0] != 0, e.g. IMEX32L) keeps the solve bit for bit; true changes the
   // pre-check and the last resort of stage_solve. See AsterX_Resistive_ImplicitStep_Solve.
   bool explicit_stiff_stage0 = false;
+  // The part of the chain to run: 0 grid seed, 1 ideal-MHD seed, 1 + j continuation from the
+  // decade j of K. The attempts before `first` must be known to fail.
+  int first = 0;
+  int last = 13;
+  bool ideal = true; // false: a stage base that needs the ideal-MHD recovery fails without it
 };
 
 enum class stage_status : int { ok = 0, ok_fallback = 1, failed = 2 };

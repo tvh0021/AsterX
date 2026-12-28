@@ -60,6 +60,16 @@ void require_stage_kind(const char *const who, const int m, const bool explicit_
 
 } // namespace
 
+// What a call of the stage solve does with the attempts that it runs: write the cell if one
+// succeeds, only tell whether one does, or write the cell in any case.
+enum class todo { write_if_solved, tell, write };
+
+// A cell that the first kernel of the solve leaves, and the attempt that solves it.
+struct open_cell {
+  vect<int, dim> I;
+  int attempt;
+};
+
 // Jbar_cond restarts each step; resistive_step_flagged holds this step's stages.
 extern "C" void AsterX_Resistive_PreStep(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_PreStep;
@@ -172,7 +182,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
   const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter), true, explicit_stage0};
-  const imp_params first{ip.tol, ip.max_iter, false, explicit_stage0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
   const bool ho = use_ho_fv;
@@ -190,13 +199,20 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const amrex::Gpu::AsyncArray<amrex::Box> source_array(sources.data(), sources.size());
   const amrex::Box *const source = source_array.data();
   const int nsource = int(sources.size());
-  grid.loop_all_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+  // Runs the attempts first..last of a cell and returns whether one succeeds. Attempt 0 starts from
+  // the last recovered state, attempt 1 + n is attempt n of the full chain (imp_params) from the
+  // recovery of the stage base. The first that succeeds counts.
+  const auto update =
+      [=] CCTK_DEVICE(const vect<int, dim> &I, const todo what, const int first, const int last,
+                      const int max_iter) CCTK_ATTRIBUTE_ALWAYS_INLINE -> bool {
+        const vect<int, dim> none{0, 0, 0};
+        const PointDesc p =
+            grid.point_desc({true, true, true}, I, 0, none, none, none, lo, hi, lo, hi);
         const bool interior = all(p.I >= lo && p.I < hi);
         if (!interior && !solve_ghosts) {
           for (int d = 0; d < 3; ++d)
             gf_dp(d)(p.I) = 0;
-          return;
+          return true;
         }
         cell_state c = st.load(p);
         const metric3 &m = c.m;
@@ -212,13 +228,19 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           res.E = efield_fixed_velocity(m, res.pv.vel, res.pv.w_lor, c.B, Es, K * res.pv.w_lor);
         } else if (!(ho && sigma == 0)) {
           const stage_base base{c.cv.dens, c.cv.tau, c.cv.mom, c.cv.dBvec, c.Econs};
-          // From the last recovered state; where that Newton iteration does not converge,
-          // the full chain starts from the recovery of the stage base.
-          res = implicit_stage_solve(m, base, K, first, st.saved_state(p, c), *eos);
-          if (res.rung != 0) {
+          imp_params part{ip.tol, max_iter, true, explicit_stage0, 0, 0};
+          part.ideal = what != todo::write_if_solved;
+          if (first == 0)
+            res = implicit_stage_solve(m, base, K, part, st.saved_state(p, c), *eos);
+          if (res.status == stage_status::failed && last > 0) {
+            part.first = first > 0 ? first - 1 : 0;
+            part.last = last - 1;
             c2p_fixedE_outcome out;
-            res = implicit_stage_solve(m, base, K, ip, st.primitives(p, c, out), *eos);
+            res = implicit_stage_solve(m, base, K, part, st.primitives(p, c, out), *eos);
           }
+          const bool ok = res.status != stage_status::failed;
+          if (what == todo::tell || (what == todo::write_if_solved && !ok))
+            return ok;
           if (interior && res.iters >= ip.max_iter)
             atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
           if (interior && res.status == stage_status::failed) {
@@ -233,7 +255,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         for (int d = 0; d < 3; ++d)
           gf_dp(d)(p.I) = dp(d);
         if (!interior)
-          return;
+          return true;
         vec<CCTK_REAL, 3> J{0, 0, 0};
         vec<CCTK_REAL, 3> dr{0, 0, 0};
         if (moved) {
@@ -265,7 +287,34 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           st.recover(p, c);
         c.E = dE / s;
         st.recover(p, c, solved ? &res.pv : nullptr, false);
+        return true;
+      };
+
+  // One cell in thousands needs up to 15 attempts of max_iter iterations, and a GPU kernel lasts as
+  // long as its slowest cell. The first kernel therefore stops early and lists the cells it leaves;
+  // the second runs all their attempts side by side; the third writes them, starting at the
+  // attempt that succeeds. Every attempt starts afresh, so the result is that of the plain chain.
+  constexpr int last = 14;
+  const int few = std::min(6, ip.max_iter);
+  amrex::Gpu::AsyncVector<open_cell> list(prod(grid.tmax - grid.tmin));
+  amrex::Gpu::Buffer<int> count({0});
+  open_cell *const open = list.data();
+  int *const nopen = count.data();
+  grid.loop_all_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        if (!update(p.I, todo::write_if_solved, 0, 0, few))
+          open[atomics::Add(nopen, 1)] = {p.I, last};
       });
+  const int n = *count.copyToHost();
+  amrex::ParallelFor(n * last, [=] CCTK_DEVICE(const int i) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+    open_cell &cell = open[i / last];
+    const int a = i % last;
+    if (a < cell.attempt && update(cell.I, todo::tell, a, a, ip.max_iter))
+      atomics::Min(&cell.attempt, a);
+  });
+  amrex::ParallelFor(n, [=] CCTK_DEVICE(const int i) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+    update(open[i].I, todo::write, open[i].attempt, last, ip.max_iter);
+  });
 }
 
 // The solve has written the increment everywhere. Its ghosts are exchanged; behind a face with
