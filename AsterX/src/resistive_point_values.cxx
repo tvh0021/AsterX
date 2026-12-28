@@ -399,8 +399,9 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
       const bool finished = k == passes.size();
       for (Part &part : parts)
         if (part.valid == 0 || finished) {
-          // An exchange of three layers serves three passes and needs both iterates.
-          const int halo = part.ext.cuboid && edge != Edge::keep_outermost ? 3 : 1;
+          // An exchange of three layers needs both iterates, one of two layers only the newest.
+          const bool wide = part.ext.cuboid && edge != Edge::keep_outermost;
+          const int halo = wide ? (faces ? 3 : 2) : 1;
           const bool both = halo == 3 && k > 0 && !finished;
           part.valid = finished ? part.values.nGrow() : halo;
           part.values.FillBoundary_nowait(
