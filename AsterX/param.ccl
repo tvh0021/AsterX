@@ -174,10 +174,6 @@ CCTK_REAL resistive_inv_beta_max "Ceiling on b^2/(2 press) applied by the resist
   (0:* :: "must be positive"
 } 1.0e100
 
-BOOLEAN resistive_output_projection "Compute the diagnostic arrays: the projected velocity, electric field and primitives (vel_proj, Evec_proj, prims_proj) and the flux divergence of the E update (Ediag_fluxdiv)" STEERABLE=never
-{
-} no
-
 restricted:
 
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never

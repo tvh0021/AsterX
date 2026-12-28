@@ -59,7 +59,7 @@ One kind of run stopped in 0.2.1 and goes on now: with mesh refinement, a failin
 
 The caps (section "Caps" below) and the fourth-order option now work together. 0.2.1 refused a run that set both (`RESISTIVE-REFUSE-CAP-HOFV`); that refusal is gone.
 
-The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. Two diagnostics moved: `AsterX::resistive_output_projection` also writes `Ediag_fluxdiv` and `Ediag_glm`, and `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
+The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
 
 A resistive run needs the lines under "Enable and run". For an accretion flow, or any run with a nearly empty, strongly magnetized region, also set the two ceilings (section "Caps" below). They are off by default. Use this pair:
 
@@ -127,7 +127,6 @@ What still does not work is under "Known limits in brief" below.
 | Initial electric field | `AsterX::initial_E_type` | Initial electric field |
 | Primitive recovery at fixed electric field, failure handling, end-of-step repair | `AsterX::resistive_imp_fallback`, `AsterX::resistive_fail_streak_limit` | Atmosphere and end-of-step repair |
 | Upwind constrained transport for the edge EMF: at second order with Godunov, minmod and monocentral reconstruction (flux-CT with the others), and with the fourth-order option | `ReconX::reconstruction_method`, `AsterX::use_ho_fv`. `AsterX::use_uct` has no effect in a resistive run | CHANGELOG-resistive.md; Fourth-order option |
-| Projected output, off by default | `AsterX::resistive_output_projection` | Output and diagnostics |
 | Magnetization cap in the end-of-step repair, off by default | `AsterX::resistive_sigma_max`, `AsterX::resistive_inv_beta_max` | Magnetization cap (below); parameter reference |
 | Tau clamp in the end-of-step repair, always on since 0.2.2 | none | METHODS-resistive.md, section 7 |
 | Start-up and runtime refusals of unsupported settings | several | Turn it on; Known limits |

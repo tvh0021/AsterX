@@ -32,6 +32,10 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
   - `AsterX::resistive_charge_mode` keeps the single value `"derived"` for one release, so that parameter files that set it still run. A file that sets `"evolved"` stops at start-up.
   - `AsterX::resistive_glm_kappa` is removed, and with it the lines `RESISTIVE-GLM-BOUND`, `RESISTIVE-WARN-GLM-BOUND` and `RESISTIVE-REFUSE-GLM-BOUND`. Delete the parameter from files that set it.
   - The code with the mode stays on branch `resistive/evolved`.
+- **The projected output is gone.** `AsterX::resistive_output_projection`, off by default, wrote the arrays `vel_proj`, `Evec_proj`, `prims_proj`, `Ediag_fluxdiv` and `Ediag_glm` and the count `resistive_proj_nfail`, and printed `RESISTIVE-PROJ` and `RESISTIVE-WARN-PROJ-WEAKLY-STIFF`. Nothing was fed back into the run, so its results do not change.
+  - Delete the parameter from files that set it; Cactus stops on a parameter that does not exist.
+  - Use `AsterX::Ediag` for an electric field that satisfies Ohm's law, and `AsterX::QJoule` for the heating. Both are written as before. The divergence of `Eflux_x`, `Eflux_y` and `Eflux_z` gives what `Ediag_fluxdiv` held.
+  - The code stays on branch `resistive/evolved`.
 
 ## 0.2.3 (tag `resistive/v0.2.3`), 2026-12-27
 

@@ -70,13 +70,6 @@ if (use_resistive)
     STORAGE: cons_imp_tmp
   }
 
-
-  if (resistive_output_projection)
-  {
-    STORAGE: Ediag_fluxdiv
-    STORAGE: vel_proj Evec_proj prims_proj resistive_proj_nfail
-  }
-
   SCHEDULE AsterX_CheckResistiveParams AT CCTK_PARAMCHECK
   {
     LANG: C
@@ -436,26 +429,6 @@ if (use_resistive)
     READS: resistive_imex_stage(everywhere)
     WRITES: Ediag(interior) QJoule(interior)
   } "Diagnostic E and Joule heating from the accumulated conduction current (b8); stage assertion (B16)"
-
-  if (resistive_output_projection)
-  {
-    SCHEDULE AsterX_Resistive_OutputProjection IN ODESolvers_Analysis AFTER AsterX_Resistive_Diagnostics
-    {
-      LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: HydroBaseX::rho(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
-      READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
-      READS: diagnostics(interior) Evec(interior) Jbar_cond(interior) cons_vector(interior) cons_vector_pv(interior) resistive_c2p_outcome(interior)
-      READS: resistive_imex_stage(everywhere)
-      WRITES: vel_proj(interior) Evec_proj(interior) prims_proj(interior)
-    } "Project the output state off the stiff ODE manifold"
-    SCHEDULE AsterX_Resistive_ProjectionReport IN ODESolvers_Analysis AFTER AsterX_Resistive_OutputProjection
-    {
-      LANG: C
-      OPTIONS: global
-      WRITES: resistive_proj_nfail(everywhere)
-    } "Reduce the projection fallback count; warn once if weakly stiff"
-  }
 }
 
 # Without subcycling, AsterX_RestrictFluxes hands the coarse RHS the fine
@@ -1550,38 +1523,15 @@ if (!use_resistive) {
 } else {
   # Only HOFV reads Ex/Ey/Ez ghosts.
   if (use_ho_fv) {
-    if (resistive_output_projection) {
-      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
-        LANG: C
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-        READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
-        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
-        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
-        WRITES: dEvec_rhs(interior) Ediag_fluxdiv(interior)
-        INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
-      } "Update the RHS of the hydro and electric field equations with the flux contributions"
-    } else {
-      SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
-        LANG: C
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-        READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
-        READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
-        WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
-        WRITES: dEvec_rhs(interior)
-        INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
-      } "Update the RHS of the hydro and electric field equations with the flux contributions"
-    }
-  } else if (resistive_output_projection) {
     SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {
       LANG: C
       READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
       READS: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-      READS: Ex(interior) Ey(interior) Ez(interior) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
+      READS: Ex(everywhere) Ey(everywhere) Ez(everywhere) G(everywhere) Fbeta(everywhere) Fx_stag(everywhere) Fy_stag(everywhere) Fz_stag(everywhere) Psi(everywhere)
       READS: rhs_vector(interior) dEvec(everywhere) dEvec_pv(everywhere) LOflag(everywhere) Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere) HydroBaseX::vel(everywhere)
       WRITES: rhs_vector(interior) Avec_x_rhs(interior) Avec_y_rhs(interior) Avec_z_rhs(interior) Psi_rhs(interior) IG_rhs(interior)
-      WRITES: dEvec_rhs(interior) Ediag_fluxdiv(interior)
+      WRITES: dEvec_rhs(interior)
+      INVALIDATES: Ex(everywhere) Ey(everywhere) Ez(everywhere)
     } "Update the RHS of the hydro and electric field equations with the flux contributions"
   } else {
     SCHEDULE AsterX_RHS IN AsterX_RHSGroup AFTER AsterX_SourceTerms {

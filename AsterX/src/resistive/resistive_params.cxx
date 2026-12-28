@@ -28,7 +28,6 @@
 #include "resistive_flux.hxx"
 #include "resistive_implicit.hxx"
 #include "resistive_ohm.hxx"
-#include "resistive_projection.hxx"
 #include "resistive_recon1d.hxx"
 #include "resistive_sources.hxx"
 #include "resistive_types.hxx"

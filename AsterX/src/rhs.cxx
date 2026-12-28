@@ -215,10 +215,8 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
   if (use_resistive) {
     // (a3): dEvec_rhs = -D_k F_E^k - alpha v^i Q
     // - calE^k d_k beta^i, with Q = D^c(dEvec) from dc_face_2nd faces and d_k beta^i
-    // from calc_fd_v2c<2>. The stiff term is implicit (c8). Ediag_fluxdiv = D_k F_E.
+    // from calc_fd_v2c<2>. The stiff term is implicit (c8).
     using namespace Resistive;
-    const bool diag = resistive_output_projection;
-    const vec<GF3D2<CCTK_REAL>, dim> gf_Efd{Ediag_fluxdivx, Ediag_fluxdivy, Ediag_fluxdivz};
     const vec<vec<GF3D2<const CCTK_REAL>, dim>, dim> gf_fE{
         {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
     // HOFV (e1, e11): the explicit sources at the point values of the
@@ -267,8 +265,6 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
           for (int i = 0; i < dim; ++i) {
             const CCTK_REAL divF = calcupdate_hydro(gf_fE(i), p);
             gf_dErhs(i)(p.I) = S(i) + divF;
-            if (diag)
-              gf_Efd(i)(p.I) = -divF;
           }
         });
   }
