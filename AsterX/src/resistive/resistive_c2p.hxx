@@ -15,7 +15,8 @@
 namespace AsterX {
 namespace Resistive {
 
-enum class c2p_fixedE_outcome : int { closed = 0, adjusted = 1, failed = 2 };
+// open: no outcome yet, the caller has excluded the search (state_fields::primitives)
+enum class c2p_fixedE_outcome : int { closed = 0, adjusted = 1, failed = 2, open = 3 };
 
 // (d2) admissibility of the fluid part, undensitized: D > 0 and U_f > sqrt(D^2 + S_f^2)
 // with S_f^2 = gamma^ij S_f,i S_f,j. The squared form is rejected.

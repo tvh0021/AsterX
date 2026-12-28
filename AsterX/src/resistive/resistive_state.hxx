@@ -92,7 +92,7 @@ struct state_fields {
   // resets its totals.
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
   primitives(const PointDesc &p, const cell_state &c, c2p_fixedE_outcome &out,
-             const prim_vars *const solved = nullptr) const {
+             const prim_vars *const solved = nullptr, const bool may_search = true) const {
     const metric3 &m = c.m;
     const auto &eos = *eos_3p;
     const atmosphere atmo = atmosphere_at(p);
@@ -111,6 +111,10 @@ struct state_fields {
       if (search.is_closed(eos, pv, c.cv, m, c.E))
         return pv;
     }
+    if (!may_search) {
+      out = c2p_fixedE_outcome::open;
+      return pv;
+    }
     pv = saved_state(p, c);
     cons_vars cv = c.cv;
     out = search.solve(eos, pv, cv, m, c.E);
@@ -119,12 +123,15 @@ struct state_fields {
 
   // The recovery of a cell: primitives(), written with everything that follows from them. A failed
   // cell is not in the flagged entry of RESISTIVE-COUNTERS, which counts implicit solves; the
-  // end-of-step repair reports it.
-  CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+  // end-of-step repair reports it. Without may_search a cell that needs the search is not
+  // written, and the result is false.
+  CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
   recover(const PointDesc &p, const cell_state &c, const prim_vars *const solved = nullptr,
-          const bool save = true) const {
+          const bool save = true, const bool may_search = true) const {
     c2p_fixedE_outcome out;
-    const prim_vars pv = primitives(p, c, out, solved);
+    const prim_vars pv = primitives(p, c, out, solved, may_search);
+    if (out == c2p_fixedE_outcome::open)
+      return false;
     if (!c.excised && out == c2p_fixedE_outcome::adjusted)
       atomics::Add(counters + cnt_adjusted, CCTK_INT(1));
     mask_cc(p.I) = c.mask;
@@ -132,6 +139,7 @@ struct state_fields {
     // con2prim.cxx: C2P_FAIL, C2P_PRIME
     c2p_flag(p.I) = out == c2p_fixedE_outcome::failed ? 8 : 1;
     store(p, c.m, pv, c.E, save && out != c2p_fixedE_outcome::failed);
+    return true;
   }
 
   // The stored primitives become the seed of the next recovery, except in a failed cell.

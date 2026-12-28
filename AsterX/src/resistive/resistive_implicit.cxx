@@ -61,8 +61,8 @@ void require_stage_kind(const char *const who, const int m, const bool explicit_
 } // namespace
 
 // What a call of the stage solve does with the attempts that it runs: write the cell if one
-// succeeds, only tell whether one does, or write the cell in any case.
-enum class todo { write_if_solved, tell, write };
+// succeeds and the solved state is closed, only tell whether one succeeds, or write in any case.
+enum class todo { write_if_closed, tell, write };
 
 // A cell that the first kernel of the solve leaves, and the attempt that solves it.
 struct open_cell {
@@ -199,12 +199,15 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const amrex::Gpu::AsyncArray<amrex::Box> source_array(sources.data(), sources.size());
   const amrex::Box *const source = source_array.data();
   const int nsource = int(sources.size());
-  // Runs the attempts first..last of a cell and returns whether one succeeds. Attempt 0 starts from
-  // the last recovered state, attempt 1 + n is attempt n of the full chain (imp_params) from the
-  // recovery of the stage base. The first that succeeds counts.
+  // Runs the attempts first..last of a cell. Attempt 0 starts from the last recovered state,
+  // attempt 1 + n is attempt n of the full chain (imp_params) from the recovery of the stage base.
+  // The first that succeeds counts. Returns -1 if `what` is done, else the first attempt that may
+  // solve the cell.
+  constexpr int done = -1;
+  constexpr int last = 14;
   const auto update =
-      [=] CCTK_DEVICE(const vect<int, dim> &I, const todo what, const int first, const int last,
-                      const int max_iter) CCTK_ATTRIBUTE_ALWAYS_INLINE -> bool {
+      [=] CCTK_DEVICE(const vect<int, dim> &I, const todo what, const int first, const int end,
+                      const int max_iter) CCTK_ATTRIBUTE_ALWAYS_INLINE -> int {
         const vect<int, dim> none{0, 0, 0};
         const PointDesc p =
             grid.point_desc({true, true, true}, I, 0, none, none, none, lo, hi, lo, hi);
@@ -212,13 +215,14 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         if (!interior && !solve_ghosts) {
           for (int d = 0; d < 3; ++d)
             gf_dp(d)(p.I) = 0;
-          return true;
+          return done;
         }
         cell_state c = st.load(p);
         const metric3 &m = c.m;
         const CCTK_REAL s = m.sqrtg;
         const CCTK_REAL K = h * m.alp * sigma;
         const vec<CCTK_REAL, 3> Es = c.E;
+        const bool solves = !c.excised && !(ho && sigma == 0);
         stage_result res;
         res.status = stage_status::failed;
         res.E = Es;
@@ -226,36 +230,44 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           res.pv = bh_interior_state(*eos, m, Es, c.B, c.cv.mom, st.rho_BH, st.eps_BH, st.vwlim_BH,
                                      st.Ye_atmo);
           res.E = efield_fixed_velocity(m, res.pv.vel, res.pv.w_lor, c.B, Es, K * res.pv.w_lor);
-        } else if (!(ho && sigma == 0)) {
+        } else if (solves) {
           const stage_base base{c.cv.dens, c.cv.tau, c.cv.mom, c.cv.dBvec, c.Econs};
           imp_params part{ip.tol, max_iter, true, explicit_stage0, 0, 0};
-          part.ideal = what != todo::write_if_solved;
+          part.ideal = what != todo::write_if_closed;
           if (first == 0)
             res = implicit_stage_solve(m, base, K, part, st.saved_state(p, c), *eos);
-          if (res.status == stage_status::failed && last > 0) {
+          if (res.status == stage_status::failed && end > 0) {
             part.first = first > 0 ? first - 1 : 0;
-            part.last = last - 1;
+            part.last = end - 1;
             c2p_fixedE_outcome out;
             res = implicit_stage_solve(m, base, K, part, st.primitives(p, c, out), *eos);
           }
-          const bool ok = res.status != stage_status::failed;
-          if (what == todo::tell || (what == todo::write_if_solved && !ok))
-            return ok;
-          if (interior && res.iters >= ip.max_iter)
-            atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
-          if (interior && res.status == stage_status::failed) {
-            resistive_step_flagged(p.I) += flag_bit;
-            atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
-          }
         }
         const bool solved = res.status != stage_status::failed;
+        if (solves && (what == todo::tell || (what == todo::write_if_closed && !solved)))
+          return solved ? done : last;
         const bool moved = solved || c.excised || (explicit_stage0 && sigma != 0);
         const vec<CCTK_REAL, 3> dE = moved ? c.Econs + s * (res.E - Es) : c.Econs;
         const vec<CCTK_REAL, 3> dp = dE - c.Econs;
         for (int d = 0; d < 3; ++d)
           gf_dp(d)(p.I) = dp(d);
         if (!interior)
-          return true;
+          return done;
+        // saved_prims keeps the state before the solve where a failed recovery can read it:
+        // in this cell, and in the ghosts of a finer level that are interpolated from it.
+        const bool may_search = what == todo::write;
+        if (((moved && !solved) || is_covered(source, nsource, p.I)) &&
+            !st.recover(p, c, nullptr, true, may_search))
+          return 0;
+        c.E = dE / s;
+        if (!st.recover(p, c, solved ? &res.pv : nullptr, false, may_search))
+          return 0;
+        if (solves && res.iters >= ip.max_iter)
+          atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
+        if (solves && !solved) {
+          resistive_step_flagged(p.I) += flag_bit;
+          atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
+        }
         vec<CCTK_REAL, 3> J{0, 0, 0};
         vec<CCTK_REAL, 3> dr{0, 0, 0};
         if (moved) {
@@ -281,20 +293,14 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
             gf_E(d)(p.I) += dr(d);
           gf_Jbar(d)(p.I) += bw * J(d);
         }
-        // saved_prims keeps the state before the solve where a failed recovery can read it:
-        // in this cell, and in the ghosts of a finer level that are interpolated from it.
-        if ((moved && !solved) || is_covered(source, nsource, p.I))
-          st.recover(p, c);
-        c.E = dE / s;
-        st.recover(p, c, solved ? &res.pv : nullptr, false);
-        return true;
+        return done;
       };
 
-  // One cell in thousands needs up to 15 attempts of max_iter iterations, and a GPU kernel lasts as
-  // long as its slowest cell. The first kernel therefore stops early and lists the cells it leaves;
-  // the second runs all their attempts side by side; the third writes them, starting at the
-  // attempt that succeeds. Every attempt starts afresh, so the result is that of the plain chain.
-  constexpr int last = 14;
+  // A GPU kernel lasts as long as its slowest cell, and one cell in thousands needs 15 attempts of
+  // max_iter iterations. The first kernel therefore lists the cells that take more than a few
+  // iterations or a search in the recovery; the second runs the attempts of the former side by
+  // side; the third writes both, starting at the attempt that succeeds. Every attempt starts
+  // afresh, so the result is that of the plain chain.
   const int few = std::min(6, ip.max_iter);
   amrex::Gpu::AsyncVector<open_cell> list(prod(grid.tmax - grid.tmin));
   amrex::Gpu::Buffer<int> count({0});
@@ -302,14 +308,15 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   int *const nopen = count.data();
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (!update(p.I, todo::write_if_solved, 0, 0, few))
-          open[atomics::Add(nopen, 1)] = {p.I, last};
+        const int a = update(p.I, todo::write_if_closed, 0, 0, few);
+        if (a != done)
+          open[atomics::Add(nopen, 1)] = {p.I, a};
       });
   const int n = *count.copyToHost();
   amrex::ParallelFor(n * last, [=] CCTK_DEVICE(const int i) CCTK_ATTRIBUTE_ALWAYS_INLINE {
     open_cell &cell = open[i / last];
     const int a = i % last;
-    if (a < cell.attempt && update(cell.I, todo::tell, a, a, ip.max_iter))
+    if (a < cell.attempt && update(cell.I, todo::tell, a, a, ip.max_iter) == done)
       atomics::Min(&cell.attempt, a);
   });
   amrex::ParallelFor(n, [=] CCTK_DEVICE(const int i) CCTK_ATTRIBUTE_ALWAYS_INLINE {
