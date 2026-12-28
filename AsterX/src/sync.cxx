@@ -392,14 +392,19 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   // the EMF routine computed in coarse-fine ghosts by a first-order fill from
   // the coarse level, which the line-average conversion in AsterX_RHS reads.
   // Keep the local values, as under subcycling: each level computes its own
-  // edge field from its own fourth-order ghosts.
-  if (use_subcycling || uncovered || keep_local_edge_E()) {
-    SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  // edge field from its own fourth-order ghosts. All boxes compute the same
+  // values, so only the outer boundary conditions are left to apply.
+  const bool local = keep_local_edge_E();
+  if (use_subcycling || uncovered || local) {
+    if (!local)
+      SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
     assert(active_levels);
     for (const int gi : groups) {
       active_levels->loop_serially([&](auto &restrict leveldata) {
         auto &restrict groupdata = *leveldata.groupdata.at(gi);
         assert(!groupdata.mfab.empty());
+        if (local)
+          groupdata.apply_boundary_conditions(*groupdata.mfab.at(0));
         for (int vi = 0; vi < groupdata.numvars; ++vi) {
           groupdata.valid.at(0).at(vi).set_ghosts(true, []() {
             return "AsterX_SyncE: Mark ghost zones as valid";
@@ -411,6 +416,7 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
         }
       });
     }
+    synchronize();
   } else {
     // The local EMF writes all locations. Force the full driver sync even in presync-only mode.
     if (use_resistive)
