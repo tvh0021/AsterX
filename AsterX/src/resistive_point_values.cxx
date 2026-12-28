@@ -334,9 +334,8 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
         copy(leveldata, interpolated ? to[s] : from[s], values[s], n * ext[s]->ncomp, {},
              false);
     }
-    // An exchange of three layers needs both iterates, one of two layers only the newest.
-    const bool wide = ext[0]->cuboid && edge != Edge::keep_outermost;
-    const int halo = wide ? (faces ? 3 : 2) : 1;
+    // An exchange of three layers serves three passes and needs both iterates.
+    const int halo = ext[0]->cuboid && edge != Edge::keep_outermost ? 3 : 1;
     const auto exchange = [&](const int first, const int niterates, const int nlayers) {
       for (MultiFab &x : values)
         x.FillBoundary_nowait(first * x.nComp() / 3, niterates * x.nComp() / 3, IntVect(nlayers),
