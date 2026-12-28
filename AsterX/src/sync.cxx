@@ -416,7 +416,8 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
         }
       });
     }
-    synchronize();
+    if (local)
+      synchronize();
   } else {
     // The local EMF writes all locations. Force the full driver sync even in presync-only mode.
     if (use_resistive)
