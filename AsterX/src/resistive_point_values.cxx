@@ -330,19 +330,9 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
 
 extern "C" void AsterX_Resistive_CellPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
-  static const std::vector<int> charge_pv = group_indices({"AsterX::Qcons_pv", "AsterX::psi_E_pv"});
-  std::vector<int> averages = group_indices({"AsterX::cons_vector", "AsterX::dEvec"});
-  std::vector<int> points = group_indices({"AsterX::cons_vector_pv", "AsterX::dEvec_pv"});
-  if (CCTK_EQUALS(resistive_charge_mode, "evolved")) {
-    averages.push_back(CCTK_GroupIndex("AsterX::Qcons"));
-    averages.push_back(CCTK_GroupIndex("AsterX::psi_E"));
-    points.insert(points.end(), charge_pv.begin(), charge_pv.end());
-  } else {
-    CarpetX::active_levels->loop_serially([&](LevelData &leveldata) {
-      for (const int gi : charge_pv)
-        leveldata.groupdata.at(gi)->mfab.at(0)->setVal(0);
-    });
-  }
+  static const std::vector<int> averages = group_indices({"AsterX::cons_vector", "AsterX::dEvec"});
+  static const std::vector<int> points =
+      group_indices({"AsterX::cons_vector_pv", "AsterX::dEvec_pv"});
   // Under subcycling the point values of the coarser level belong to another time.
   convert(averages, points, -1, n_conspv_iters,
           use_subcycling ? Edge::keep_outermost : Edge::from_coarse);

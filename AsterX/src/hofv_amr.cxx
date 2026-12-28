@@ -28,12 +28,8 @@ extern "C" int AsterX_SetHOFVProlongation() {
 
   // Cell averages: conservative interpolation of degree 4 (ghost error h^5),
   // without a limiter. Precedent: the unlimited conservative fill of
-  // McCorquodale & Colella 2011, sec. 3 (degree 3 there). Qcons, psi_E, the
-  // stage-0 stiff RHS of E and the stage current are used in the
-  // evolved-charge mode only.
-  for (const char *const group :
-       {"AsterX::cons_vector", "AsterX::dEvec", "AsterX::Qcons",
-        "AsterX::psi_E", "AsterX::dEvec_rhs", "AsterX::Jvec_cc"})
+  // McCorquodale & Colella 2011, sec. 3 (degree 3 there).
+  for (const char *const group : {"AsterX::cons_vector", "AsterX::dEvec"})
     set_tag(group, "prolongation_type", "ddf");
 
   // Point values: Lagrange interpolation of order 5, since a conservative
@@ -49,9 +45,8 @@ extern "C" int AsterX_SetHOFVProlongation() {
   // Evec is synced only at the start, where AsterX_Prim2Con_Initial makes the
   // point values of momentum and tau from it.
   for (const char *const group :
-       {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::Qcons_pv",
-        "AsterX::psi_E_pv", "AsterX::dEvec_imp_tmp", "AsterX::dB",
-        "AsterX::Evec"}) {
+       {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::dEvec_imp_tmp",
+        "AsterX::dB", "AsterX::Evec"}) {
     set_tag(group, "prolongation_type", "interpolate");
     set_tag(group, "restrict", "no");
   }

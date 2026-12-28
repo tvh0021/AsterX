@@ -64,7 +64,7 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_InitPointValues;
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = Qcons_pv(p.I) = psiE_pv(p.I) = 0;
+        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = 0;
       });
   grid.loop_all_device<0, 1, 1>(grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p)
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_x(p.I) = 0; });
