@@ -14,8 +14,7 @@ struct em_split {
   smat<CCTK_REAL, 3> M_lo;
 };
 
-// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha (a10), written by
-// AsterX_Resistive_TmunuSource to Tmunu_src_pv / Tt_i_pv for AsterX_SourceTerms.
+// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha (a10).
 struct tmunu_up_mixed {
   smat<CCTK_REAL, 4> T_up;
   vec<CCTK_REAL, 3> Tt_lo;

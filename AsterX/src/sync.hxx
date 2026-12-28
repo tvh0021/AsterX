@@ -37,8 +37,8 @@ void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 // second order, so without this the result depends on the box layout.
 void SyncRefinementGhosts(const std::vector<int> &groups);
 
-// True if AsterX_RestrictFluxes leaves face averages in flux_* and Eflux_*,
-// so that the right-hand side takes plain differences.
+// True if AsterX_RestrictFluxes leaves face averages in flux_* and Eflux_*, so that
+// the right-hand side takes plain differences.
 bool fluxes_are_face_averages();
 
 // True if the edge electric field that AsterX computes in coarse-fine ghosts is

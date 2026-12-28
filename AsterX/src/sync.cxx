@@ -11,6 +11,7 @@
 #include "sync.hxx"
 
 #include <cassert>
+#include <string>
 #include <vector>
 
 namespace AsterX {
@@ -283,11 +284,18 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::flux_x"), CCTK_GroupIndex("AsterX::flux_y"),
       CCTK_GroupIndex("AsterX::flux_z")};
 
-  // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B
-  // fluxes after them are read by flux-CT only and are left as they are.
-  if (fluxes_are_face_averages())
+  std::vector<int> groups = restrict_groups;
+  if (use_resistive) {
+    for (const char *const g : {"Eflux_x", "Eflux_y", "Eflux_z"})
+      groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
+  }
+  if (fluxes_are_face_averages()) {
+    // The first seven components (D, S_i, tau, DYe, DEnt) enter the right-hand side. The B
+    // fluxes after them are read by flux-CT only and are left as they are.
     FluxesToFaceAverages(restrict_groups, 7);
-  RestrictFromAlignedChildren(cctkGH, restrict_groups);
+    FluxesToFaceAverages({groups.begin() + 3, groups.end()}, -1);
+  }
+  RestrictFromAlignedChildren(cctkGH, groups);
   // The restriction only rewrites the coarse valid regions. At
   // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
   // laplace_perp), the flux-difference stencil in AsterX_RHS reads one face
@@ -296,17 +304,7 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   // interprocess boundary sees a restricted flux on one side and the stale
   // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
   if (use_ho_fv || hydro_correction_order > 2)
-    FillGhostsFromNeighbours(cctkGH, restrict_groups);
-  if (use_resistive) { // AsterX_Resistive_RestrictFluxes
-    static const std::vector<int> resistive_groups = {
-        CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
-        CCTK_GroupIndex("AsterX::Eflux_z")};
-    if (fluxes_are_face_averages())
-      FluxesToFaceAverages(resistive_groups, -1);
-    RestrictFromAlignedChildren(cctkGH, resistive_groups);
-    if (use_ho_fv || hydro_correction_order > 2)
-      FillGhostsFromNeighbours(cctkGH, resistive_groups);
-  }
+    FillGhostsFromNeighbours(cctkGH, groups);
 }
 
 extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {

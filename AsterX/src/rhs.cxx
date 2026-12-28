@@ -4,14 +4,8 @@
 #include <cctk_Parameters.h>
 #include <loop_device.hxx>
 
-#include "hofv_options.hxx"
 #include "aster_utils.hxx"
 #include "gauge_register.hxx"
-#include "resistive/resistive_charge.hxx"
-#include "resistive/resistive_fd.hxx"
-#include "resistive/resistive_grid.hxx"
-#include "resistive/resistive_sources.hxx"
-#include "sync.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -159,28 +153,27 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, dim> gf_ftau{fxtau, fytau, fztau};
   const vec<GF3D2<const CCTK_REAL>, dim> gf_fDYe{fxDYe, fyDYe, fzDYe};
 
-  // With refinement AsterX_RestrictFluxes has already made face averages of the
-  // fluxes: take plain differences.
-  const bool averaged = fluxes_are_face_averages();
   const auto calcupdate_hydro =
       [=] CCTK_DEVICE(const vec<GF3D2<const CCTK_REAL>, dim> &gf_fluxes,
                       const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (use_ho_fv && !averaged) {
+        if (use_ho_fv) {
           vec<CCTK_REAL, 3> dfluxes{calc_FV_flux<0>(gf_fluxes(0), p, LOflag),
                                     calc_FV_flux<1>(gf_fluxes(1), p, LOflag),
                                     calc_FV_flux<2>(gf_fluxes(2), p, LOflag)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
         else {
-          const int order = averaged ? 2 : int(hydro_correction_order);
-          vec<CCTK_REAL, 3> dfluxes{
-              calc_fd_forward_midpoint<0>(gf_fluxes(0), p, order),
-              calc_fd_forward_midpoint<1>(gf_fluxes(1), p, order),
-              calc_fd_forward_midpoint<2>(gf_fluxes(2), p, order)};
+          vec<CCTK_REAL, 3> dfluxes{calc_fd_forward_midpoint<0>(
+                                        gf_fluxes(0), p, hydro_correction_order),
+                                    calc_fd_forward_midpoint<1>(
+                                        gf_fluxes(1), p, hydro_correction_order),
+                                    calc_fd_forward_midpoint<2>(
+                                        gf_fluxes(2), p, hydro_correction_order)};
           return -(dfluxes(0) + dfluxes(1) + dfluxes(2));
         }
       };
 
+  if (!use_resistive) // else in AsterX_Resistive_SourceTerms
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -212,63 +205,6 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
 #endif
       });
 
-  if (use_resistive) {
-    // (a3): dEvec_rhs = -D_k F_E^k - alpha v^i Q
-    // - calE^k d_k beta^i, with Q = D^c(dEvec) from dc_face_2nd faces and d_k beta^i
-    // from calc_fd_v2c<2>. The stiff term is implicit (c8).
-    using namespace Resistive;
-    const vec<vec<GF3D2<const CCTK_REAL>, dim>, dim> gf_fE{
-        {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}};
-    // HOFV (e1, e11): the explicit sources at the point values of the
-    // cell and its six neighbours (Q from the masked faces of dEvec_pv; calc_fd4_v2c_3d), then A_d.
-    const bool ho = use_ho_fv, fb = shock_pv_fallback;
-    const int mio = metric_order(); // gpu4 E2 (S3, S4)
-    using GFc = GF3D2<const CCTK_REAL>;
-    const vec<GFc, dim> gf_dE = ho ? vec<GFc, dim>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
-                                      : vec<GFc, dim>{cgf(dEx), cgf(dEy), cgf(dEz)};
-    const vec<GFc, dim> gf_L{Qface_low_x, Qface_low_y, Qface_low_z};
-    const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
-    const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-    const vec<GF3D2<CCTK_REAL>, dim> gf_dErhs{dExrhs, dEyrhs, dEzrhs};
-    grid.loop_int_device<1, 1, 1>(
-        grid.nghostzones,
-        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          // S_E at the cell J.
-          const auto point_src = [&](const vect<int, dim> &J) {
-            PointDesc q = p;
-            q.I = J;
-            const metric3 mq = cell_metric(alp, gf_beta, gf_g, q, mio);
-            const vec<CCTK_REAL, 3> E([&](int i) ARITH_INLINE { return gf_dE(i)(J); });
-            CCTK_REAL Q = 0;
-            for (int k = 0; k < dim; ++k) {
-              const auto X = [&](int r) { return gf_dE(k)(J + r * p.DI[k]); };
-              Q += (ho ? dc_face_masked(X(-1), X(0), X(1), X(2), gf_L(k)(J + p.DI[k]) != 0) -
-                             dc_face_masked(X(-2), X(-1), X(0), X(1), gf_L(k)(J) != 0)
-                       : dc_face_2nd(X(0), X(1)) - dc_face_2nd(X(-1), X(0))) /
-                   p.DX[k];
-            }
-            const auto fd = [&](const GFc &gf, int k) {
-              return ho ? calc_fd4_v2c_3d(gf, q, k) : calc_fd_v2c<2>(gf, q, k);
-            };
-            const vec<vec<CCTK_REAL, 3>, 3> dbeta([&](int k) ARITH_INLINE {
-              return vec<CCTK_REAL, 3>([&](int i) ARITH_INLINE { return fd(gf_beta(i), k); });
-            });
-            return explicit_source_E(mq, {velx(J), vely(J), velz(J)}, E, Q, dbeta);
-          };
-          vec<CCTK_REAL, 3> S = point_src(p.I);
-          if (ho && (LOflag(p.I) == 0 || !fb)) {
-            vec<CCTK_REAL, 3> lap{0, 0, 0};
-            for (int n = 0; n < 6; ++n)
-              lap += point_src(p.I + (n % 2 ? 1 : -1) * p.DI[n / 2]) - S;
-            S += lap / CCTK_REAL(24); // (e1)
-          }
-          for (int i = 0; i < dim; ++i) {
-            const CCTK_REAL divF = calcupdate_hydro(gf_fE(i), p);
-            gf_dErhs(i)(p.I) = S(i) + divF;
-          }
-        });
-  }
-
   CalcRHSofAvec<0>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
   CalcRHSofAvec<1>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
   CalcRHSofAvec<2>(CCTK_PASS_CTOC, gauge, mag_correction_order, use_ho_fv);
@@ -278,17 +214,6 @@ extern "C" void AsterX_RHS(CCTK_ARGUMENTS) {
 
 extern "C" void AsterX_FreezeEvolutionRHS(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_FreezeEvolutionRHS;
-  DECLARE_CCTK_PARAMETERS;
-
-  if (use_resistive) {
-    grid.loop_int_device<1, 1, 1>(
-        grid.nghostzones,
-        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          dExrhs(p.I) = 0.0;
-          dEyrhs(p.I) = 0.0;
-          dEzrhs(p.I) = 0.0;
-        });
-  }
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,

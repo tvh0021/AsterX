@@ -80,7 +80,7 @@ glm_geom_source_E(CCTK_REAL psi_E, const vec<vec<CCTK_REAL, 3>, 3> &Mtilde_m,
 
 // Linear HLL split of F_E^{dir, i} = F_{E,Max}^{dir, i} + alpha_f gamma_f^{dir, i} Psi_E.
 // The Maxwell part keeps the conserved-state jump; the GLM part has none. Both use the
-// speeds and the one-sided branch of hll_component (a11).
+// speeds and the one-sided fans of hll_solver (a11).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline e_flux_split
 hll_flux_E_split(int dir, const metric3 &m_face,
                  const vec<CCTK_REAL, 3> &F_max_L,
@@ -94,8 +94,9 @@ hll_flux_E_split(int dir, const metric3 &m_face,
       m_face.alp * vec<CCTK_REAL, 3>{m_face.gup(dir, 0), m_face.gup(dir, 1),
                                      m_face.gup(dir, 2)};
   const vec<CCTK_REAL, 3> zero = vec<CCTK_REAL, 3>::pure(0);
-  return e_flux_split{hll_component(F_max_L, F_max_R, Econs_L, Econs_R, ap, am),
-                      hll_component(PsiE_L * gk, PsiE_R * gk, zero, zero, ap, am)};
+  const hll_solver hll(ap, am);
+  return e_flux_split{hll(F_max_L, F_max_R, Econs_L, Econs_R),
+                      hll(PsiE_L * gk, PsiE_R * gk, zero, zero)};
 }
 
 } // namespace Resistive
