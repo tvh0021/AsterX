@@ -205,14 +205,8 @@ void take_owner_values(const std::vector<int> &groups, const bool all) {
   if (!all)
     return;
   CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
-    const amrex::Periodicity period = geometry(leveldata).periodicity();
-    for (const int gi : groups) {
-      MultiFab &mfab = field(leveldata, gi);
-      // The copies above reach one period only, less than all ghosts of a thin domain.
-      if (period.shiftIntVect(mfab.nGrowVect()) != period.shiftIntVect())
-        mfab.FillBoundary(period);
-      leveldata.groupdata.at(gi)->apply_boundary_conditions(mfab);
-    }
+    for (const int gi : groups)
+      leveldata.groupdata.at(gi)->apply_boundary_conditions(field(leveldata, gi));
   });
   CarpetX::synchronize();
 }
