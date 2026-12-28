@@ -80,6 +80,35 @@ inline std::vector<amrex::Box> refinement_ghost_boxes(const Loop::GridDescBase &
   return boxes;
 }
 
+// The cells of this tile from which prolongation of the given radius fills the ghosts of the next
+// finer level, as boxes of local cell indices (some more where that level meets a periodic face).
+inline std::vector<amrex::Box> prolongation_source_boxes(const Loop::GridDescBase &grid,
+                                                         const int radius) {
+  std::vector<amrex::Box> boxes;
+  const auto &patch = CarpetX::ghext->patchdata.at(grid.patch);
+  if (grid.level + 1 >= int(patch.leveldata.size()))
+    return boxes;
+  const amrex::IntVect off = local_origin(grid);
+  vect<int, dim> imin, imax;
+  grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
+  const amrex::Box tile = global_box(off, imin, imax);
+  const vect<int, dim> &ng = grid.nghostzones;
+  const amrex::IntVect ghosts((ng[0] + 1) / 2, (ng[1] + 1) / 2, (ng[2] + 1) / 2);
+  const amrex::BoxArray fine =
+      amrex::coarsen(patch.leveldata.at(grid.level + 1).fab->boxArray(), amrex::IntVect(2, 2, 2));
+  for (const amrex::IntVect &shift :
+       patch.amrcore->Geom(grid.level).periodicity().shiftIntVect()) {
+    const amrex::Box here = amrex::shift(tile, shift);
+    for (const auto &isect : fine.intersections(amrex::grow(here, ghosts + radius)))
+      for (const amrex::Box &rest : fine.complementIn(amrex::grow(fine[isect.first], ghosts))) {
+        const amrex::Box source = amrex::grow(rest, radius) & here;
+        if (source.ok())
+          boxes.push_back(amrex::shift(source, -shift - off));
+      }
+  }
+  return boxes;
+}
+
 // Whether local cell I lies in one of n boxes. For kernels: box points to device memory.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 is_covered(const amrex::Box *const box, const int n, const Arith::vect<int, Loop::dim> &I) {

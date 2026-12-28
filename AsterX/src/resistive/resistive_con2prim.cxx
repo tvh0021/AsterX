@@ -58,6 +58,8 @@ extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
 // and all interior cells, since the point values of E come from the averages again. All other
 // ghosts get the primitives of their owner, or of the boundary condition, from
 // AsterX_Resistive_ApplyOuterBC.
+// A ghost whose recovery fails keeps the exchanged saved_prims, those of the state before the
+// solve. The other cells save the solved state only here, after that exchange.
 extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimSolved;
   DECLARE_CCTK_PARAMETERS;
@@ -70,8 +72,6 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
     const std::vector<amrex::Box> covered = covered_boxes(grid);
     boxes.insert(boxes.end(), covered.begin(), covered.end());
   }
-  if (boxes.empty())
-    return;
   const amrex::Gpu::AsyncArray<amrex::Box> array(boxes.data(), boxes.size());
   const amrex::Box *const box = array.data();
   const int n = int(boxes.size());
@@ -80,6 +80,8 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         if (is_covered(box, n, p.I))
           st.recover(p, st.load(p));
+        else
+          st.save(p);
       });
 }
 

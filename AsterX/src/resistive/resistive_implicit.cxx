@@ -18,6 +18,7 @@
 
 #include "../hofv_ghost_sync.hxx"
 #include "../hofv_options.hxx"
+#include "covered_cells.hxx"
 #include "resistive_implicit.hxx"
 #include "resistive_state.hxx"
 
@@ -35,6 +36,13 @@ CCTK_REAL b_imp_weight(const int m) {
   if (m < 0 || m >= ns)
     CCTK_VERROR("resistive_imex_stage = %d outside the %d stages of the ODESolvers method", m, ns);
   return ODESolvers_IMEXImplicitWeight(m);
+}
+
+// The cells on each side that the prolongation of saved_prims reads.
+int saved_prims_radius() {
+  int type;
+  static const void *const order = CCTK_ParameterGet("prolongation_order", "CarpetX", &type);
+  return *static_cast<const CCTK_INT *>(order) / 2 + 1;
 }
 
 // The driver calls ODESolvers_ImplicitRHS for a stage with a_imp[m][m] = 0 and
@@ -195,6 +203,10 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   vect<int, dim> lo, hi;
   grid.box_int<1, 1, 1>(grid.nghostzones, lo, hi);
   const state_fields st = read_state(CCTK_PASS_CTOC);
+  const std::vector<amrex::Box> sources = prolongation_source_boxes(grid, saved_prims_radius());
+  const amrex::Gpu::AsyncArray<amrex::Box> source_array(sources.data(), sources.size());
+  const amrex::Box *const source = source_array.data();
+  const int nsource = int(sources.size());
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool interior = all(p.I >= lo && p.I < hi);
@@ -264,8 +276,12 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
             gf_E(d)(p.I) += dr(d);
           gf_Jbar(d)(p.I) += bw * J(d);
         }
+        // saved_prims keeps the state before the solve where a failed recovery can read it:
+        // in this cell, and in the ghosts of a finer level that are interpolated from it.
+        if ((moved && !solved) || is_covered(source, nsource, p.I))
+          st.recover(p, c);
         c.E = dE / s;
-        st.recover(p, c, solved ? &res.pv : nullptr);
+        st.recover(p, c, solved ? &res.pv : nullptr, false);
       });
 }
 

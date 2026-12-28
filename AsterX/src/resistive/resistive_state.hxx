@@ -134,6 +134,16 @@ struct state_fields {
     store(p, c.m, pv, c.E, save && out != c2p_fixedE_outcome::failed);
   }
 
+  // The stored primitives become the seed of the next recovery, except in a failed cell.
+  CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void save(const PointDesc &p) const {
+    if (outcome(p.I) == CCTK_REAL(int(c2p_fixedE_outcome::failed)))
+      return;
+    for (int d = 0; d < 3; ++d) {
+      saved(d)(p.I) = th(d)(p.I);
+      saved(3 + d)(p.I) = vel(d)(p.I);
+    }
+  }
+
   // Seed as in the ideal recovery: saved velocity, capped at vw_lim if v >= 1.
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
   saved_state(const PointDesc &p, const cell_state &c) const {
