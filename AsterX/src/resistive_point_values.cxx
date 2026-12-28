@@ -52,15 +52,14 @@ std::vector<int> group_indices(const std::vector<const char *> &names) {
   return groups;
 }
 
-struct Outside {
-  MultiFab buffer;        // for the parts of some boxes that lie outside a level
+struct Parts {
+  MultiFab buffer;        // for parts of the arrays of a level
   std::vector<int> owner; // for each part, the index of its box
-  void define(const MultiFab &mfab, const amrex::BoxArray &boxes, const int ncomp,
-              const amrex::Periodicity &period) {
-    amrex::BoxList list(boxes.ixType());
+  void define(const std::vector<amrex::BoxList> &parts, const MultiFab &mfab, const int ncomp) {
+    amrex::BoxList list(mfab.ixType());
     amrex::Vector<int> processes;
-    for (int n = 0; n < boxes.size(); ++n)
-      for (const amrex::Box &box : mfab.boxArray().complementIn(boxes[n], period)) {
+    for (int n = 0; n < int(parts.size()); ++n)
+      for (const amrex::Box &box : parts[n]) {
         list.push_back(box);
         processes.push_back(mfab.DistributionMap()[n]);
         owner.push_back(n);
@@ -77,19 +76,20 @@ struct ExtendedBoxes {
   std::vector<amrex::iMultiFab> grown; // by 0, 1, ... layers into other boxes, without data
   // On the extended boxes: 1 in ghosts that no box holds. It also keeps AMReX's caches alive.
   amrex::iMultiFab beyond;
-  Outside ghosts; // for all ghosts outside the level
-  Outside owned;  // for those in the extended box of the same array
+  Parts ghosts; // the ghosts outside the level, or all
+  Parts owned;  // what they are copied from: such ghosts in an extended box, cells near its faces
   bool extended() const { return beyond.boxArray() != level; }
 };
 
 // The boxes of a level, extended by `edge` layers where the level ends inside the domain, and by
-// all ghosts beyond outer faces: every one, or those without a boundary condition
+// all ghosts beyond outer faces: every one, or those without a boundary condition. Not extended if
+// edge < 0. With `all`, every outer face counts, and the parts are those of a whole exchange.
 ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int> &groups,
-                              const int edge, const bool every_face) {
+                              const int edge, const bool all) {
   // Never destroyed: a static MultiFab would outlive the arenas of AMReX.
   using Key = std::tuple<int, std::vector<int>, int, bool>;
   static auto *const cache = new std::map<Key, ExtendedBoxes>;
-  ExtendedBoxes &ext = (*cache)[{leveldata.level, groups, edge, every_face}];
+  ExtendedBoxes &ext = (*cache)[{leveldata.level, groups, edge, all}];
   const MultiFab &mfab = field(leveldata, groups[0]);
   if (ext.level == mfab.boxArray() && ext.beyond.DistributionMap() == mfab.DistributionMap())
     return ext;
@@ -108,12 +108,12 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
   amrex::BoxList boxes(mfab.ixType());
   for (int n = 0; n < cells.size(); ++n) {
     amrex::Box box = ext.level[n];
-    for (amrex::OrientationIter it; it; ++it) {
+    for (amrex::OrientationIter it; it && edge >= 0; ++it) {
       const amrex::Orientation face = it();
       const int side = face.isHigh();
       const int d = face.coordDir();
       if (!geom.isPeriodic(d) && cells[n][face] == geom.Domain()[face]) {
-        bool open = every_face;
+        bool open = all;
         for (const int gi : groups)
           open |= symmetries[side][d] == CarpetX::symmetry_t::none &&
                   leveldata.groupdata.at(gi)->boundaries[side][d] == CarpetX::boundary_t::none;
@@ -127,24 +127,32 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
   ext.beyond.define(extended, mfab.DistributionMap(), 1, nghosts);
   ext.beyond.BuildMask(geom.Domain(), geom.periodicity(), 0, 1, 1, 0);
   const IntVect in_plane = IntVect(1) - mfab.ixType().ixType();
-  const amrex::Box all = amrex::grow(extended.minimalBox(),
-                                     amrex::min(nghosts, geom.periodicity().intVect()));
+  const amrex::Box reach = amrex::grow(extended.minimalBox(),
+                                       amrex::min(nghosts, geom.periodicity().intVect()));
   for (int layers = 0; layers < (ext.cuboid ? nghosts.min() : 1); ++layers) {
     amrex::BoxList grown(mfab.ixType());
     for (int n = 0; n < extended.size(); ++n)
-      grown.push_back(amrex::grow(extended[n], layers * in_plane) & all);
+      grown.push_back(amrex::grow(extended[n], layers * in_plane) & reach);
     ext.grown.emplace_back(amrex::BoxArray(std::move(grown)), mfab.DistributionMap(), 1, 0,
                            amrex::MFInfo().SetAlloc(false));
   }
-  if (ext.extended()) {
-    const amrex::BoxArray arrays = amrex::BoxArray(ext.level).grow(nghosts);
-    ext.ghosts.define(mfab, arrays, ext.ncomp, geom.periodicity());
-    ext.owned.define(mfab, extended, ext.ncomp, geom.periodicity());
+  if (all || ext.extended()) {
+    std::vector<amrex::BoxList> ghosts, owned;
+    for (int n = 0; n < extended.size(); ++n) {
+      const amrex::Box box = ext.level[n], array = amrex::grow(box, nghosts);
+      ghosts.push_back(all ? amrex::boxDiff(array, box)
+                           : ext.level.complementIn(array, geom.periodicity()));
+      owned.push_back(ext.level.complementIn(extended[n], geom.periodicity()));
+      if (all)
+        owned.back().join(amrex::boxDiff(box, amrex::grow(box, -nghosts)));
+    }
+    ext.ghosts.define(ghosts, mfab, ext.ncomp);
+    ext.owned.define(owned, mfab, ext.ncomp);
   }
   return ext;
 }
 
-// Copy all components to `buffer`, or back. `owner` is that of Outside, or empty for equal boxes.
+// Copy all components to `buffer`, or back. `owner` is that of Parts, or empty for equal boxes.
 void copy(const LevelData &leveldata, const std::vector<int> &groups, MultiFab &buffer,
           const int first, const std::vector<int> &owner, const bool back) {
   // In one stream the kernels need no synchronization among themselves.
@@ -169,17 +177,37 @@ void copy(const LevelData &leveldata, const std::vector<int> &groups, MultiFab &
   }
 }
 
-// Give every ghost outside the level that lies in an extended box the value of that box. The
-// ghosts inside the level must have been exchanged.
-void take_owner_values(const LevelData &leveldata, const std::vector<int> &groups, const int edge,
-                       const bool every_face) {
-  ExtendedBoxes &ext = extended_boxes(leveldata, groups, edge, every_face);
-  if (!ext.extended())
+// Give every ghost outside a level that lies in an extended box the value of that box. The ghosts
+// inside the level must have been exchanged, or are with `all`, and the outer boundary conditions
+// follow. One message per level and process holds all groups; the levels are exchanged together.
+void take_owner_values(const std::vector<int> &groups, const bool all) {
+  const auto boxes = [&](const LevelData &leveldata) -> ExtendedBoxes & {
+    const bool edges = leveldata.level > 0 && keep_local_edge_E();
+    const int layers = edges ? field(leveldata, groups[0]).nGrow() - 1 : -1;
+    return extended_boxes(leveldata, groups, all ? layers : 0, all);
+  };
+  CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
+    ExtendedBoxes &ext = boxes(leveldata);
+    if (!all && !ext.extended())
+      return;
+    copy(leveldata, groups, ext.ghosts.buffer, 0, ext.ghosts.owner, false);
+    copy(leveldata, groups, ext.owned.buffer, 0, ext.owned.owner, false);
+    ext.ghosts.buffer.ParallelCopy_nowait(ext.owned.buffer, geometry(leveldata).periodicity());
+  });
+  CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
+    ExtendedBoxes &ext = boxes(leveldata);
+    if (!all && !ext.extended())
+      return;
+    ext.ghosts.buffer.ParallelCopy_finish();
+    copy(leveldata, groups, ext.ghosts.buffer, 0, ext.ghosts.owner, true);
+  });
+  CarpetX::synchronize();
+  if (!all)
     return;
-  copy(leveldata, groups, ext.ghosts.buffer, 0, ext.ghosts.owner, false);
-  copy(leveldata, groups, ext.owned.buffer, 0, ext.owned.owner, false);
-  ext.ghosts.buffer.ParallelCopy(ext.owned.buffer, geometry(leveldata).periodicity());
-  copy(leveldata, groups, ext.ghosts.buffer, 0, ext.ghosts.owner, true);
+  CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
+    for (const int gi : groups)
+      leveldata.groupdata.at(gi)->apply_boundary_conditions(field(leveldata, gi));
+  });
   CarpetX::synchronize();
 }
 
@@ -410,17 +438,10 @@ extern "C" void AsterX_Resistive_KeepPointValues(CCTK_ARGUMENTS) {
 // The interpolation of B from faces to centres is of second order in the outermost layer of a
 // box, which beyond an open outer face can lie inside the range of the next box.
 extern "C" void AsterX_SyncPhysicaldB(CCTK_ARGUMENTS) {
-  static const std::vector<int> groups = group_indices({"AsterX::dB"});
-  CarpetX::active_levels->loop_serially(
-      [&](LevelData &leveldata) { take_owner_values(leveldata, groups, 0, false); });
+  take_owner_values(group_indices({"AsterX::dB"}), false);
 }
 
-void SyncRefinementGhosts(const std::vector<int> &groups) {
-  CarpetX::active_levels->loop_serially([&](LevelData &leveldata) {
-    if (leveldata.level > 0)
-      take_owner_values(leveldata, groups, field(leveldata, groups[0]).nGrow() - 1, true);
-  });
-}
+void SyncAllGhosts(const std::vector<int> &groups) { take_owner_values(groups, true); }
 
 // An implicit solve changes E alone. The driver solves this way without subcycling only.
 extern "C" void AsterX_Resistive_SolvedPointValues(CCTK_ARGUMENTS) {

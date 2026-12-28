@@ -102,13 +102,11 @@ extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
   static const std::vector<int> face_B = {CCTK_GroupIndex("AsterX::dBx_stag"),
                                           CCTK_GroupIndex("AsterX::dBy_stag"),
                                           CCTK_GroupIndex("AsterX::dBz_stag")};
-  ApplyOuterBC(CCTK_PASS_CTOC, recovered);
+  // The edge electric field also reads the ghosts beyond a refinement boundary.
+  SyncAllGhosts(recovered);
   // At fourth order the conversion to point values has done this.
   if (!use_ho_fv)
     ApplyOuterBC(CCTK_PASS_CTOC, face_B);
-  // The edge electric field also reads the ghosts beyond a refinement boundary.
-  if (keep_local_edge_E())
-    SyncRefinementGhosts(recovered);
 }
 
 } // namespace AsterX
