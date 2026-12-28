@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 
+#include "../fluxes.hxx"
 #include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_flux.hxx"
@@ -373,17 +374,7 @@ extern "C" void AsterX_Resistive_Fluxes(CCTK_ARGUMENTS) {
   const velocity_var u = CCTK_EQUALS(recon_type, "v_vec")   ? velocity_var::v
                          : CCTK_EQUALS(recon_type, "z_vec") ? velocity_var::z
                                                             : velocity_var::s;
-  // Any face can fall back to the low-order method, so the grid needs the ghost zones of both.
-  for (const char *const method : {reconstruction_method, loworder_method}) {
-    const int need = half_width(recon_method(method)) +
-                     (use_ho_fv ? 0 : (hydro_correction_order - 2) / 2);
-    for (int d = 0; d < dim; ++d)
-      if (cctk_nghostzones[d] < need)
-        CCTK_VERROR("AsterX: ReconX method \"%s\" with hydro_correction_order = %d needs %d ghost "
-                    "zones in direction %d, but the grid has %d. Increase CarpetX::ghost_size, "
-                    "lower hydro_correction_order or choose a method that needs fewer.",
-                    method, int(hydro_correction_order), need, d, int(cctk_nghostzones[d]));
-  }
+  check_ghost_zones(cctkGH);
   const GF3D5layout layout(grid.tmin, grid.tmax);
   const GF3D5vector<CCTK_REAL> scratch(layout, 1);
   const redo_mask redo{layout, scratch(0)};

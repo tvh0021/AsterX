@@ -18,6 +18,7 @@
 #include "eigenvalues.hxx"
 #include "fluxes.hxx"
 #include "reconstruct.hxx"
+#include "resistive/resistive_rhs.hxx"
 #include "setup_eos.hxx"
 
 namespace AsterX {
@@ -69,39 +70,6 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   case reconstruction_t::mp5:
     assert(cctk_nghostzones[dir_i] >= 3);
     break;
-  }
-
-  // The face-flux correction of hydro_correction_order differentiates the point fluxes
-  // of the (order - 2) / 2 neighbouring faces on each side, so the reconstruction runs
-  // that many faces into the ghost zones. Without the extra ghosts the stencil reads
-  // outside the array. use_ho_fv does not use hydro_correction_order.
-  const int nloop = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
-  {
-    const auto ghosts_needed = [](const reconstruction_t r) {
-      return r == reconstruction_t::Godunov ? 1
-             : (r == reconstruction_t::minmod ||
-                r == reconstruction_t::monocentral)
-                 ? 2
-                 : 3;
-    };
-    const int need = ghosts_needed(reconstruction);
-    if (cctk_nghostzones[dir_i] < need + nloop)
-      CCTK_VERROR("AsterX: hydro_correction_order = %d with this reconstruction "
-                  "needs %d ghost zones in direction %d, but the grid has %d. "
-                  "Increase CarpetX::ghost_size or lower hydro_correction_order.",
-                  int(hydro_correction_order), need + nloop, dir_i,
-                  int(cctk_nghostzones[dir_i]));
-    // Any face can fall back to the low-order method: at a flagged cell, or where
-    // the high-order face values are unphysical or too fast.
-    const int need_LO = ghosts_needed(reconstruction_LO);
-    if (cctk_nghostzones[dir_i] < need_LO + nloop)
-      CCTK_VERROR("AsterX: ReconX::loworder_method = \"%s\" with "
-                  "hydro_correction_order = %d needs %d ghost zones in "
-                  "direction %d, but the grid has %d. Increase "
-                  "CarpetX::ghost_size or choose a low-order method that needs "
-                  "fewer.",
-                  loworder_method, int(hydro_correction_order), need_LO + nloop,
-                  dir_i, int(cctk_nghostzones[dir_i]));
   }
 
   /* grid functions for fluxes */
@@ -219,6 +187,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
         // gf_theta(dir_i)(p.I) = 1.0;
       });
 
+  const int nloop = use_ho_fv ? 0 : (hydro_correction_order - 2) / 2;
   grid.loop_mixpn_device<
       face_centred[0], face_centred[1],
       face_centred
@@ -1211,9 +1180,27 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
   });
 }
 
+// Any face can fall back to the low-order method, so the grid needs the ghost zones of both
+// methods. The face-flux correction of hydro_correction_order, which use_ho_fv does not use, reads
+// the point fluxes of (order - 2) / 2 more faces on each side.
+void check_ghost_zones(const cGH *const cctkGH) {
+  DECLARE_CCTK_PARAMETERS;
+  for (const char *const method : {reconstruction_method, loworder_method}) {
+    const int need = Resistive::half_width(Resistive::recon_method(method)) +
+                     (use_ho_fv ? 0 : (hydro_correction_order - 2) / 2);
+    for (int d = 0; d < dim; ++d)
+      if (cctkGH->cctk_nghostzones[d] < need)
+        CCTK_VERROR("AsterX: ReconX method \"%s\" with hydro_correction_order = %d needs %d ghost "
+                    "zones in direction %d, but the grid has %d. Increase CarpetX::ghost_size, "
+                    "lower hydro_correction_order or choose a method that needs fewer.",
+                    method, int(hydro_correction_order), need, d, cctkGH->cctk_nghostzones[d]);
+  }
+}
+
 extern "C" void AsterX_Fluxes(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_AsterX_Fluxes;
   DECLARE_CCTK_PARAMETERS;
+  check_ghost_zones(cctkGH);
 
   eos_3param eos_3p_type;
 
