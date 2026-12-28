@@ -333,7 +333,8 @@ void convert(const std::vector<int> &from, const std::vector<int> &to, const int
 // outer face a scheduled routine sets the ghosts of the averages, and the driver recovers the
 // primitives on every stage state, which needs the conversion.
 extern "C" void AsterX_Resistive_CellPointValues(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_CellPointValues;
+  // not the ARGUMENTSX form: that one needs a grid block, and this routine runs in global mode
+  DECLARE_CCTK_ARGUMENTS_AsterX_Resistive_CellPointValues;
   DECLARE_CCTK_PARAMETERS;
   static const std::vector<int> averages = group_indices({"AsterX::cons_vector", "AsterX::dEvec"});
   static const std::vector<int> points =
