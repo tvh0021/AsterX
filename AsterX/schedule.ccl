@@ -244,9 +244,9 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_ImplicitStep_Write IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve BEFORE AsterX_Resistive_AdvanceStage
       {
         LANG: C
-        READS: dEvec_imp_tmp(everywhere) LOflag(everywhere) dEvec(interior) dEvec_pv(everywhere)
-        WRITES: dEvec(interior) dEvec_pv(everywhere)
-      } "Add the stage increment to the point values and its cell average to E (e5)"
+        READS: dEvec_imp_tmp(everywhere) LOflag(everywhere) dEvec(interior)
+        WRITES: dEvec(interior)
+      } "Add the cell average of the stage increment to E (e5)"
     }
 
     SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
@@ -1133,7 +1133,43 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     } "Deconvolve the cell averages to point values"
   }
 
-  SCHEDULE AsterX_Resistive_Con2PrimRefinement IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncSolved
+  if (use_ho_fv)
+  {
+    # The same passes as in AsterX_Resistive_PVSolve, for the averages of E after their exchange.
+    SCHEDULE GROUP AsterX_Resistive_PVSolveSolved IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncSolved BEFORE AsterX_Resistive_Con2PrimSolved
+    {
+    } "Deconvolve the cell averages of the solved E to point values"
+    SCHEDULE AsterX_SetConsIter IN AsterX_Resistive_PVSolveSolved
+    {
+      LANG: C
+      OPTIONS: global
+      WRITES: cons_pv_iter(everywhere)
+    } "Start counter for PV cons iterative calculation"
+    SCHEDULE GROUP AsterX_Resistive_PVSolveE IN AsterX_Resistive_PVSolveSolved AFTER AsterX_SetConsIter WHILE AsterX::cons_pv_iter
+    {
+    } "Iteratively calculate the point values of E"
+    SCHEDULE AsterX_Resistive_SetPVnMinus1 IN AsterX_Resistive_PVSolveE
+    {
+      LANG: C
+      READS: dEvec(everywhere) dEvec_pv(everywhere) cons_pv_iter(everywhere)
+      WRITES: dEvec_rhs(everywhere)
+    } "Copy previous PV iterate of E into scratch"
+    SCHEDULE AsterX_Resistive_SetPointValues IN AsterX_Resistive_PVSolveE AFTER AsterX_Resistive_SetPVnMinus1
+    {
+      LANG: C
+      READS: dEvec(everywhere) dEvec_rhs(everywhere) LOflag(everywhere)
+      WRITES: dEvec_pv(everywhere)
+    } "Iterate the point values of E (e2)"
+    SCHEDULE AsterX_Resistive_EndPassE IN AsterX_Resistive_PVSolveE AFTER AsterX_Resistive_SetPointValues
+    {
+      LANG: C
+      OPTIONS: global
+      READS: cons_pv_iter(everywhere)
+      WRITES: cons_pv_iter(everywhere)
+    } "Count the passes, exchange the point values of E as AsterX_DecConsIter does"
+  }
+
+  SCHEDULE AsterX_Resistive_Con2PrimSolved IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_SyncSolved
   {
     LANG: C
     READS: AsterMasks::aster_mask_vc(everywhere)
@@ -1149,9 +1185,9 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     WRITES: HydroBaseX::temperature(everywhere) HydroBaseX::entropy(everywhere) HydroBaseX::Ye(everywhere)
     WRITES: saved_prims(everywhere) zvec(everywhere) svec(everywhere)
     WRITES: Evec(everywhere) resistive_c2p_outcome(everywhere)
-  } "Recover the primitives where the exchange of E took values from another level"
+  } "Recover the primitives where the solve has not left those of the exchanged state"
 
-  SCHEDULE AsterX_Resistive_ApplyOuterBC AS AsterX_Resistive_SolvedOuterBC IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_Con2PrimRefinement
+  SCHEDULE AsterX_Resistive_ApplyOuterBC AS AsterX_Resistive_SolvedOuterBC IN ODESolvers_PostImplicitStep AFTER AsterX_Resistive_Con2PrimSolved
   {
     LANG: C
     OPTIONS: global

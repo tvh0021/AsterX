@@ -14,7 +14,9 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <vector>
 
+#include "../hofv_ghost_sync.hxx"
 #include "../hofv_options.hxx"
 #include "resistive_implicit.hxx"
 #include "resistive_state.hxx"
@@ -279,14 +281,13 @@ extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
   CCTK_SyncGroupsByDirI(cctkGH, 1, &gi, nullptr); // the version for subcycling where that is on
 }
 
-// (e5) under use_ho_fv: the point values take the increment everywhere, the averages A_d of it.
+// (e5) under use_ho_fv: the averages take A_d of the increment.
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
   const bool fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz};
-  const vec<GF3D2<CCTK_REAL>, 3> Epv{dEx_pv, dEy_pv, dEz_pv};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool theta_c = LOflag(p.I) == 0 || !fb;
@@ -296,11 +297,20 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
             E(d)(p.I) += a;
         }
       });
-  grid.loop_all_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        for (int d = 0; d < 3; ++d)
-          Epv(d)(p.I) += dp(d)(p.I);
-      });
+}
+
+// After a pass over the point values of E: the exchanges of AsterX_DecConsIter, for E alone. The
+// totals do not change in an implicit solve. The driver calls this group without subcycling only.
+extern "C" void AsterX_Resistive_EndPassE(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_EndPassE;
+  DECLARE_CCTK_PARAMETERS;
+  static const std::vector<int> groups{CCTK_GroupIndex("AsterX::dEvec_pv")};
+  *cons_pv_iter -= 1;
+  const int width = *std::min_element(cctk_nghostzones, cctk_nghostzones + 3);
+  if (*cons_pv_iter == 0 || (n_conspv_iters - *cons_pv_iter) % width == 0)
+    CCTK_SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
+  if (HofvGhost::has_boundary_strip())
+    HofvGhost::exchange_boundary_strip(groups);
 }
 
 // Stage diagnostic (debug_mode = yes) on the stage base that an implicit solve is about to read.

@@ -52,15 +52,21 @@ extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
       });
 }
 
-// After an implicit solve and the exchange of E: the cells whose field the exchange took from
-// another level. These are the ghosts beyond a refinement boundary and, where the exchange
-// restricts E, the cells under a finer level. All other ghosts get the primitives of their
-// owner, or of the boundary condition, from AsterX_Resistive_ApplyOuterBC.
-extern "C" void AsterX_Resistive_Con2PrimRefinement(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimRefinement;
+// After an implicit solve and the exchange of E: the cells whose primitives are not those of the
+// stored field. At second order the exchange took their field from another level: the ghosts
+// beyond a refinement boundary and the cells under a finer level. At fourth order these ghosts
+// and all interior cells, since the point values of E come from the averages again. All other
+// ghosts get the primitives of their owner, or of the boundary condition, from
+// AsterX_Resistive_ApplyOuterBC.
+extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimSolved;
   DECLARE_CCTK_PARAMETERS;
   std::vector<amrex::Box> boxes = refinement_ghost_boxes(grid);
-  if (!use_ho_fv) {
+  if (use_ho_fv) {
+    vect<int, dim> imin, imax;
+    grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
+    boxes.push_back(global_box(amrex::IntVect(0), imin, imax));
+  } else {
     const std::vector<amrex::Box> covered = covered_boxes(grid);
     boxes.insert(boxes.end(), covered.begin(), covered.end());
   }
