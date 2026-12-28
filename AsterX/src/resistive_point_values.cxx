@@ -223,17 +223,18 @@ struct Pass {
   CCTK_REAL momentum;
 };
 
-// Passes that leave at most the error of `old_passes` passes pv = avg - (A - 1) pv. Chebyshev
+// Passes for cells whose error at any scale is at most the one that `old_passes` plain passes
+// pv = avg - (A - 1) pv leave at their worst scale. They are the plain ones where those are not more.
+// For faces, whose divergence needs the smooth part exact, the plain ones always stay. Chebyshev
 // iteration alone leaves the same relative error at all scales, which for smooth fields would be of
 // order h^2. The two simple passes at the start make it of order h^6. The factor 50 covers the
 // maximum norm. An upper bound above the eigenvalue 1 is needed because a one-sided difference
 // makes A non-normal. Both numbers were measured with random data on small dense matrices.
-std::vector<Pass> solver_passes(const int old_passes, const int ndirs) {
-  const CCTK_REAL rate = ndirs / CCTK_REAL(6);
+std::vector<Pass> cell_passes(const int old_passes) {
+  const CCTK_REAL rate = 0.5;
   const CCTK_REAL digits = std::log(CCTK_REAL(50)) - (old_passes - 2) * std::log(rate);
   const std::size_t npasses = 2 + std::ceil(digits / std::acosh((2 - rate) / rate));
-  // Plain passes on faces, whose divergence needs the smooth part exact, and where they are not more.
-  if (ndirs == 2 || old_passes <= int(npasses))
+  if (old_passes <= int(npasses))
     return std::vector<Pass>(old_passes, Pass{1, 0});
   const CCTK_REAL upper = 1.03;
   const CCTK_REAL centre = (upper + 1 - rate) / 2;
@@ -353,15 +354,16 @@ void apply_pass(Part &part, const Pass pass, const int in, const int old, const 
       });
 }
 
-// Convert averages to point values with the accuracy of `old_passes` passes, or point values to
+// Convert averages to point values in place of `old_passes` plain passes, or point values to
 // averages if old_passes = 0. The groups in one entry of `from` and `to` have the same centring.
 void convert(const std::vector<std::vector<int>> &from, const std::vector<std::vector<int>> &to,
              const int old_passes, const Edge edge) {
   DECLARE_CCTK_PARAMETERS;
   assert(CarpetX::ghext->num_patches() == 1);
   const bool faces = edge == Edge::convert_all;
-  const std::vector<Pass> passes =
-      old_passes > 0 ? solver_passes(old_passes, faces ? 2 : 3) : std::vector<Pass>{{-1, 0}};
+  const std::vector<Pass> passes = old_passes == 0 ? std::vector<Pass>{{-1, 0}}
+                                   : faces ? std::vector<Pass>(old_passes, Pass{1, 0})
+                                           : cell_passes(old_passes);
   // All levels share each round of messages, unless they need the result on the coarser level.
   std::vector<std::vector<const LevelData *>> rounds;
   CarpetX::active_levels->loop_coarse_to_fine([&](const LevelData &leveldata) {
@@ -396,14 +398,12 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
       const bool finished = k == passes.size();
       for (Part &part : parts)
         if (part.valid == 0 || finished) {
-          // An exchange of three layers needs both iterates, one of two layers only the newest.
+          // Passes with momentum also use the iterate before, whose one valid layer allows two here.
           const bool wide = part.ext.cuboid && edge != Edge::keep_outermost;
           const int halo = wide ? (faces ? 3 : 2) : 1;
-          const bool both = halo == 3 && k > 0 && !finished;
           part.valid = finished ? part.values.nGrow() : halo;
-          part.values.FillBoundary_nowait(
-              (both ? 1 : in) * part.ext.ncomp, (both ? 2 : 1) * part.ext.ncomp,
-              IntVect(part.valid), geometry(part.leveldata).periodicity(), part.valid == 1);
+          part.values.FillBoundary_nowait(in * part.ext.ncomp, part.ext.ncomp, IntVect(part.valid),
+                                          geometry(part.leveldata).periodicity(), part.valid == 1);
         }
       for (Part &part : parts)
         part.values.FillBoundary_finish();
@@ -411,9 +411,10 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
         break;
       fill_outer_ghosts(parts, in);
       const int out = 1 + k % 2;
-      // The first passes have no momentum, and `out` holds no iterate yet.
+      // Without momentum `out` may hold no iterate or one with invalid ghosts.
+      const int old = passes[k].momentum == 0 ? in : out;
       for (Part &part : parts)
-        apply_pass(part, passes[k], in, k < 2 ? in : out, out, !faces && shock_pv_fallback);
+        apply_pass(part, passes[k], in, old, out, !faces && shock_pv_fallback);
       in = out;
     }
     for (Part &part : parts)
