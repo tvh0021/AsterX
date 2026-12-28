@@ -251,9 +251,6 @@ extern "C" void AsterX_SetConsIter(CCTK_ARGUMENTS) {
       std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector")};
       if (use_resistive)
         g.push_back(CCTK_GroupIndex("AsterX::dEvec"));
-      if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-        for (const char *n : {"AsterX::Qcons", "AsterX::psi_E"})
-          g.push_back(CCTK_GroupIndex(n));
       return g;
     }();
     HofvGhost::exchange_boundary_strip(averages);
@@ -351,14 +348,11 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
 
   *cons_pv_iter -= 1;
 
-  // Resistive runs deconvolve E (evolved: Q, Psi_E) in the same loop.
+  // Resistive runs deconvolve E in the same loop.
   static const std::vector<int> groups = [&] {
     std::vector<int> g{CCTK_GroupIndex("AsterX::cons_vector_pv")};
     if (use_resistive)
       g.push_back(CCTK_GroupIndex("AsterX::dEvec_pv"));
-    if (use_resistive && CCTK_EQUALS(resistive_charge_mode, "evolved"))
-      for (const char *n : {"AsterX::Qcons_pv", "AsterX::psi_E_pv"})
-        g.push_back(CCTK_GroupIndex(n));
     return g;
   }();
 

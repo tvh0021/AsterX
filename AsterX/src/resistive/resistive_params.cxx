@@ -15,7 +15,6 @@
 #include <cmath>
 #include <cassert>
 #include <cstring>
-#include <limits>
 
 #include <driver.hxx>
 #include <schedule.hxx>
@@ -29,12 +28,12 @@
 #include "resistive_flux.hxx"
 #include "resistive_implicit.hxx"
 #include "resistive_ohm.hxx"
-#include "resistive_projection.hxx"
 #include "resistive_recon1d.hxx"
 #include "resistive_sources.hxx"
 #include "resistive_types.hxx"
 
 namespace AsterX {
+using Resistive::smat;
 
 namespace {
 
@@ -90,7 +89,7 @@ void check_refusals(const bool startup) {
   if (max_levels > 1 && !restrict_fluxes)
     CCTK_VERROR("RESISTIVE-REFUSE-AMR-NO-RESTRICT-FLUXES: AsterX::restrict_fluxes = no "
                 "with CarpetX::max_num_levels = %d > 1 breaks coarse-fine conservation "
-                "(dEvec, Qcons, and psi_E have no flux registers); set "
+                "(dEvec has no flux registers); set "
                 "AsterX::restrict_fluxes = yes",
                 int(max_levels));
   if (startup && max_levels > 1 && !ext_bool("restrict_during_sync", "CarpetX") &&
@@ -121,8 +120,6 @@ void check_refusals(const bool startup) {
       !CCTK_IsFunctionAliased("ODESolvers_IMEXImplicitDiagonal"))
     CCTK_VERROR("RESISTIVE-REFUSE-INTEGRATOR: the ODESolvers tableau-fact functions "
                 "(ODESolvers_IMEX*) are not provided");
-  // Evolved charge with ARK436L2SA: its GLM bound is in the table of
-  // AsterX_Resistive_CheckMeshBounds (gpu4 phase D2), so it is no longer refused here.
   if (!std::isfinite(conductivity_sigma))
     CCTK_VERROR("RESISTIVE-REFUSE-SIGMA-NONFINITE: conductivity_sigma = %.17g",
                 double(conductivity_sigma));
@@ -272,59 +269,20 @@ extern "C" void AsterX_CheckResistiveRuntimeParams(CCTK_ARGUMENTS) {
                 int(cctkGH->cctk_iteration));
 }
 
-// dt sum_k (|beta^k| + alpha sqrt(gamma^kk)) / dx^k per level,
-// MPI_MAX, reported and never refused. For the evolved charge, refuse
-// max[alpha (K + kappa_E) dt] above 2.50 (IMEX32L), 2.75 (IMEX42L) or 4.20 (ARK436L2SA),
-// warn above 1.70, 1.95 or 3.40 (ARK436L2SA by the same procedure, gpu4 D2). Runs the
-// full check once at CCTK_POSTSTEP (end of Initialise) and at every later CCTK_POSTREGRID;
-// when resistive_charge_mode = "evolved", also logs per-step max and min of
-// alpha (K + kappa_E) dt on every subsequent CCTK_POSTSTEP (observe only).
+// dt sum_k (|beta^k| + alpha sqrt(gamma^kk)) / dx^k per level, MPI_MAX, reported and never
+// refused: once at CCTK_POSTSTEP (end of Initialise) and at every later CCTK_POSTREGRID.
 extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
   static bool did_startup_check = false;
   const cFunctionData *const fd = CCTK_ScheduleQueryCurrentFunction(cctkGH);
   const bool regrid = fd && fd->where && std::strstr(fd->where, "POSTREGRID");
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
-  const bool do_full_check = (regrid == did_startup_check);
-  const bool step_monitor = (!regrid && did_startup_check && evolved);
-  if (!do_full_check && !step_monitor)
+  if (regrid != did_startup_check)
     return;
-  if (do_full_check)
-    did_startup_check = true;
+  did_startup_check = true;
 
   const CCTK_REAL dt = cctkGH->cctk_delta_time / cctkGH->cctk_timefac;
   const int gi_alp = CCTK_GroupIndex("ADMBaseX::lapse");
   const int gi_beta = CCTK_GroupIndex("ADMBaseX::shift");
   const int gi_g = CCTK_GroupIndex("ADMBaseX::metric");
-  const int gi_k = CCTK_GroupIndex("ADMBaseX::curv");
-  const int gi_mask = CCTK_GroupIndex("AsterMasks::aster_mask_vc");
-  // GLM bound table (D34, D35): refusal and warning thresholds per tableau. The bound is a
-  // stability fact of the tableau that ODESolvers does not export, so it stays keyed on the
-  // method name; an unlisted method is refused rather than given a neighbour's bound.
-  const char *const tab = ext_keyword("method", "ODESolvers");
-  CCTK_REAL glm_refuse = 0, glm_warn = 0;
-  if (CCTK_EQUALS(tab, "IMEX42L")) {
-    glm_refuse = 2.75;
-    glm_warn = 1.95;
-  } else if (CCTK_EQUALS(tab, "IMEX32L")) {
-    glm_refuse = 2.50;
-    glm_warn = 1.70;
-  } else if (CCTK_EQUALS(tab, "ARK436L2SA")) {
-    // gpu4 D2, D34/D35 procedure (.scratch/gpu4/runs/d2/glm_bound.py): the explicit
-    // stability polynomial R(z) = 1 + z + z^2/2 + z^3/6 + z^4/24 + c5 z^5 + c6 z^6
-    // (c5 = 0.0074074, c6 = 0.0008) has the negative-real endpoint 4.234498; the flat
-    // first-order Godunov GLM boundary at sum C_k = 0.40 is 4.234498 - 0.80 = 3.434498.
-    // Both floored to a multiple of 0.05, as 2.50/2.75 and 1.70/1.95 are.
-    glm_refuse = 4.20;
-    glm_warn = 3.40;
-  } else if (evolved) {
-    CCTK_VERROR("RESISTIVE-REFUSE-GLM-TABLE: no GLM bound for ODESolvers::method = \"%s\"", tab);
-  }
-  const CCTK_REAL kappa = resistive_glm_kappa;
-  const bool do_excise = excise;
-  const bool do_use_mask = use_mask;
-  const CCTK_REAL alp_cut = alp_thresh;
-  const CCTK_REAL big = std::numeric_limits<CCTK_REAL>::max();
   assert(CarpetX::active_levels);
   // A named level type, not auto: nvcc refuses a device lambda inside a generic lambda.
   using LevelData = CarpetX::GHExt::PatchData::LevelData;
@@ -332,90 +290,30 @@ extern "C" void AsterX_Resistive_CheckMeshBounds(CCTK_ARGUMENTS) {
     const amrex::MultiFab &mf_alp = *leveldata.groupdata.at(gi_alp)->mfab.at(0);
     const amrex::MultiFab &mf_beta = *leveldata.groupdata.at(gi_beta)->mfab.at(0);
     const amrex::MultiFab &mf_g = *leveldata.groupdata.at(gi_g)->mfab.at(0);
-    const amrex::MultiFab &mf_k = *leveldata.groupdata.at(gi_k)->mfab.at(0);
-    const bool has_mask =
-        do_excise && do_use_mask && gi_mask >= 0 &&
-        !leveldata.groupdata.at(gi_mask)->mfab.empty();
-    const amrex::MultiFab *const mf_mask =
-        has_mask ? leveldata.groupdata.at(gi_mask)->mfab.at(0).get() : nullptr;
     const auto dx = CarpetX::ghext->patchdata.at(leveldata.patch)
                         .amrcore->Geom(leveldata.level)
                         .CellSizeArray();
-    amrex::ReduceOps<amrex::ReduceOpMax, amrex::ReduceOpMax, amrex::ReduceOpMin> op;
-    amrex::ReduceData<CCTK_REAL, CCTK_REAL, CCTK_REAL> data(op);
+    amrex::ReduceOps<amrex::ReduceOpMax> op;
+    amrex::ReduceData<CCTK_REAL> data(op);
     using Tuple = typename decltype(data)::Type;
     for (amrex::MFIter mfi(mf_alp); mfi.isValid(); ++mfi) {
       const auto a = mf_alp.const_array(mfi);
       const auto b = mf_beta.const_array(mfi);
       const auto g = mf_g.const_array(mfi);
-      const auto K = mf_k.const_array(mfi);
-      const auto mask = has_mask ? mf_mask->const_array(mfi)
-                                 : amrex::Array4<const CCTK_REAL>{};
       op.eval(mfi.validbox(), data,
               [=] AMREX_GPU_DEVICE(int i, int j, int k) -> Tuple {
-                const CCTK_REAL gxx = g(i, j, k, 0), gxy = g(i, j, k, 1),
-                                gxz = g(i, j, k, 2), gyy = g(i, j, k, 3),
-                                gyz = g(i, j, k, 4), gzz = g(i, j, k, 5);
-                const CCTK_REAL det = gxx * (gyy * gzz - gyz * gyz) -
-                                      gxy * (gxy * gzz - gyz * gxz) +
-                                      gxz * (gxy * gyz - gyy * gxz);
-                // gamma^ij in the component order xx xy xz yy yz zz.
-                const CCTK_REAL gup[6] = {(gyy * gzz - gyz * gyz) / det,
-                                          (gxz * gyz - gxy * gzz) / det,
-                                          (gxy * gyz - gyy * gxz) / det,
-                                          (gxx * gzz - gxz * gxz) / det,
-                                          (gxy * gxz - gxx * gyz) / det,
-                                          (gxx * gyy - gxy * gxy) / det};
+                const smat<CCTK_REAL, 3> glo{g(i, j, k, 0), g(i, j, k, 1), g(i, j, k, 2),
+                                             g(i, j, k, 3), g(i, j, k, 4), g(i, j, k, 5)};
+                const smat<CCTK_REAL, 3> gup = Arith::calc_inv(glo, Arith::calc_det(glo));
                 CCTK_REAL c = 0;
                 for (int d = 0; d < 3; ++d)
-                  c += (std::fabs(b(i, j, k, d)) +
-                        a(i, j, k, 0) * std::sqrt(gup[d == 0 ? 0 : d == 1 ? 3 : 5])) /
-                       dx[d];
-                const bool excised_v =
-                    do_excise && ((has_mask && mask(i, j, k, 0) != CCTK_REAL(1)) ||
-                                  a(i, j, k, 0) < alp_cut);
-                if (excised_v)
-                  return {dt * c, -big, big};
-                CCTK_REAL trK = 0;
-                for (int n = 0; n < 6; ++n)
-                  trK += (n == 0 || n == 3 || n == 5 ? 1 : 2) * gup[n] * K(i, j, k, n);
-                const CCTK_REAL glm = a(i, j, k, 0) * (trK + kappa) * dt;
-                return {dt * c, glm, glm};
+                  c += (std::fabs(b(i, j, k, d)) + a(i, j, k, 0) * std::sqrt(gup(d, d))) / dx[d];
+                return {dt * c};
               });
     }
-    const auto red = data.value(op);
-    const CCTK_REAL local[3] = {amrex::get<0>(red), amrex::get<1>(red),
-                                -amrex::get<2>(red)};
-    CCTK_REAL global[3] = {0, 0, 0};
-    MPI_Allreduce(local, global, 3, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    CCTK_REAL glm_max = global[1];
-    CCTK_REAL glm_min = -global[2];
-    if (glm_max < glm_min) {
-      glm_max = 0;
-      glm_min = 0;
-    }
-    if (do_full_check) {
-      CCTK_VINFO("RESISTIVE-CFL max=%.17g level=%d", double(global[0]),
-                 int(leveldata.level));
-    }
-    if (evolved) {
-      CCTK_VINFO("RESISTIVE-GLM-BOUND it=%d level=%d max=%.17g min=%.17g",
-                 int(cctkGH->cctk_iteration), int(leveldata.level),
-                 double(glm_max), double(glm_min));
-    }
-    if (do_full_check && evolved) {
-      if (glm_max > glm_refuse)
-        CCTK_VERROR("RESISTIVE-REFUSE-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
-                    "%.17g > %.2f at level %d",
-                    tab, double(glm_max), double(glm_refuse),
-                    int(leveldata.level));
-      if (glm_max > glm_warn)
-        CCTK_VWARN(CCTK_WARN_ALERT,
-                   "RESISTIVE-WARN-GLM-BOUND: %s max[alpha (K + kappa_E) dt] = "
-                   "%.17g > %.2f at level %d",
-                   tab, double(glm_max), double(glm_warn),
-                   int(leveldata.level));
-    }
+    CCTK_REAL cfl = amrex::get<0>(data.value(op));
+    MPI_Allreduce(MPI_IN_PLACE, &cfl, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    CCTK_VINFO("RESISTIVE-CFL max=%.17g level=%d", double(cfl), int(leveldata.level));
   });
 }
 

@@ -1,7 +1,6 @@
 // Implicit-stage schedule routines
 // (CCTK_PRESTEP, ODESolvers_ImplicitRHS, ODESolvers_ImplicitStep); equation set (b8), (c5),
 // (c8); stage counters reported in the RESISTIVE-COUNTERS line.
-// Second order, derived charge. The evolved-charge steps and the HOFV arm are in other files.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -159,7 +158,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // of size sigma dt |E + v x B| into calE_*, so r reaches the next step multiplied by about
 // eps^(n+1) sigma dt and grows without bound once that exceeds 1 (2D, n = 5: sigma dt of
 // about 1e3). r therefore takes the linear part of the same implicit solve at the solved
-// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond and Jvec_cc. Stage 0
+// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond. Stage 0
 // has the matching explicit source. The solve splits the cell average into A_d(point values)
 // and r, and A_d does not commute with a varying Ohm coefficient, so the stages still differ
 // from one linear operator by O(h^2) times r. That leaves a small floor of low order in time
@@ -174,11 +173,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   require_stage_kind("AsterX_Resistive_ImplicitStep_Solve", stage, false);
   const CCTK_REAL bw = b_imp_weight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
-  // The evolved path also stores the stage current Jvec_cc = -(calE - calE_*)/h for the
-  // Qcons update. It is 0 in a failed cell that keeps calE_*; under methods with
-  // a_imp[0][0] == 0 a failed cell takes the (c6) field and stores the current of that
-  // field.
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved");
   // Methods with a_imp[0][0] == 0 (IMEX42L, Izquierdo et al. 2022 Table 10; and
   // ARK436L2SA, Kennedy & Carpenter 2003) take the stiff source R_0 explicitly at stage 0.
   // Where the step-start E is off the Ohm relation (the final explicit increment leaves
@@ -230,8 +224,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         const vec<CCTK_REAL, 3> Ecs{gf_E(0)(p.I), gf_E(1)(p.I), gf_E(2)(p.I)};
         const auto keep = [&] {
           dEx_imp_tmp(p.I) = dEy_imp_tmp(p.I) = dEz_imp_tmp(p.I) = 0;
-          if (evolved)
-            Jccx(p.I) = Jccy(p.I) = Jccz(p.I) = 0;
         };
         if (ho && sigma == 0)
           return keep();
@@ -269,7 +261,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
               return keep();
             // Explicit stage 0 (IMEX42L, ARK436L2SA): res.E is the (c6) field at the seed
             // velocity, res.pv the seed; write it below exactly as a solved stage (calE,
-            // Jvec_cc, Jbar_cond).
+            // Jbar_cond).
           }
           E_new = res.E;
           v = res.pv.vel;
@@ -284,11 +276,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           dEx(p.I) = dE(0);
           dEy(p.I) = dE(1);
           dEz(p.I) = dE(2);
-        }
-        if (evolved) {
-          Jccx(p.I) = -(dE(0) - Ecs(0)) / h;
-          Jccy(p.I) = -(dE(1) - Ecs(1)) / h;
-          Jccz(p.I) = -(dE(2) - Ecs(2)) / h;
         }
         const CCTK_REAL lambda = K * W;
         const CCTK_REAL b = 1 / (1 + lambda / (W * W));
@@ -306,11 +293,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           dEx(p.I) += dr(0);
           dEy(p.I) += dr(1);
           dEz(p.I) += dr(2);
-          if (evolved) { // ImplicitStep_Write adds the part of delta p
-            Jccx(p.I) = -dr(0) / h;
-            Jccy(p.I) = -dr(1) / h;
-            Jccz(p.I) = -dr(2) / h;
-          }
           J += (sigma * W / (1 + lambda) / s) * (r - (b * dot3(m, r, v)) * v);
         }
         Jbar_condx(p.I) += bw * J(0);
@@ -330,8 +312,8 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
 // sigma dt in the next step: such runs stopped within a few steps at large sigma dt.
 // The solve follows AsterX_Resistive_ImplicitStep_Solve, also where it fails: delta p = 0
 // under methods with an implicit first stage, the (c6) field otherwise. It is not counted (neither
-// flagged nor cap_hits). The ghosts are written as scratch and not declared (see outer_scratch in
-// resistive_charge_evolved.cxx).
+// flagged nor cap_hits). The ghosts are written as scratch and not declared: CarpetX would
+// poison a declared boundary, and with it the periodic ghosts, before the call.
 extern "C" void AsterX_Resistive_ImplicitStep_SolveGhosts(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_SolveGhosts;
   DECLARE_CCTK_PARAMETERS;
@@ -403,17 +385,13 @@ extern "C" void AsterX_Resistive_ImplicitStep_SolveGhosts(CCTK_ARGUMENTS) {
       });
 }
 
-// (e5), row 273 under HOFV: calE += A_d(delta p) where that is nonzero; the evolved
-// stage current is the cell average -A_d(delta p)/h, plus the current of the relaxed rest
-// that the solve stored in Jvec_cc (methods with a_imp[0][0] == 0).
+// (e5), row 273 under HOFV: calE += A_d(delta p) where that is nonzero.
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
-  const CCTK_REAL h = CCTK_DELTA_TIME;
-  const bool evolved = CCTK_EQUALS(resistive_charge_mode, "evolved"), fb = shock_pv_fallback;
+  const bool fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
-  const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz}, J{Jccx, Jccy, Jccz};
-  const bool relax_rest = ODESolvers_IMEXImplicitDiagonal(0) == 0;
+  const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool theta_c = LOflag(p.I) == 0 || !fb;
@@ -421,8 +399,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
           const CCTK_REAL a = hofv_cell_avg_Ad(dp(c), p, theta_c);
           if (a != 0)
             E(c)(p.I) += a;
-          if (evolved)
-            J(c)(p.I) = relax_rest ? J(c)(p.I) - a / h : -a / h;
         }
       });
 }
