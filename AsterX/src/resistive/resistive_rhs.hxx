@@ -79,6 +79,11 @@ struct row_point {
   }
 };
 
+// nvcc: a device lambda may not use a variable of the function around it for the first time inside
+// an `if constexpr`, its condition included. This call is such a first use.
+template <typename... T>
+CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void captured(const T &...) {}
+
 // f(row_point) on lo <= I < hi. On the CPU the inner loop vectorizes if f has no branches,
 // which the loops of PointDesc never do. f may not depend on the order of the points.
 template <typename F>

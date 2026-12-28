@@ -28,6 +28,8 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
 
 ### Changed
 
+- **The HLL flux of the resistive mode is rounded differently.** It is now the weighted sum `w+ F_L + w- F_R - w+ a- (U_R - U_L)` with `w+ = a+ / (a+ + a-)` and `w- = a- / (a+ + a-)`, not one quotient. The formula is the same, so results differ from 0.2.3 by rounding only. `AsterX::Resistive::hll_component` returns the new form.
+
 - **Fourth-order resistive runs get other values next to the outer boundary and next to a refinement boundary.** Turning cell and face averages into point values takes several passes, and each pass reads the neighbouring cells. Up to 0.2.3 the ghost zones were exchanged only after every third pass. In between, the outer two or three cells of a level were computed from old ghost values, and more passes did not remove the error. The ghost zones now follow every pass.
   - Affected: runs with `AsterX::use_resistive = yes` and `AsterX::use_ho_fv = yes`. Second-order runs and ideal runs do not change. Ideal fourth-order runs keep the exchange after every third pass.
   - Largest relative difference from 0.2.3 after one step, in a run of a magnetized torus around a hole on two levels, with 40 passes in both codes:
