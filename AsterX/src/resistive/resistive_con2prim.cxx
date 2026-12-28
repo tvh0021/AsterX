@@ -66,7 +66,8 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
   if (use_ho_fv) {
     vect<int, dim> imin, imax;
     grid.box_int<1, 1, 1>(grid.nghostzones, imin, imax);
-    boxes.push_back(global_box(amrex::IntVect(0), imin, imax));
+    // first, since every cell tests the boxes in this order
+    boxes.insert(boxes.begin(), global_box(amrex::IntVect(0), imin, imax));
   } else {
     const std::vector<amrex::Box> covered = covered_boxes(grid);
     boxes.insert(boxes.end(), covered.begin(), covered.end());
