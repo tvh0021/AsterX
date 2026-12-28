@@ -292,21 +292,18 @@ interp_metric(const GF3D2<const T> &alp, const vec<GF3D2<const T>, 3> &beta,
                         ARITH_INLINE { return interp4<IX, IY, IZ>(g(i, j), p); });
     w = T(0.5) + copysign(T(0.5), least_minor(g4));
   }
-  const auto blend = [&](const T high, const GF3D2<const T> &gf) ARITH_INLINE {
-    return w * high + (1 - w) * interp2<IX, IY, IZ>(gf, p);
-  };
-  const auto value = [&](const GF3D2<const T> &gf) ARITH_INLINE {
+  const auto blend = [&](const GF3D2<const T> &gf, const auto &high) ARITH_INLINE {
     if constexpr (ORDER == 4)
-      return blend(interp4<IX, IY, IZ>(gf, p), gf);
+      return w * high() + (1 - w) * interp2<IX, IY, IZ>(gf, p);
     else
       return interp2<IX, IY, IZ>(gf, p);
   };
+  const auto value = [&](const GF3D2<const T> &gf) ARITH_INLINE {
+    return blend(gf, [&]() ARITH_INLINE { return interp4<IX, IY, IZ>(gf, p); });
+  };
   return {value(alp), vec<T, 3>([&](int i) ARITH_INLINE { return value(beta(i)); }),
           smat<T, 3>([&](int i, int j) ARITH_INLINE {
-            if constexpr (ORDER == 4)
-              return blend(g4(i, j), g(i, j));
-            else
-              return interp2<IX, IY, IZ>(g(i, j), p);
+            return blend(g(i, j), [&]() ARITH_INLINE { return g4(i, j); });
           })};
 }
 } // namespace interp4_detail

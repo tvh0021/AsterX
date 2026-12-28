@@ -26,23 +26,11 @@ template <typename T>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
 cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
             const smat<Loop::GF3D2<T>, 3> &g, const Loop::PointDesc &p, const int mio = 2) {
-  using AsterUtils::calc_avg_v2c;
-  metric3 m;
-  if (mio == 4) {
-    const AsterUtils::metric_pt<CCTK_REAL> mp =
-        AsterUtils::calc_metric_v2c<4>(alp, beta, g, p);
-    m.alp = mp.alp;
-    m.betaup = mp.beta;
-    m.glo = mp.g;
-  } else {
-    m.alp = calc_avg_v2c(alp, p);
-    m.betaup = vec<CCTK_REAL, 3>([&](int i) { return calc_avg_v2c(beta(i), p); });
-    m.glo = smat<CCTK_REAL, 3>([&](int i, int j) { return calc_avg_v2c(g(i, j), p); });
-  }
-  const CCTK_REAL detg = Arith::calc_det(m.glo);
-  m.gup = Arith::calc_inv(m.glo, detg);
-  m.sqrtg = std::sqrt(detg);
-  return m;
+  using AsterUtils::calc_metric_v2c;
+  const AsterUtils::metric_pt<CCTK_REAL> c =
+      mio == 4 ? calc_metric_v2c<4>(alp, beta, g, p) : calc_metric_v2c<2>(alp, beta, g, p);
+  const CCTK_REAL detg = Arith::calc_det(c.g);
+  return {c.alp, c.beta, c.g, Arith::calc_inv(c.g, detg), std::sqrt(detg)};
 }
 
 // Graded atmosphere of the ideal con2prim at radius r (con2prim.cxx:84-140).
