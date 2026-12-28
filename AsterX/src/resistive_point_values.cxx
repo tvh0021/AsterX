@@ -288,7 +288,9 @@ void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
   // layer of ghosts and the direction into the box.
   using Tag = amrex::Array4CopyTag<CCTK_REAL, int>;
   amrex::Vector<Tag> tags;
+  bool at_domain_edge = false;
   for (Part &part : parts) {
+    at_domain_edge |= part.ext.at_domain_edge;
     const MultiFab &mfab = field(part.leveldata, part.groups[0]);
     for (const int box : part.values.IndexArray())
       for (amrex::OrientationIter it; it; ++it) {
@@ -301,6 +303,9 @@ void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
                         amrex::adjCell(part.ext.grown.back().box(box), it()), in.dim3()});
       }
   }
+  // The kernel waits for the device even without tags.
+  if (tags.empty() && !at_domain_edge)
+    return;
   amrex::ParallelFor(tags, [=] AMREX_GPU_DEVICE(int i, int j, int k, const Tag &tag) noexcept {
     const IntVect I(i, j, k), in(tag.offset.x, tag.offset.y, tag.offset.z);
     const auto &f = tag.dfab;
