@@ -377,20 +377,11 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
 }
 } // namespace
 
-// Right after a restart the point values stay those of the checkpoint: the next implicit solve
-// starts from what the last repair left, not from a new conversion of the averages. Behind an open
-// outer face a scheduled routine sets the ghosts of the averages, and the driver recovers the
-// primitives on every stage state, which needs the conversion.
 extern "C" void AsterX_Resistive_CellPointValues(CCTK_ARGUMENTS) {
-  // not the ARGUMENTSX form: that one needs a grid block, and this routine runs in global mode
-  DECLARE_CCTK_ARGUMENTS_AsterX_Resistive_CellPointValues;
   DECLARE_CCTK_PARAMETERS;
-  const std::vector<int> points = group_indices({"AsterX::cons_vector_pv", "AsterX::dEvec_pv"});
-  if (*resistive_imex_stage < 0 && !has_open_faces(points))
-    return;
   // Under subcycling the point values of the coarser level belong to another time.
   convert({group_indices({"AsterX::cons_vector", "AsterX::dEvec"})},
-          {points}, n_conspv_iters,
+          {group_indices({"AsterX::cons_vector_pv", "AsterX::dEvec_pv"})}, n_conspv_iters,
           use_subcycling ? Edge::keep_outermost : Edge::from_coarse);
 }
 

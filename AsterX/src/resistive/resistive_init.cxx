@@ -39,6 +39,7 @@ extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
                    : CCTK_EQUALS(initial_E_type, "zero") ? 1
                                                          : 2;
   *resistive_imex_stage = 0;
+  *resistive_convert_cells = 1;
   *resistive_nflag_stage = 0;
   *resistive_nflag_after_repair = 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};

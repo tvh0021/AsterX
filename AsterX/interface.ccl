@@ -374,6 +374,7 @@ CCTK_INT resistive_nflag_after_repair type=SCALAR tags='checkpoint="no"' "MPI-gl
 # Index of the next implicit stage; written only by the global routines
 # AsterX_Resistive_ResetCounters and AsterX_Resistive_AdvanceStage.
 CCTK_INT resistive_imex_stage type=SCALAR tags='checkpoint="no"' "Index of the next implicit stage"
+CCTK_INT resistive_convert_cells type=SCALAR tags='checkpoint="no"' "0 right after a restart: the point values are those of the checkpoint"
 
 # Diagnostics
 CCTK_REAL Ediag TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "Diagnostic Ohm-inverted E"

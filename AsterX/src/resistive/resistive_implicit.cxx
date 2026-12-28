@@ -83,14 +83,21 @@ extern "C" void AsterX_Resistive_PreStep(CCTK_ARGUMENTS) {
 extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ResetCounters;
   *resistive_imex_stage = 0;
+  *resistive_convert_cells = 1;
   *resistive_nflag_stage = 0;
   *resistive_nflag_after_repair = 0;
 }
 
-// Until AsterX_Resistive_ResetCounters, after the first recovery of the primitives.
+// Until AsterX_Resistive_ResetCounters, after the first recovery of the primitives. The point values
+// stay those of the checkpoint: the next implicit solve starts from what the last repair left, not
+// from a new conversion of the averages. Behind an open outer face a scheduled routine sets the
+// ghosts of the averages, and the driver recovers the primitives on every stage state, which needs
+// the conversion. The schedule skips it (IF): the driver poisons what a called routine writes.
 extern "C" void AsterX_Resistive_MarkRestart(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_MarkRestart;
   *resistive_imex_stage = -1;
+  *resistive_convert_cells = has_open_faces(
+      {CCTK_GroupIndex("AsterX::cons_vector_pv"), CCTK_GroupIndex("AsterX::dEvec_pv")});
 }
 
 // Row 272, (c8): the source dEvec_rhs = -alpha s sigma W r of a stage with a_imp[m][m] = 0
