@@ -205,8 +205,14 @@ void take_owner_values(const std::vector<int> &groups, const bool all) {
   if (!all)
     return;
   CarpetX::active_levels->loop_serially([&](const LevelData &leveldata) {
-    for (const int gi : groups)
-      leveldata.groupdata.at(gi)->apply_boundary_conditions(field(leveldata, gi));
+    const amrex::Periodicity period = geometry(leveldata).periodicity();
+    for (const int gi : groups) {
+      MultiFab &mfab = field(leveldata, gi);
+      // The copies above reach one period only, less than all ghosts of a thin domain.
+      if (period.shiftIntVect(mfab.nGrowVect()) != period.shiftIntVect())
+        mfab.FillBoundary(period);
+      leveldata.groupdata.at(gi)->apply_boundary_conditions(mfab);
+    }
   });
   CarpetX::synchronize();
 }
@@ -410,9 +416,19 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
     for (Part &part : parts)
       copy(part.leveldata, part.groups, part.values, in * part.ext.ncomp, {}, true);
     CarpetX::synchronize();
+    CarpetX::task_manager tasks;
     for (const Part &part : parts)
-      for (const int gi : part.groups)
-        part.leveldata.groupdata.at(gi)->apply_boundary_conditions(field(part.leveldata, gi));
+      for (const int gi : part.groups) {
+        const auto &group = *part.leveldata.groupdata.at(gi);
+        const amrex::Geometry &geom = geometry(part.leveldata);
+        // Boxes share faces, which only on a cuboid get the same value from all of them, and in a
+        // periodic domain a ghost can take either copy of a face on its boundary.
+        if (faces && (!part.ext.cuboid || geom.isAnyPeriodic()))
+          CarpetX::FillPatch_Sync(tasks, group, field(part.leveldata, gi), geom);
+        else
+          group.apply_boundary_conditions(field(part.leveldata, gi));
+      }
+    tasks.run_tasks_serially();
     CarpetX::synchronize();
   }
 }

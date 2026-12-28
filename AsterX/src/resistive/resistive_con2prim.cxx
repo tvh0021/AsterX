@@ -87,7 +87,7 @@ extern "C" void AsterX_Resistive_Con2PrimSolved(CCTK_ARGUMENTS) {
 
 extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
-  std::vector<int> recovered = {
+  static const std::vector<int> recovered = {
       CCTK_GroupIndex("HydroBaseX::rho"),
       CCTK_GroupIndex("HydroBaseX::vel"),
       CCTK_GroupIndex("HydroBaseX::eps"),
@@ -97,9 +97,8 @@ extern "C" void AsterX_Resistive_ApplyOuterBC(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("HydroBaseX::entropy"),
       CCTK_GroupIndex("HydroBaseX::Ye"),
       CCTK_GroupIndex("AsterX::zvec"),
+      CCTK_GroupIndex("AsterX::svec"),
       CCTK_GroupIndex("AsterX::Evec")};
-  if (CCTK_EQUALS(recon_type, "s_vec")) // else nothing reads its ghosts
-    recovered.push_back(CCTK_GroupIndex("AsterX::svec"));
   static const std::vector<int> face_B = {CCTK_GroupIndex("AsterX::dBx_stag"),
                                           CCTK_GroupIndex("AsterX::dBy_stag"),
                                           CCTK_GroupIndex("AsterX::dBz_stag")};
