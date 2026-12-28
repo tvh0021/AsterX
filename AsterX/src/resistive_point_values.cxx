@@ -278,6 +278,10 @@ struct Part {
 // Apply the boundary conditions. Where a box ends with its array and no other box goes on, set the
 // ghosts so that the centred second difference is the one-sided 2 f0 - 5 f1 + 4 f2 - f3.
 void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
+  // One kernel for all of them. A tag of AMReX holds just what it needs: the iterate, `beyond`, the
+  // layer of ghosts and the direction into the box.
+  using Tag = amrex::Array4CopyTag<CCTK_REAL, int>;
+  amrex::Vector<Tag> tags;
   for (Part &part : parts) {
     const MultiFab &mfab = field(part.leveldata, part.groups[0]);
     for (const int box : part.values.IndexArray())
@@ -286,18 +290,17 @@ void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
         if (mfab.ixType().nodeCentered(d) || part.values.box(box)[it()] != mfab[box].box()[it()])
           continue;
         const IntVect in = IntVect::TheDimensionVector(d) * (it().isLow() ? 1 : -1);
-        const auto beyond = part.ext.beyond.const_array(box);
-        const auto f = part.values.array(box, iterate * part.ext.ncomp);
-        const amrex::Box layer = amrex::adjCell(part.ext.grown.back().box(box), it());
-        amrex::ParallelFor(layer, part.ext.ncomp,
-                           [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
-                             const IntVect I(i, j, k);
-                             if (beyond(I))
-                               f(I, n) = 4 * f(I + in, n) - 6 * f(I + 2 * in, n) +
-                                         4 * f(I + 3 * in, n) - f(I + 4 * in, n);
-                           });
+        tags.push_back({part.values[box].array(iterate * part.ext.ncomp, part.ext.ncomp), 0,
+                        part.ext.beyond.const_array(box),
+                        amrex::adjCell(part.ext.grown.back().box(box), it()), in.dim3()});
       }
   }
+  amrex::ParallelFor(tags, [=] AMREX_GPU_DEVICE(int i, int j, int k, const Tag &tag) noexcept {
+    const IntVect I(i, j, k), in(tag.offset);
+    const auto &f = tag.dfab;
+    for (int n = 0; tag.sfab(I) && n < f.nComp(); ++n)
+      f(I, n) = 4 * f(I + in, n) - 6 * f(I + 2 * in, n) + 4 * f(I + 3 * in, n) - f(I + 4 * in, n);
+  });
   CarpetX::synchronize();
   for (Part &part : parts) {
     // On an unrefined level without open faces the averages have all ghosts.
