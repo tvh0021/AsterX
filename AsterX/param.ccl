@@ -213,12 +213,12 @@ BOOLEAN shock_Bstag_fallback "In HO FV scheme, use low order Bstag when shocks a
 {
 } no
 
-CCTK_INT n_dBstagpv_iters "Number of times to iteratively correct dBstag point value; resistive runs use fewer, faster passes of at least this accuracy" STEERABLE=always
+CCTK_INT n_dBstagpv_iters "Number of times to iteratively correct dBstag point value" STEERABLE=always
 {
   1:* :: "1 = only calculate from <dBstag>, greater = use Taylor expansion"
 } 5
 
-CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value; resistive runs use fewer, faster passes of at least this accuracy" STEERABLE=always
+CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value; above 7, resistive runs use fewer passes, more accurate for waves of up to 3 cells and less for longer ones" STEERABLE=always
 {
   1:* :: "1 = only calculate from <U>, greater = use Taylor expansion"
 } 5

@@ -4,8 +4,8 @@
 // A = 1 + theta L / 24, where L is the sum of the second differences over the cell (three
 // directions) or face (two), and theta = 0 in cells flagged for low order. The eigenvalues of A
 // lie in [1/2, 1] for cells and [2/3, 1] for faces. The ideal runs invert A with n passes
-// pv = avg - (A - 1) pv; here Chebyshev iteration on the same operator reaches the accuracy of
-// 22 such passes with 13.
+// pv = avg - (A - 1) pv, and so do faces here. For cells and n > 7, Chebyshev iteration on the same
+// operator leaves less of the shortest waves with fewer passes, 13 for n = 22.
 // Ghosts that no box of a level owns (beyond an outer face without a boundary condition, or
 // beyond the edge of a refined level) are unknowns too where nothing else sets them. For them
 // each box is extended into its ghosts, so that every point belongs to a box and an ordinary
@@ -238,6 +238,9 @@ std::vector<Pass> solver_passes(const int old_passes, const int ndirs) {
   const CCTK_REAL rate = ndirs / CCTK_REAL(6);
   const CCTK_REAL digits = std::log(CCTK_REAL(50)) - (old_passes - 2) * std::log(rate);
   const std::size_t npasses = 2 + std::ceil(digits / std::acosh((2 - rate) / rate));
+  // Plain passes on faces, whose divergence needs the smooth part exact, and where they are not more.
+  if (ndirs == 2 || old_passes <= int(npasses))
+    return std::vector<Pass>(old_passes, Pass{1, 0});
   const CCTK_REAL upper = 1.03;
   const CCTK_REAL centre = (upper + 1 - rate) / 2;
   const CCTK_REAL radius = (upper - 1 + rate) / 2;
