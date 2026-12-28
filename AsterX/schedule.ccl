@@ -678,10 +678,21 @@ if (use_deriv_shock_detector)
     }
     else
     {
-      # The first stage of the step takes over dB and the point values found here.
-      SCHEDULE GROUP AsterX_Con2PrimGroup IN AsterX_AdjustConsPostStepGroup BEFORE AsterX_Resistive_PostStepGroup
+      # The first stage of the step takes over dB and the point values found here. The face values
+      # of B are still those that the last ODESolvers_PostStep has made from A.
+      SCHEDULE AsterX_ComputedBFromdBstag IN AsterX_AdjustConsPostStepGroup BEFORE AsterX_Resistive_PostStepGroup
       {
-      } "B from A with the updated flags"
+        LANG: C
+        READS: LOflag(everywhere)
+        READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
+        WRITES: dB(everywhere)
+        SYNC: dB
+      } "Centered dB from dBstag with the updated flags"
+      SCHEDULE AsterX_SyncPhysicaldB IN AsterX_AdjustConsPostStepGroup AFTER AsterX_ComputedBFromdBstag BEFORE AsterX_Resistive_PostStepGroup
+      {
+        LANG: C
+        OPTIONS: global
+      } "Give the physical ghosts of cell-centred dB the values of their owning boxes"
       SCHEDULE GROUP AsterX_Resistive_PostStepGroup IN AsterX_AdjustConsPostStepGroup
       {
       } "Recalculate the resistive point values and prims"
