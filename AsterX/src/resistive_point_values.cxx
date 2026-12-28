@@ -296,12 +296,11 @@ void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
       }
   }
   amrex::ParallelFor(tags, [=] AMREX_GPU_DEVICE(int i, int j, int k, const Tag &tag) noexcept {
-    const IntVect I(i, j, k), in(tag.offset);
+    const IntVect I(i, j, k), in(tag.offset.x, tag.offset.y, tag.offset.z);
     const auto &f = tag.dfab;
     for (int n = 0; tag.sfab(I) && n < f.nComp(); ++n)
       f(I, n) = 4 * f(I + in, n) - 6 * f(I + 2 * in, n) + 4 * f(I + 3 * in, n) - f(I + 4 * in, n);
   });
-  CarpetX::synchronize();
   for (Part &part : parts) {
     // On an unrefined level without open faces the averages have all ghosts.
     const bool filled = iterate == 0 && part.leveldata.level == 0 && !part.ext.extended();
