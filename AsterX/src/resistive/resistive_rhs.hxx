@@ -107,8 +107,8 @@ CCTK_KERNEL void loop_rows(const Arith::vect<int, 3> &lo, const Arith::vect<int,
 
 // {f(0), ..., f(N - 1)} without a loop
 template <std::size_t... n, typename F>
-CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline auto array_of(std::index_sequence<n...>,
-                                                              const F &f) {
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline auto
+array_of(std::index_sequence<n...>, const F &f) {
   return std::array{f(int(n))...};
 }
 
