@@ -31,8 +31,8 @@ Read this before you rely on 0.2.3. The releases 0.0.1 to 0.2.2 were published a
   Evidence: CHANGELOG-resistive.md, section 0.2.2.
 - **Ideal runs and second-order runs interpolate the metric at second order.** Fourth-order metric interpolation, pointwise sources and fourth-order outer ghost zones act only with both `AsterX::use_resistive = yes` and `AsterX::use_ho_fv = yes`. An ideal run with `use_ho_fv = yes` keeps the second-order forms, and no setting changes that.
   Evidence: `resistive_ho` and `metric_order` in `AsterX/src/hofv_options.hxx`.
-- **Parts of the metric stay at second order in a fourth-order run.** These are the metric in the Lorenz-gauge terms, the metric in the initial-data check, the outermost ghost layer (beyond the edge of a finer level: ghost cells that are outermost in every box that holds them), and points where the 4-point interpolation gives a metric that is not positive definite, as next to a puncture. The `RESISTIVE-HOFV active` line at start-up names all but the ghost layer.
-  Evidence: `metric_order` in `AsterX/src/hofv_options.hxx`; log line `RESISTIVE-HOFV active`.
+- **Parts of the metric stay at second order in a fourth-order run.** These are the metric in the Lorenz-gauge terms, the metric in the initial-data check, the outermost ghost layer (beyond the edge of a finer level: ghost cells that are outermost in every box that holds them), and points where the 4-point interpolation gives a metric that is not positive definite, as next to a puncture.
+  Evidence: `metric_order` in `AsterX/src/hofv_options.hxx`.
 
 ## 1. Build and start-up
 

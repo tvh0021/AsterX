@@ -1,5 +1,4 @@
 // Analysis-bin routine: the (b8) diagnostic E and QJoule with the stage assertion.
-// Recovery-time sigma refusal is AsterX_CheckResistiveRuntimeParams's.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>

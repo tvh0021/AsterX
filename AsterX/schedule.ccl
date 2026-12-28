@@ -65,17 +65,16 @@ if (use_resistive)
   # resistive run; non-HOFV runs keep them zero (AsterX_Resistive_InitPointValues).
   STORAGE: dEvec_pv[2] dEvec_imp_tmp Qface_low_x Qface_low_y Qface_low_z
 
-  SCHEDULE AsterX_CheckResistiveParams AT CCTK_PARAMCHECK
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_WRAGH BEFORE EOSX_Setup_EOSID
   {
     LANG: C
     OPTIONS: global
-  } "Validate resistive parameters; refuse the parts later waves implement"
-
-  SCHEDULE AsterX_CheckResistiveEOS AT CCTK_WRAGH BEFORE EOSX_Setup_EOSID
+  } "Refuse unsupported settings, before EOSX opens a table"
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
   {
     LANG: C
     OPTIONS: global
-  } "Refuse a non-IdealGas evolution EOS before EOSX opens a table"
+  } "Check the steerable parameters again"
 
   # CarpetX runs BASEGRID after it builds the grid, before any initial data: in a new run, in both
   # recovery modes, and after each regrid that makes or remakes a level (not one that only removes it).
@@ -84,22 +83,6 @@ if (use_resistive)
     LANG: C
     OPTIONS: global
   } "Refuse an MPI process without a grid box"
-
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POSTREGRID BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POST_RECOVER_VARIABLES BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
 
   SCHEDULE AsterX_Resistive_CheckMeshBounds AT CCTK_POSTSTEP
   {
