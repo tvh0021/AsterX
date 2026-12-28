@@ -51,7 +51,7 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
 
     In the second cell of the finer level the error of the density falls from 1.5e-5 to 4.4e-6. E has no such test, because the run computes it.
 - **`AsterX::n_conspv_iters` and `AsterX::n_dBstagpv_iters` set an accuracy in resistive runs.** The conversion uses a faster iteration, with as many passes as it needs to be at least as accurate as the given number of old ones: 6 for the default 5, 13 instead of 22 for the cells, 12 instead of 18 for the faces. Ideal runs make the given number of passes, as before.
-- **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change apart from rounding. The arrays are no longer synced between the clamp and the repair. At fourth order the change of the point values is carried to the cell averages once per step and not twice.
+- **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change apart from rounding. At second order the clamp stays a pass of its own ahead of the repair, with its sync. At fourth order the arrays are no longer synced between the two, and the change of the point values is carried to the cell averages once per step and not twice.
 - **One reduction per repair.** The log lines of the end of a step come from a single MPI reduction. `RESISTIVE-FAIL-STREAK` now prints the same cell and the largest streak on every process. The last digits of the logged sums can differ on more than one process.
 - **The parameter checks run before the equation of state is set up.** Tags and conditions of the refusals are the same; some messages are shorter.
 
