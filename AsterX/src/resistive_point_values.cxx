@@ -10,9 +10,8 @@
 // beyond the edge of a refined level) are unknowns too where nothing else sets them. For them
 // each box is extended into its ghosts, so that every point belongs to a box and an ordinary
 // exchange gives all copies one value. The result does not depend on the box layout.
-// Exchanges cost more than arithmetic on GPUs. So a pass also computes ghosts that other boxes
-// hold, one layer less in each pass, and several passes follow one exchange. All kernels run in
-// the default stream and need no synchronization among themselves.
+// On GPUs an exchange costs more than a pass. So several passes follow one exchange, and each also
+// computes ghosts that other boxes hold, one layer less than the pass before.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -23,7 +22,6 @@
 #include "sync.hxx"
 
 #include <AMReX_MultiFab.H>
-#include <AMReX_Orientation.H>
 #include <AMReX_iMultiFab.H>
 
 #include <array>
@@ -54,9 +52,8 @@ std::vector<int> group_indices(const std::vector<const char *> &names) {
   return groups;
 }
 
-// Room for the parts of some boxes that lie outside a level
 struct Outside {
-  MultiFab buffer;
+  MultiFab buffer;        // for the parts of some boxes that lie outside a level
   std::vector<int> owner; // for each part, the index of its box
   void define(const MultiFab &mfab, const amrex::BoxArray &boxes, const int ncomp,
               const amrex::Periodicity &period) {
@@ -147,10 +144,10 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
   return ext;
 }
 
-// Copy all components of the groups to `buffer`, or back. `owner` as in Outside, or empty if the
-// boxes are the same.
+// Copy all components to `buffer`, or back. `owner` is that of Outside, or empty for equal boxes.
 void copy(const LevelData &leveldata, const std::vector<int> &groups, MultiFab &buffer,
           const int first, const std::vector<int> &owner, const bool back) {
+  // In one stream the kernels need no synchronization among themselves.
   const auto info = amrex::MFItInfo().UseDefaultStream().DisableDeviceSync();
   for (amrex::MFIter mfi(buffer, info); mfi.isValid(); ++mfi) {
     const int box = owner.empty() ? mfi.index() : owner[mfi.index()];
@@ -220,8 +217,7 @@ std::vector<Pass> solver_passes(const int old_passes, const int ndirs) {
   return passes;
 }
 
-// Copy the averages `from` to `to`, but take the ghosts beyond the edge of a refined level from
-// the point values of the coarser one.
+// Copy `from` to `to`, but interpolate the ghosts beyond the level from the coarser level's `to`.
 void interpolate_from_coarse(const LevelData &leveldata, const std::vector<int> &from,
                              const std::vector<int> &to) {
   const auto &levels = CarpetX::ghext->patchdata.at(leveldata.patch).leveldata;
@@ -242,9 +238,8 @@ void interpolate_from_coarse(const LevelData &leveldata, const std::vector<int> 
   }
 }
 
-// Where a box ends with the array of the grid function and no other box goes on, set the ghosts so
-// that the centred second difference is the one-sided 2 f0 - 5 f1 + 4 f2 - f3. Elsewhere apply the
-// boundary conditions.
+// Apply the boundary conditions. Where a box ends with its array and no other box goes on, set the
+// ghosts so that the centred second difference is the one-sided 2 f0 - 5 f1 + 4 f2 - f3.
 void fill_outer_ghosts(const LevelData &leveldata, const std::vector<int> &groups,
                        const ExtendedBoxes &ext, MultiFab &values, const int first) {
   const auto info = amrex::MFItInfo().UseDefaultStream().DisableDeviceSync();
@@ -322,9 +317,9 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
     // For each entry the averages, then two iterates that swap roles
     std::vector<MultiFab> values(to.size());
     std::vector<const ExtendedBoxes *> ext;
-    // The layers of ghosts in which the newest iterate is up to date. The averages have been
-    // exchanged. Outside the level only the face averages beyond an edge are known to be the same
-    // in all boxes: they are the curl of an interpolated potential.
+    // The layers of ghosts in which the newest iterate is up to date: at first all, since the
+    // averages were exchanged. Outside the level, though, boxes may differ, except in face averages
+    // beyond an edge, which are the curl of an interpolated potential.
     int valid = nghosts;
     for (std::size_t s = 0; s < to.size(); ++s) {
       ext.push_back(&extended_boxes(leveldata, to[s], layers, false));
@@ -340,9 +335,8 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
              false);
     }
     // An exchange of three layers needs both iterates, one of two layers only the newest.
-    int halo = faces ? 3 : 2;
-    if (!ext[0]->cuboid || edge == Edge::keep_outermost)
-      halo = 1;
+    const bool wide = ext[0]->cuboid && edge != Edge::keep_outermost;
+    const int halo = wide ? (faces ? 3 : 2) : 1;
     const auto exchange = [&](const int first, const int niterates, const int nlayers) {
       for (MultiFab &x : values)
         x.FillBoundary_nowait(first * x.nComp() / 3, niterates * x.nComp() / 3, IntVect(nlayers),
