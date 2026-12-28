@@ -7,11 +7,9 @@
 #include <loop_device.hxx>
 
 #include <cmath>
-#include <limits>
 #include <type_traits>
 
 #include "resistive_c2p.hxx"
-#include "resistive_charge.hxx"
 #include "resistive_ohm.hxx"
 #include "resistive_types.hxx"
 
@@ -341,12 +339,6 @@ implicit_rhs_E(const metric3 &m, const vec<CCTK_REAL, 3> &v, CCTK_REAL W,
   return (-m.alp * m.sqrtg) * conduction_current(m, v, W, sigma, em);
 }
 
-// Stage-0 evolved-path charge and GLM outputs (a14-e, e8).
-struct stage0_charge_glm_rhs {
-  CCTK_REAL Qcons_rhs;
-  CCTK_REAL psiE_rhs;
-};
-
 // Masked HOFV point-to-cell-average operator A_d at cell index I (e1, e8, e10):
 //   A_d(gf)_I = gf(I) + (theta_c / 24) * sum_{j=0}^2 (gf(I+e_j) - 2 gf(I) + gf(I-e_j)).
 template <typename T>
@@ -367,34 +359,6 @@ CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::remove_const_t<T>
 hofv_cell_avg_Ad(const Loop::GF3D2<T> &gf, const Loop::PointDesc &p,
                  bool theta_c) {
   return hofv_cell_avg_Ad(gf, p, p.I, theta_c);
-}
-
-// Stage-0 evolved-path Qcons_rhs = D^c_i(dEvec_rhs)^i and psi_E_rhs == 0 (a14-e, e8).
-// When apply_Ad is true (HOFV on point-value R_E with >= 3 synced ghosts), evaluates
-// hofv_cell_avg_Ad at each stencil cell before taking D^c; when apply_Ad is false, applies
-// D^c directly to Rx, Ry, Rz. Always returns psiE_rhs = 0.0 bit-for-bit.
-template <typename T>
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage0_charge_glm_rhs
-implicit_rhs_stage0_Q_psiE(const Loop::GF3D2<T> &Rx, const Loop::GF3D2<T> &Ry,
-                           const Loop::GF3D2<T> &Rz, const Loop::PointDesc &p,
-                           bool use_ho_fv, bool apply_Ad, bool theta_c,
-                           const vec<bool, 3> &low_m, const vec<bool, 3> &low_p) {
-  const Loop::GF3D2<T> *R[3] = {&Rx, &Ry, &Rz};
-  CCTK_REAL Q = 0;
-  for (int k = 0; k < 3; ++k) {
-    CCTK_REAL u[5] = {0, 0, 0, 0, 0}; // cells I - 2 e_k .. I + 2 e_k
-    const int reach = use_ho_fv ? 2 : 1;
-    for (int q = 2 - reach; q <= 2 + reach; ++q) {
-      const Arith::vect<int, Loop::dim> Iq = p.I + (q - 2) * p.DI[k];
-      u[q] = apply_Ad ? hofv_cell_avg_Ad(*R[k], p, Iq, theta_c) : (*R[k])(Iq);
-    }
-    const CCTK_REAL fm = use_ho_fv ? dc_face_masked(u[0], u[1], u[2], u[3], low_m(k))
-                                   : dc_face_2nd(u[1], u[2]);
-    const CCTK_REAL fp = use_ho_fv ? dc_face_masked(u[1], u[2], u[3], u[4], low_p(k))
-                                   : dc_face_2nd(u[2], u[3]);
-    Q += (fp - fm) / p.DX[k];
-  }
-  return stage0_charge_glm_rhs{Q, +0.0};
 }
 
 } // namespace Resistive
