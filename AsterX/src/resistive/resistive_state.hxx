@@ -90,9 +90,10 @@ struct state_fields {
   // A failed cell keeps the saved_prims seed with p, T and entropy from the EOS. Below the
   // atmosphere cut the cell takes the graded atmosphere as adjusted; the end-of-step repair
   // resets its totals.
+  template <bool fast = false>
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
   primitives(const PointDesc &p, const cell_state &c, c2p_fixedE_outcome &out,
-             const prim_vars *const solved = nullptr, const bool may_search = true) const {
+             const prim_vars *const solved = nullptr, bool may_search = true, int iter = 0) const {
     const metric3 &m = c.m;
     const auto &eos = *eos_3p;
     const atmosphere atmo = atmosphere_at(p);
@@ -117,19 +118,20 @@ struct state_fields {
     }
     pv = saved_state(p, c);
     cons_vars cv = c.cv;
-    out = search.solve(eos, pv, cv, m, c.E);
+    out = search.solve<fast>(eos, pv, cv, m, c.E, iter);
     return pv;
   }
 
   // The recovery of a cell: primitives(), written with everything that follows from them. A failed
   // cell is not in the flagged entry of RESISTIVE-COUNTERS, which counts implicit solves; the
-  // end-of-step repair reports it. Without may_search a cell that needs the search stays
-  // open: it is not written, and the result is false.
+  // end-of-step repair reports it. Without may_search (or with fast = true and iter) a cell
+  // that still needs the full search stays open: it is not written, and the result is false.
+  template <bool fast = false>
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
   recover(const PointDesc &p, const cell_state &c, const prim_vars *const solved = nullptr,
-          const bool save = true, const bool may_search = true) const {
+          bool save = true, bool may_search = true, int iter = 0) const {
     c2p_fixedE_outcome out;
-    const prim_vars pv = primitives(p, c, out, solved, may_search);
+    const prim_vars pv = primitives<fast>(p, c, out, solved, may_search, iter);
     if (out == c2p_fixedE_outcome::open)
       return false;
     if (!c.excised && out == c2p_fixedE_outcome::adjusted)

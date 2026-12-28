@@ -33,18 +33,18 @@ fixedE_admissible(const metric3 &m, CCTK_REAL D, CCTK_REAL U_f,
 // speed or magnetic limit (vw_lim = B_lim = 1e100), because in resistive mode floors
 // are tests only, never writes; sigma_max = inv_beta_max = 1e100 (ceilings
 // off); soft root convergence off (solver success is never evidence).
-template <typename EOS>
+template <bool pal_only = false, typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 ideal_solver_call(int which, const EOS &eos, const atmosphere &atmo, int max_iter,
                   CCTK_REAL tol, const metric3 &m, prim_vars &pv, cons_vars &cv) {
   constexpr CCTK_REAL off = 1e100; // ceilings off
   Con2PrimFactory::c2p_report rep;
-  if (which == 0) {
+  if (pal_only || which == 0) {
     const Con2PrimFactory::c2p_1DPalenzuela solver(
         &eos, atmo, max_iter, tol, 0, off, off, off, off, off, off, off, false,
         false, false, false, false, 1);
     solver.solve(&eos, pv, cv, m.alp, m.betaup, m.glo, rep);
-  } else {
+  } else if constexpr (!pal_only) {
     const Con2PrimFactory::c2p_1DRePrimAnd solver(
         &eos, atmo, max_iter, tol, 0, off, off, off, off, off, off, off, false,
         false, false, false, false, 1);
@@ -62,10 +62,12 @@ public:
   // Fixed-E recovery (d2), (d3) of the densitized totals cv at the physical E^i = Ephys
   // and B^i = pv.Bvec (the stored fields). pv carries the seed and, on failed, keeps it.
   // pv.E = Ephys and pv.Bvec are restored on every exit; cv is not written.
-  template <typename EOS>
+  // With fast = true, only Palenzuela runs with iter_limit iterations and no RePrimAnd
+  // fallback; an unfinished admissible cell returns open without modifying pv.
+  template <bool fast = false, typename EOS>
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline c2p_fixedE_outcome
   solve(const EOS &eos, prim_vars &pv, cons_vars &cv, const metric3 &m,
-        const vec<CCTK_REAL, 3> &Ephys) const {
+        const vec<CCTK_REAL, 3> &Ephys, const int iter_limit = 0) const {
     const CCTK_REAL s = m.sqrtg;
     const vec<CCTK_REAL, 3> B = pv.Bvec;
     // (d1) densitized: S_f = S - [ijk] calE^j calB^k (as in the atmosphere reset below),
@@ -85,15 +87,18 @@ public:
       // Fixed root tolerance. A W-scaled c2p_tol leaves dp/p ~ Gamma c2p_tol,
       // and at the production c2p_tol = 1e-8 it closes floored states.
       constexpr CCTK_REAL root_tol = 1e-14;
-      for (int which = 0; which < 2 && out == c2p_fixedE_outcome::failed; ++which) {
+      for (int which = 0; which < (fast ? 1 : 2) && out == c2p_fixedE_outcome::failed; ++which) {
         prim_vars trial = pv;
         cons_vars work = ws;
-        if (!ideal_solver_call(which, eos, atmo, max_iter, root_tol, m, trial, work))
+        if (!ideal_solver_call<fast>(which, eos, atmo, fast ? iter_limit : max_iter, root_tol, m,
+                                     trial, work))
           continue;
         out = classify(eos, m, D, U_f, Sf / s, trial);
         if (out != c2p_fixedE_outcome::failed)
           pv = trial;
       }
+      if (fast && out == c2p_fixedE_outcome::failed)
+        return c2p_fixedE_outcome::open;
     }
     pv.E = Ephys;
     pv.Bvec = B;
