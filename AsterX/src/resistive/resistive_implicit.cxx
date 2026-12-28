@@ -71,14 +71,10 @@ extern "C" void AsterX_Resistive_PreStep(CCTK_ARGUMENTS) {
       });
 }
 
-extern "C" void AsterX_Resistive_ResetStage(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ResetStage;
-  *resistive_imex_stage = 0;
-}
-
-// The counters are checkpoint="no" scalars set in INITIAL, which a recovery skips.
+// At the start of a step, and after a recovery: these scalars are checkpoint="no".
 extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ResetCounters;
+  *resistive_imex_stage = 0;
   *resistive_nflag_stage = 0;
   *resistive_nflag_after_repair = 0;
 }
