@@ -352,11 +352,6 @@ CCTK_REAL dEvec_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1
   dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp
 } "Scratch for the implicit E update"
 
-CCTK_REAL cons_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1    -1 +1 +1    +1 -1 +1    +1 +1 -1    +1 +1 +1    +1 +1 +1    +1 +1 +1} checkpoint="no"' "HOFV stage-0 and AdjustPV D_d fluid scratch"
-{
-  dens_imp_tmp, momx_imp_tmp, momy_imp_tmp, momz_imp_tmp, tau_imp_tmp, DYe_imp_tmp, DEnt_imp_tmp
-} "Fluid scratch with the components of cons_vector"
-
 CCTK_REAL Qface_low_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on x faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on y faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on z faces (0.0 or 1.0)"

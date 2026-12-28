@@ -31,6 +31,12 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
+// Give each ghost beyond the edge of a refined level, where several boxes hold
+// it, the value of a box in which it is not in the outermost layer. The recovery
+// computes these ghosts in every box, and in the outermost layer its metric is of
+// second order, so without this the result depends on the box layout.
+void SyncRefinementGhosts(const std::vector<int> &groups);
+
 // True if AsterX_RestrictFluxes leaves face averages in flux_* and Eflux_*,
 // so that the right-hand side takes plain differences.
 bool fluxes_are_face_averages();

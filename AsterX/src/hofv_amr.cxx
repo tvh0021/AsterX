@@ -13,11 +13,12 @@
 #include "hofv_options.hxx"
 
 namespace {
-void set_fill(const char *const group, const char *const type) {
+void set_tag(const char *const group, const char *const key,
+             const char *const value) {
   const int tags = CCTK_GroupTagsTable(group);
-  if (tags < 0 || Util_TableSetString(tags, type, "prolongation_type") < 0 ||
+  if (tags < 0 || Util_TableSetString(tags, value, key) < 0 ||
       Util_TableSetInt(tags, 5, "prolongation_order") < 0)
-    CCTK_VERROR("Cannot set the prolongation tags of %s", group);
+    CCTK_VERROR("Cannot set the tag %s of %s", key, group);
 }
 } // namespace
 
@@ -29,31 +30,25 @@ extern "C" int AsterX_SetHOFVProlongation() {
   // without a limiter. Precedent: the unlimited conservative fill of
   // McCorquodale & Colella 2011, sec. 3 (degree 3 there).
   for (const char *const group : {"AsterX::cons_vector", "AsterX::dEvec"})
-    set_fill(group, "ddf");
+    set_tag(group, "prolongation_type", "ddf");
 
   // Point values: Lagrange interpolation of order 5, since a conservative
   // operator would read them as averages. Precedent for a high-order fill that
   // is not conservative: the finite-difference AMR code GRChombo interpolates
   // at fourth order from the coarser level (Radia et al. 2022,
   // arXiv:2112.10567, sec. 2.2.2). None found for a finite-volume scheme.
-  for (const char *const group :
-       {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::dEvec_imp_tmp",
-        "AsterX::dB", "AsterX::Evec"})
-    set_fill(group, "interpolate");
-
-  // A point value on a coarse cell is not the mean of the finer point values
-  // (the mean is a cell average, an h^2 error). These groups are not
-  // restricted: the coarse level converts its own restricted averages. Same
-  // separation of averages and point values as McCorquodale & Colella 2011.
-  // CarpetX must honour restrict="no" during a sync.
+  //
+  // They are not restricted: a point value on a coarse cell is not the mean of
+  // the finer point values (the mean is a cell average, an h^2 error). The
+  // coarse level converts its own restricted averages. Same separation of
+  // averages and point values as McCorquodale & Colella 2011.
   // Evec is synced only at the start, where AsterX_Prim2Con_Initial makes the
   // point values of momentum and tau from it.
   for (const char *const group :
        {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::dEvec_imp_tmp",
         "AsterX::dB", "AsterX::Evec"}) {
-    const int tags = CCTK_GroupTagsTable(group);
-    if (tags < 0 || Util_TableSetString(tags, "no", "restrict") < 0)
-      CCTK_VERROR("Cannot set the restrict tag of %s", group);
+    set_tag(group, "prolongation_type", "interpolate");
+    set_tag(group, "restrict", "no");
   }
 
   return 0;
