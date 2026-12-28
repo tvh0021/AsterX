@@ -5,7 +5,6 @@
 // for Cheong eq. 85 (equation set (a12)).
 
 #include <array>
-#include <cmath>
 
 #include <reconstruct.hxx>
 
@@ -22,13 +21,6 @@ constexpr int half_width(const ReconX::reconstruction_t rec) {
   return rec == reconstruction_t::minmod || rec == reconstruction_t::monocentral ? 2 : 3;
 }
 
-// ReconX::minmod without branches, so that loops over it vectorize.
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
-minmod(const CCTK_REAL x, const CCTK_REAL y) {
-  const CCTK_REAL ax = std::fabs(x), ay = std::fabs(y), half = 0.5;
-  return (std::copysign(half, x) + std::copysign(half, y)) * (ax < ay ? ax : ay);
-}
-
 // Pure-scalar 1D reconstruction on 6-point stencil q = {q_{i-3}, ..., q_{i+2}}
 // returning {q_L, q_R} at the interface between q[2] and q[3]. Every method of
 // ReconX::reconstruct except eppm, which needs gradient-field arrays and is refused with
@@ -43,8 +35,7 @@ reconstruct_1d(const std::array<CCTK_REAL, 6> &q,
   case reconstruction_t::Godunov:
     return {q[2], q[3]};
   case reconstruction_t::minmod:
-    return {q[2] + minmod(q[3] - q[2], q[2] - q[1]) / 2,
-            q[3] - minmod(q[4] - q[3], q[3] - q[2]) / 2};
+    return ReconX::minmod_reconstruct(q[1], q[2], q[3], q[4]);
   case reconstruction_t::monocentral:
     return ReconX::monocentral_reconstruct(q[1], q[2], q[3], q[4]);
   case reconstruction_t::ppm: {
