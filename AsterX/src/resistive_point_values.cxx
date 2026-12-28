@@ -181,7 +181,7 @@ void apply_pass(const amrex::Box &box, const int ncomp, const int normal, const 
   const int di = normal != 0;
   const int dj = normal != 1;
   const int dk = normal != 2;
-  const bool masked = flag.ok();
+  const bool masked = bool(flag);
   amrex::ParallelFor(
       box, ncomp, [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
         const CCTK_REAL u = in(i, j, k, n);
