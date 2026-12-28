@@ -26,6 +26,12 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
   - Affected: ideal and resistive runs, for example `reconstruction_method = "minmod"` with `loworder_method = "ppm"` on two ghost zones. Such a run stops even if no face would have fallen back. Raise `CarpetX::ghost_size`, or choose a low-order method that needs fewer.
   - Not affected: runs with the default `loworder_method`, `Godunov`, and every run whose low-order method needs no more ghost zones than `reconstruction_method`.
 
+### Changed
+
+- **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change. At second order results are the same bit for bit. At fourth order the change of the point values is carried to the cell averages once per step and not twice, so a run in which the clamp acts can differ at the level of rounding.
+- **One reduction per repair.** The log lines of the end of a step come from a single MPI reduction. `RESISTIVE-FAIL-STREAK` now prints the same cell and the largest streak on every process. The last digits of the logged sums can differ on more than one process.
+- **The parameter checks run before the equation of state is set up.** Tags and conditions of the refusals are the same; some messages are shorter.
+
 ### Removed
 
 - **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change.

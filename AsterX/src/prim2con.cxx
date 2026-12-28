@@ -3,9 +3,7 @@
 #include <cctk_Parameters.h>
 #include <loop_device.hxx>
 
-#include "hofv_options.hxx"
 #include "prim2con.hxx"
-#include "resistive/resistive_grid.hxx"
 
 namespace AsterX {
 using namespace Loop;
@@ -58,66 +56,26 @@ CCTK_DEVICE CCTK_HOST void prim2con(const smat<CCTK_REAL, 3> &g, const prim &pv,
   cv.DEnt = pv.entropy * cv.dens;
 }
 
+extern "C" void AsterX_Resistive_Prim2Con_Initial(CCTK_ARGUMENTS);
+
 extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Prim2Con_Initial;
   DECLARE_CCTK_PARAMETERS;
 
+  // AsterSeeds schedules this routine by name when it seeds a field during the evolution.
   if (use_resistive) {
-    // Totals (a7, a8) with the EM part of (pv, Evec, Bvec) via cons_state;
-    // the *_pv copies are zero at second order and the point values under HOFV.
-    using namespace Resistive;
-    const bool ho = use_ho_fv;
-    const int mio = metric_order(); // gpu4 E2 (S3)
-    const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-    grid.loop_int_device<1, 1, 1>(
-        grid.nghostzones,
-        [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-          const smat<CCTK_REAL, 3> g =
-              mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
-                       : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
-                                            calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
-                                            calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
-          const CCTK_REAL detg = calc_det(g);
-          const metric3 m{1, {0, 0, 0}, g, calc_inv(g, detg), sqrt(detg)};
-          const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
-          const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
-          const prim_vars pv(rho(p.I), eps(p.I), Ye(p.I), press(p.I), 0, entropy(p.I),
-                             v, calc_wlorentz(calc_contraction(g, v), v), B);
-          const face_state U =
-              cons_state(m, pv, em_state{{Evecx(p.I), Evecy(p.I), Evecz(p.I)}, B});
-          dens(p.I) = U.D;
-          momx(p.I) = U.S_lo(0);
-          momy(p.I) = U.S_lo(1);
-          momz(p.I) = U.S_lo(2);
-          tau(p.I) = U.tau;
-          DYe(p.I) = U.D * pv.Ye;
-          dBx(p.I) = U.Bcons(0);
-          dBy(p.I) = U.Bcons(1);
-          dBz(p.I) = U.Bcons(2);
-          DEnt(p.I) = pv.entropy * U.D;
-          dens_pv(p.I) = ho ? U.D : 0;
-          momx_pv(p.I) = ho ? U.S_lo(0) : 0;
-          momy_pv(p.I) = ho ? U.S_lo(1) : 0;
-          momz_pv(p.I) = ho ? U.S_lo(2) : 0;
-          tau_pv(p.I) = ho ? U.tau : 0;
-          DYe_pv(p.I) = ho ? U.D * pv.Ye : 0;
-          DEnt_pv(p.I) = ho ? pv.entropy * U.D : 0;
-        });
+    AsterX_Resistive_Prim2Con_Initial(CCTK_PASS_CTOC);
     return;
   }
 
   // Loop over the entire grid (0 to n-1 cells in each direction)
-  const int mio = metric_order(); // gpu4 E2 (S3)
-  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         // Interpolate metric terms from vertices to center
-        const smat<CCTK_REAL, 3> g =
-            mio == 4 ? calc_gamma_v2c<4>(gf_g, p)
-                     : smat<CCTK_REAL, 3>{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
-                                          calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
-                                          calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
+        const smat<CCTK_REAL, 3> g{calc_avg_v2c(gxx, p), calc_avg_v2c(gxy, p),
+                                   calc_avg_v2c(gxz, p), calc_avg_v2c(gyy, p),
+                                   calc_avg_v2c(gyz, p), calc_avg_v2c(gzz, p)};
 
         prim pv;
         pv.rho = rho(p.I);
@@ -171,9 +129,6 @@ extern "C" void AsterX_LineAvgAvec_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_LineAvgAvec_Initial;
   DECLARE_CCTK_PARAMETERS;
 
-  if (!use_ho_fv)
-    return;
-
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1)/CCTK_REAL(24);
   // Use E GFs as temporary storage
   grid.loop_int_device<1, 0, 0>(
@@ -199,9 +154,6 @@ extern "C" void AsterX_LineAvgAvec_Initial(CCTK_ARGUMENTS) {
 extern "C" void AsterX_CopyLineAvgAvec_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_CopyLineAvgAvec_Initial;
   DECLARE_CCTK_PARAMETERS;
-
-  if (!use_ho_fv)
-    return;
 
   grid.loop_int_device<1, 0, 0>(
       grid.nghostzones,

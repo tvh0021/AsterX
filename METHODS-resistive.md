@@ -148,7 +148,7 @@ Evidence: runs of 16 steps on a Mac. Project test records (not public).
 
 ## 6. The end of a step, in order
 
-File: `AsterX/schedule.ccl`, groups `AsterX_Resistive_TauClampGroup` and `AsterX_Resistive_EndOfStepRepair`.
+File: `AsterX/schedule.ccl`, group `AsterX_Resistive_EndOfStepRepair`; `resistive_repair.cxx`. One routine does steps 1 to 4.
 
 After the last stage every cell has been through the primitive recovery at fixed E. That recovery is a test only: it reports closed, adjusted (it met a floor) or failed, and it does not change the conserved state. The repair then acts once per step:
 
@@ -163,7 +163,7 @@ The repair changes the conserved mass, momentum and energy. It breaks exact cons
 
 ## 7. The tau clamp
 
-File: `resistive_tau_clamp.cxx`. It is new in 0.2.1 as an option and is always on from 0.2.2 on.
+File: `resistive_repair.cxx`, function `clamped_tau`. The clamp is new in 0.2.1 as an option and is always on from 0.2.2 on.
 
 **Which cells.** A cell with D above the atmosphere cut, not excised, whose last recovery failed, or met the atmosphere floor, or whose implicit solve was flagged during the step. The recovery is run again from the saved state. If it does not fail, the cell is left alone.
 

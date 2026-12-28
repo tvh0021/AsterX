@@ -70,17 +70,21 @@ if (use_resistive)
     STORAGE: cons_imp_tmp
   }
 
-  SCHEDULE AsterX_CheckResistiveParams AT CCTK_PARAMCHECK
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_WRAGH BEFORE EOSX_Setup_EOSID
   {
     LANG: C
     OPTIONS: global
-  } "Validate resistive parameters; refuse the parts later waves implement"
-
-  SCHEDULE AsterX_CheckResistiveEOS AT CCTK_WRAGH BEFORE EOSX_Setup_EOSID
+  } "Refuse unsupported settings, before EOSX opens a table"
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_POST_RECOVER_VARIABLES BEFORE AsterX_LOFlagGroup
   {
     LANG: C
     OPTIONS: global
-  } "Refuse a non-IdealGas evolution EOS before EOSX opens a table"
+  } "Check the steerable parameters again"
+  SCHEDULE AsterX_CheckResistiveParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
+  {
+    LANG: C
+    OPTIONS: global
+  } "Check the steerable parameters again"
 
   # CarpetX runs BASEGRID after it builds the grid, before any initial data: in a new run, in both
   # recovery modes, and after each regrid that makes or remakes a level (not one that only removes it).
@@ -90,32 +94,16 @@ if (use_resistive)
     OPTIONS: global
   } "Refuse an MPI process without a grid box"
 
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_EVOL BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POSTREGRID BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
-  SCHEDULE AsterX_CheckResistiveRuntimeParams AT CCTK_POST_RECOVER_VARIABLES BEFORE AsterX_LOFlagGroup
-  {
-    LANG: C
-    OPTIONS: global
-  } "Re-check steerable resistive parameters"
-
   SCHEDULE AsterX_Resistive_CheckMeshBounds AT CCTK_POSTSTEP
   {
     LANG: C
     OPTIONS: global
-  } "Report the resistive CFL bound per level (startup)"
+  } "Report the CFL number per level at the start"
   SCHEDULE AsterX_Resistive_CheckMeshBounds AT CCTK_POSTREGRID AFTER ODESolvers_PostStep
   {
     LANG: C
     OPTIONS: global
-  } "Report the resistive CFL bound per level (regrid)"
+  } "Report the CFL number per level after a regrid"
 
   SCHEDULE AsterX_Resistive_InitPointValues IN AsterX_InitialGroup BEFORE AsterX_InitElectricField
   {
@@ -124,33 +112,26 @@ if (use_resistive)
     WRITES: Qface_low_x(everywhere) Qface_low_y(everywhere) Qface_low_z(everywhere)
   } "Zero the HOFV point values and charge mask initially"
 
-  # Evec is an input only for test_specific initial data (writes are poisoned).
-  if (CCTK_Equals(initial_E_type, "test_specific"))
+  if (!CCTK_Equals(initial_E_type, "test_specific"))
   {
-    SCHEDULE AsterX_InitElectricField IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial
-    {
-      LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior) Evec(interior)
-      WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
-      WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
-      SYNC: dEvec Evec dEvec_pv
-    } "Set the initial electric field from the initial data"
-  }
-  else
-  {
-    SCHEDULE AsterX_InitElectricField IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial
+    SCHEDULE AsterX_Resistive_SetInitialE IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_InitElectricField
     {
       LANG: C
       READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
       READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
-      WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
-      WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
-      SYNC: dEvec Evec dEvec_pv
+      WRITES: Evec(interior)
     } "Set the initial electric field (ideal or zero)"
   }
+  SCHEDULE AsterX_InitElectricField IN AsterX_InitialGroup AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial
+  {
+    LANG: C
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
+    READS: Evec(interior)
+    WRITES: dEvec(interior) dEvec_pv(interior)
+    WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
+    WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    SYNC: dEvec Evec dEvec_pv
+  } "Densitize the initial electric field and start the bookkeeping"
   if (use_ho_fv)
   {
     SCHEDULE AsterX_Resistive_SetCellAverage_Initial IN AsterX_InitialGroup AFTER AsterX_SetCellAverage_Initial
@@ -253,10 +234,6 @@ if (use_resistive)
       } "Apply A_d of the stage increment to E (e5)"
     }
 
-    # Evolved charge: the charge leaves through the current that
-    # the stiff E update removes, as D_k of the D^c faces of the synced, outer-copied
-    # stage-0 RHS or stage current, restricted fine-to-coarse like the explicit fluxes.
-
     SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitRHSGroup AFTER AsterX_Resistive_ImplicitRHS_Eval
     {
       LANG: C
@@ -273,41 +250,45 @@ if (use_resistive)
     } "Reduce and print the stage counters, advance the stage index"
   }
 
-  # Repair, diagnostics and output projection.
-  # One group holds the repair, scheduled at the end of step, regrid and restrict. SetRepairMode runs in each bin first:
-  # a routine inside a group only sees the group name.
+  # Repair at the end of a step, after a regrid and after a restriction.
   SCHEDULE AsterX_Resistive_RepairCells IN AsterX_Resistive_EndOfStepRepair
   {
     LANG: C
-    READS: AsterMasks::aster_mask_vc(everywhere)
+    READS: AsterMasks::aster_mask_cc(interior)
     READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
     READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
     READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
     READS: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
-    READS: Evec(interior) zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
+    READS: zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
     READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior) resistive_fail_streak(interior)
-    WRITES: cons_vector(interior) dEvec(interior) saved_prims(interior) Evec(interior) cons_vector_pv(interior)
+    WRITES: cons_vector(interior) saved_prims(interior) cons_vector_pv(interior)
     WRITES: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
     WRITES: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
     WRITES: zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
     WRITES: resistive_c2p_outcome(interior) resistive_fail_streak(interior)
-    SYNC: cons_vector dEvec saved_prims diagnostics cons_vector_pv
-  } "Repair of flagged cells"
+    SYNC: cons_vector saved_prims diagnostics cons_vector_pv
+  } "Recover failed cells again, with the tau clamp at the end of a step, or reset them; magnetization cap"
   if (use_ho_fv)
   {
+    SCHEDULE AsterX_SetPVConsnMinus1 AS AsterX_Resistive_RepairSnapshot IN AsterX_Resistive_EndOfStepRepair BEFORE AsterX_Resistive_RepairCells
+    {
+      LANG: C
+      READS: cons_vector(everywhere) cons_vector_pv(everywhere) cons_pv_iter(everywhere)
+      WRITES: rhs_vector(everywhere)
+    } "Keep the point values before the repair (cons_pv_iter is 0 here)"
     SCHEDULE AsterX_Resistive_RepairApplyHO IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairCells BEFORE AsterX_Resistive_RepairReport
     {
       LANG: C
       READS: cons_vector_pv(everywhere) rhs_vector(everywhere) LOflag(everywhere) cons_vector(interior)
       WRITES: cons_vector(interior)
       SYNC: cons_vector
-    } "Carry the repaired point values to the cell averages (e13)"
+    } "Carry the repaired point values to the cell averages"
   }
   SCHEDULE AsterX_Resistive_RepairReport IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairCells
   {
     LANG: C
     OPTIONS: global
-    READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    READS: resistive_imex_stage(everywhere)
     WRITES: resistive_nflag_after_repair(everywhere)
   } "Reduce and print the repair totals and counters; act on the fail streak"
   SCHEDULE AsterX_ApplyOuterBCOnPrim AS AsterX_Resistive_RepairOuterBC IN AsterX_Resistive_EndOfStepRepair AFTER AsterX_Resistive_RepairReport
@@ -326,83 +307,31 @@ if (use_resistive)
   {
     SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve)
     {
-    } "Repair, report, boundary and Tmunu refresh"
-    SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve) BEFORE AsterX_Resistive_EndOfStepRepair
-    {
-      LANG: C
-      OPTIONS: global
-    } "End-of-step repair"
-    # Changes tau of the cells the repair is about to reset; the repair then runs as usual
-    # and prints the clamp's log line (resistive_tau_clamp.cxx).
-    SCHEDULE GROUP AsterX_Resistive_TauClampGroup AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve) BEFORE (AsterX_Resistive_SetRepairMode AsterX_Resistive_EndOfStepRepair)
-    {
-    } "Tau clamp of cells that fail the end-of-step recovery"
-    if (use_ho_fv)
-    {
-      # The change of the point values goes to the averages by the routines of the repair.
-      SCHEDULE AsterX_SetPVConsnMinus1 AS AsterX_Resistive_TauClampSnapshot IN AsterX_Resistive_TauClampGroup BEFORE AsterX_Resistive_TauClamp
-      {
-        LANG: C
-        READS: cons_vector(everywhere) cons_vector_pv(everywhere) cons_pv_iter(everywhere)
-        WRITES: rhs_vector(everywhere)
-      } "Keep the point values before the tau clamp"
-      SCHEDULE AsterX_Resistive_TauClamp IN AsterX_Resistive_TauClampGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
-        READS: HydroBaseX::rho(interior)
-        READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior)
-        WRITES: cons_vector_pv(interior)
-        SYNC: cons_vector_pv
-      } "Tau clamp on the point values"
-      SCHEDULE AsterX_Resistive_RepairApplyHO AS AsterX_Resistive_TauClampApplyHO IN AsterX_Resistive_TauClampGroup AFTER AsterX_Resistive_TauClamp
-      {
-        LANG: C
-        READS: cons_vector_pv(everywhere) rhs_vector(everywhere) LOflag(everywhere) cons_vector(interior)
-        WRITES: cons_vector(interior)
-        SYNC: cons_vector
-      } "Carry the clamped tau to the cell averages (e13)"
-    }
-    else
-    {
-      SCHEDULE AsterX_Resistive_TauClamp IN AsterX_Resistive_TauClampGroup
-      {
-        LANG: C
-        READS: AsterMasks::aster_mask_vc(everywhere)
-        READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-        READS: cons_vector(interior) dB(interior) dEvec(interior) saved_prims(interior) cons_vector_pv(interior) dEvec_pv(interior)
-        READS: HydroBaseX::rho(interior)
-        READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior)
-        WRITES: cons_vector(interior)
-        SYNC: cons_vector
-      } "Tau clamp"
-    }
+    } "Repair at the end of a step"
   }
+  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTREGRID BEFORE AsterX_Resistive_EndOfStepRepair
+  {
+    LANG: C
+    OPTIONS: global
+  } "The next repair follows a regrid"
+  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTREGRID AFTER ODESolvers_PostStep BEFORE AsterX_LOFlagGroup
+  {
+  } "Repair after a regrid"
+  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTRESTRICT BEFORE AsterX_Resistive_EndOfStepRepair
+  {
+    LANG: C
+    OPTIONS: global
+  } "The next repair follows a restriction"
+  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep
+  {
+  } "Repair after a restriction"
+
   # CarpetX does not prolongate the per-step flags onto a new level; restart them as PRESTEP does.
   SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RegridResetFlags AT CCTK_POSTREGRID BEFORE ODESolvers_PostStep
   {
     LANG: C
     WRITES: Jbar_cond(everywhere) resistive_step_flagged(everywhere)
   } "Restart the conduction accumulator and the per-step flags after regrid"
-  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTREGRID AFTER ODESolvers_PostStep BEFORE AsterX_Resistive_EndOfStepRepair
-  {
-    LANG: C
-    OPTIONS: global
-  } "Repair after regrid"
-  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTREGRID AFTER ODESolvers_PostStep BEFORE AsterX_LOFlagGroup
-  {
-  } "Repair, report, boundary and Tmunu refresh"
-  SCHEDULE AsterX_Resistive_SetRepairMode AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep BEFORE AsterX_Resistive_EndOfStepRepair
-  {
-    LANG: C
-    OPTIONS: global
-  } "Repair after restrict"
-  SCHEDULE GROUP AsterX_Resistive_EndOfStepRepair AT CCTK_POSTRESTRICT AFTER ODESolvers_PostStep
-  {
-  } "Repair, report, boundary and Tmunu refresh"
-
   SCHEDULE AsterX_Resistive_ResetStage AT CCTK_POST_RECOVER_VARIABLES
   {
     LANG: C
@@ -759,10 +688,10 @@ SCHEDULE AsterX_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   SYNC: cons_vector cons_vector_pv dB 
 } "Compute conserved variables from primitive variables at initial"
 } else {
-  SCHEDULE AsterX_Prim2Con_Initial AS AsterX_Resistive_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
+  SCHEDULE AsterX_Resistive_Prim2Con_Initial IN AsterX_InitialGroup AFTER AsterX_CheckPrims
   {
     LANG: C
-    READS: ADMBaseX::metric(everywhere)
+    READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
     READS: HydroBaseX::rho(interior) HydroBaseX::vel(interior) HydroBaseX::eps(interior) HydroBaseX::press(interior) HydroBaseX::Bvec(interior)
     READS: HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
     READS: Evec(interior)
@@ -1063,13 +992,6 @@ SCHEDULE AsterX_ApplyOuterBCOnPrim IN AsterX_Con2PrimGroup AFTER AsterX_Con2Prim
     SCHEDULE GROUP AsterX_PVConsSolve IN AsterX_Resistive_PVSolve AFTER AsterX_SetConsIter WHILE AsterX::cons_pv_iter
     {
     } "Iteratively calculate point valued cons"
-    # (e13): keep the point values before the repair in rhs_vector (cons_pv_iter is 0 here).
-    SCHEDULE AsterX_SetPVConsnMinus1 AS AsterX_Resistive_RepairSnapshot IN AsterX_Resistive_EndOfStepRepair BEFORE AsterX_Resistive_RepairCells
-    {
-      LANG: C
-      READS: cons_vector(everywhere) cons_vector_pv(everywhere) cons_pv_iter(everywhere)
-      WRITES: rhs_vector(everywhere)
-    } "Keep the point values before the repair"
     SCHEDULE AsterX_Resistive_SetPVnMinus1 IN AsterX_PVConsSolve BEFORE AsterX_Resistive_SetPointValues
     {
       LANG: C

@@ -1,6 +1,5 @@
-// AsterX_InitElectricField: runs in CCTK_INITIAL, AsterX_InitialGroup,
-// AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial.
-//
+// Initial data of a resistive run, and the conversions of dEvec between cell averages and point
+// values.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -54,38 +53,46 @@ void refill_uncovered_ghosts(const cGH *const cctkGH, const int gi) {
 }
 } // namespace
 
+// Evec for initial_E_type = "ideal", E = -v x B, or "zero". With "test_specific" the initial
+// data thorn has written it.
+extern "C" void AsterX_Resistive_SetInitialE(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetInitialE;
+  DECLARE_CCTK_PARAMETERS;
+  const bool ideal = CCTK_EQUALS(initial_E_type, "ideal");
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_order();
+  grid.loop_int_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        vec<CCTK_REAL, 3> E{0, 0, 0};
+        if (ideal) {
+          const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+          const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
+          const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
+          E = -cross_up(m, v, B);
+        }
+        Evecx(p.I) = E(0);
+        Evecy(p.I) = E(1);
+        Evecz(p.I) = E(2);
+      });
+}
+
+// The densitized field from Evec, and the start values of the per-step bookkeeping.
 extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_InitElectricField;
-  DECLARE_CCTK_PARAMETERS;
-
-  // 0: ideal, E = -v x B; 1: zero; 2: test_specific, Evec as written by the initial data.
-  const int type = CCTK_EQUALS(initial_E_type, "ideal")  ? 0
-                   : CCTK_EQUALS(initial_E_type, "zero") ? 1
-                                                         : 2;
   *resistive_imex_stage = 0;
   *resistive_nflag_stage = 0;
   *resistive_nflag_after_repair = 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_order(); // gpu4 E2 (S3)
-
+  const int mio = metric_order();
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
-        const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
-        const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
-        const vec<CCTK_REAL, 3> E =
-            type == 0   ? -cross_up(m, v, B)
-            : type == 1 ? vec<CCTK_REAL, 3>{0, 0, 0}
-                        : vec<CCTK_REAL, 3>{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
-        Evecx(p.I) = E(0);
-        Evecy(p.I) = E(1);
-        Evecz(p.I) = E(2);
-        dEx(p.I) = dEx_pv(p.I) = m.sqrtg * E(0);
-        dEy(p.I) = dEy_pv(p.I) = m.sqrtg * E(1);
-        dEz(p.I) = dEz_pv(p.I) = m.sqrtg * E(2);
+        const CCTK_REAL s = cell_metric(alp, gf_beta, gf_g, p, mio).sqrtg;
+        dEx(p.I) = dEx_pv(p.I) = s * Evecx(p.I);
+        dEy(p.I) = dEy_pv(p.I) = s * Evecy(p.I);
+        dEz(p.I) = dEz_pv(p.I) = s * Evecz(p.I);
       });
-
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         Jbar_condx(p.I) = 0;
@@ -93,6 +100,38 @@ extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
         Jbar_condz(p.I) = 0;
         resistive_fail_streak(p.I) = 0;
         resistive_step_flagged(p.I) = 0;
+      });
+}
+
+// Conserved totals of the initial primitives and Evec. The point values are zero at second order.
+extern "C" void AsterX_Resistive_Prim2Con_Initial(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Prim2Con_Initial;
+  DECLARE_CCTK_PARAMETERS;
+  const bool ho = use_ho_fv;
+  const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
+  const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
+  const int mio = metric_order();
+  const vec<GF3D2<CCTK_REAL>, 7> U{dens, momx, momy, momz, tau, DYe, DEnt};
+  const vec<GF3D2<CCTK_REAL>, 7> U_pv{dens_pv, momx_pv, momy_pv, momz_pv,
+                                      tau_pv,  DYe_pv,  DEnt_pv};
+  grid.loop_int_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        const metric3 m = cell_metric(alp, gf_beta, gf_g, p, mio);
+        const vec<CCTK_REAL, 3> v{velx(p.I), vely(p.I), velz(p.I)};
+        const vec<CCTK_REAL, 3> B{Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)};
+        const vec<CCTK_REAL, 3> E{Evecx(p.I), Evecy(p.I), Evecz(p.I)};
+        const CCTK_REAL W = AsterUtils::calc_wlorentz(AsterUtils::calc_contraction(m.glo, v), v);
+        const prim_vars pv(rho(p.I), eps(p.I), Ye(p.I), press(p.I), 0, entropy(p.I), v, W, B);
+        const face_state c = cons_state(m, pv, em_state{E, B});
+        const vec<CCTK_REAL, 7> u{c.D,   c.S_lo(0),    c.S_lo(1),       c.S_lo(2),
+                                  c.tau, c.D * pv.Ye, pv.entropy * c.D};
+        for (int i = 0; i < 7; ++i) {
+          U(i)(p.I) = u(i);
+          U_pv(i)(p.I) = ho ? u(i) : 0;
+        }
+        dBx(p.I) = c.Bcons(0);
+        dBy(p.I) = c.Bcons(1);
+        dBz(p.I) = c.Bcons(2);
       });
 }
 
