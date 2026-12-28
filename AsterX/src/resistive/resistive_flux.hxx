@@ -69,8 +69,8 @@ physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em
 }
 
 // The HLL flux (a11): [a+ F_L + a- F_R - a+ a- (U_R - U_L)] / (a+ + a-). A one-sided fan
-// (a- = 0 or a+ = 0) returns the upwind flux itself, bit for bit, because x / x = 1: no
-// branches, so that loops over it vectorize.
+// (a- = 0 or a+ = 0) returns the upwind flux itself. It is selected, not computed: with
+// -ffast-math x / x need not be 1.
 struct hll_solver {
   CCTK_REAL a, b, d;
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline hll_solver(const CCTK_REAL ap,
@@ -79,7 +79,7 @@ struct hll_solver {
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
   operator()(const CCTK_REAL FL, const CCTK_REAL FR, const CCTK_REAL UL,
              const CCTK_REAL UR) const {
-    return a * FL + b * FR + d * (UR - UL);
+    return d < 0 ? a * FL + b * FR + d * (UR - UL) : b > 0 ? FR : FL;
   }
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
   operator()(const vec<CCTK_REAL, 3> &FL, const vec<CCTK_REAL, 3> &FR,
