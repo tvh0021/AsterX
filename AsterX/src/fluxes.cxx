@@ -1181,11 +1181,13 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
 }
 
 // Any face can fall back to the low-order method, so the grid needs the ghost zones of both
-// methods. The face-flux correction of hydro_correction_order, which use_ho_fv does not use, reads
-// the point fluxes of (order - 2) / 2 more faces on each side.
+// methods; ideal runs check only the first, as before resistive mode. The face-flux correction of
+// hydro_correction_order, which use_ho_fv does not use, reads the point fluxes of (order - 2) / 2
+// more faces on each side.
 void check_ghost_zones(const cGH *const cctkGH) {
   DECLARE_CCTK_PARAMETERS;
-  for (const char *const method : {reconstruction_method, loworder_method}) {
+  for (const char *const method :
+       {reconstruction_method, use_resistive ? loworder_method : reconstruction_method}) {
     const int need = Resistive::half_width(Resistive::recon_method(method)) +
                      (use_ho_fv ? 0 : (hydro_correction_order - 2) / 2);
     for (int d = 0; d < dim; ++d)
