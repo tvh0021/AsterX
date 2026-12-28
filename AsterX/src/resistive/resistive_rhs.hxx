@@ -87,8 +87,8 @@ CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void captured(const T &...) {}
 // f(row_point) on lo <= I < hi. On the CPU the inner loop vectorizes if f has no branches,
 // which the loops of PointDesc never do. f may not depend on the order of the points.
 template <typename F>
-CCTK_KERNEL void loop_rows(const Arith::vect<int, 3> &lo, const Arith::vect<int, 3> &hi,
-                           const F &f) {
+CCTK_KERNEL inline void loop_rows(const Arith::vect<int, 3> &lo, const Arith::vect<int, 3> &hi,
+                                  const F &f) {
   if (any(hi <= lo))
     return;
 #ifdef AMREX_USE_GPU

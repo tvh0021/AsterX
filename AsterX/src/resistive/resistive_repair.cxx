@@ -505,8 +505,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
 
   CCTK_VINFO("RESISTIVE-COUNTERS it=%d stage=%d flagged=%.0f adjusted=%.0f cap_hits=%.0f "
              "after_repair=0",
-             it, int(*resistive_imex_stage), a[k_stage + cnt_flagged],
-             a[k_stage + cnt_adjusted], a[k_stage + cnt_cap_hits]);
+             it, int(*resistive_imex_stage), a[k_stage + int(cnt_flagged)],
+             a[k_stage + int(cnt_adjusted)], a[k_stage + int(cnt_cap_hits)]);
   c = a + k_streak_cell;
   if (a[k_nlimit] > 0)
     CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d streak=%.0f >= %d in %.0f cells; one at "
