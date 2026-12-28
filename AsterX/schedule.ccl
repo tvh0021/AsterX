@@ -258,7 +258,7 @@ if (use_resistive)
     WRITES: HydroBaseX::temperature(interior) HydroBaseX::entropy(interior) HydroBaseX::Ye(interior)
     WRITES: zvec(interior) svec(interior) diagnostics(interior) con2prim_flag(interior)
     WRITES: resistive_c2p_outcome(interior) resistive_fail_streak(interior)
-    SYNC: saved_prims cons_vector_pv
+    SYNC: saved_prims diagnostics cons_vector_pv
   } "Recover failed cells again, with the tau clamp at the end of a step, or reset them; magnetization cap"
   if (use_ho_fv)
   {
