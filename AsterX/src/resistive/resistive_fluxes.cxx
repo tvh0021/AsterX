@@ -16,6 +16,7 @@
 #include "../hofv_options.hxx"
 #include "resistive_c2p.hxx"
 #include "resistive_flux.hxx"
+#include "resistive_grid.hxx"
 #include "resistive_rhs.hxx"
 #include "setup_eos.hxx"
 
@@ -323,11 +324,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
             const vect<int, dim> &I = f ? p.I : Im;
             PointDesc c = p;
             c.I = I;
-            metric3 mc;
-            mc.glo = calc_gamma_v2c<ORDER>(gf_g, c);
-            const CCTK_REAL det = calc_det(mc.glo);
-            mc.gup = calc_inv(mc.glo, det);
-            mc.sqrtg = std::sqrt(det);
+            const metric3 mc = cell_metric(alp, gf_beta, gf_g, c, ORDER);
             const CCTK_REAL h = (f ? 6 : -6) * CCTK_DELTA_TIME / p.DX[d];
             const CCTK_REAL D_min = mc.sqrtg * rho_atmosphere(p, f);
             const CCTK_REAL D_H = dens(I) + h * H[F_D], D_L = dens(I) + h * L[F_D];
