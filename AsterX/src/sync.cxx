@@ -393,8 +393,8 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   // the coarse level, which the line-average conversion in AsterX_RHS reads.
   // Keep the local values, as under subcycling: each level computes its own
   // edge field from its own fourth-order ghosts. All boxes compute the same
-  // values, so only the outer boundary conditions are left to apply.
-  const bool local = keep_local_edge_E();
+  // values except at uncovered faces, so only the outer boundary conditions are left to apply.
+  const bool local = keep_local_edge_E() && !uncovered;
   if (use_subcycling || uncovered || local) {
     if (!local)
       SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
