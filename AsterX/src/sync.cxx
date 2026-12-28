@@ -255,18 +255,14 @@ bool keep_local_edge_E() {
   return hofv_refinement() && ghext->num_levels() > 1;
 }
 
-// The fluxes of E and, with an evolved charge, those of Q and Psi_E, as AsterX_RestrictFluxes
-// treats the hydro fluxes. Jflux is not converted: it is built from cell averages (Q) or holds
-// the GLM face value psi_E-hat for the Ediag split.
+// The fluxes of E, as AsterX_RestrictFluxes treats the hydro fluxes.
 static void RestrictResistiveFluxes(const cGH *const cctkGH) {
   DECLARE_CCTK_PARAMETERS;
-  std::vector<int> groups;
-  for (const char *const name : {"Eflux", "Qflux", "PsiEflux", "Jflux"})
-    if (name[0] == 'E' || CCTK_EQUALS(resistive_charge_mode, "evolved"))
-      for (const char *const d : {"_x", "_y", "_z"})
-        groups.push_back(CCTK_GroupIndex(("AsterX::" + std::string(name) + d).c_str()));
+  static const std::vector<int> groups = {
+      CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
+      CCTK_GroupIndex("AsterX::Eflux_z")};
   if (fluxes_are_face_averages())
-    FluxesToFaceAverages({groups.begin(), groups.begin() + (groups.size() > 3 ? 9 : 3)}, -1);
+    FluxesToFaceAverages(groups, -1);
   RestrictFromAlignedChildren(cctkGH, groups);
   if (use_ho_fv || hydro_correction_order > 2)
     FillGhostsFromNeighbours(cctkGH, groups);

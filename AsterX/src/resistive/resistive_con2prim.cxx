@@ -56,17 +56,15 @@ extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
 // another level. These are the ghosts beyond a refinement boundary and, where the exchange
 // restricts E, the cells under a finer level. All other ghosts get the primitives of their
 // owner, or of the boundary condition, from AsterX_Resistive_ApplyOuterBC.
-// With an evolved charge the fourth-order point values are converted again: every cell.
 extern "C" void AsterX_Resistive_Con2PrimRefinement(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2PrimRefinement;
   DECLARE_CCTK_PARAMETERS;
-  const bool all = use_ho_fv && CCTK_EQUALS(resistive_charge_mode, "evolved");
   std::vector<amrex::Box> boxes = refinement_ghost_boxes(grid);
   if (!use_ho_fv) {
     const std::vector<amrex::Box> covered = covered_boxes(grid);
     boxes.insert(boxes.end(), covered.begin(), covered.end());
   }
-  if (boxes.empty() && !all)
+  if (boxes.empty())
     return;
   const amrex::Gpu::AsyncArray<amrex::Box> array(boxes.data(), boxes.size());
   const amrex::Box *const box = array.data();
@@ -74,7 +72,7 @@ extern "C" void AsterX_Resistive_Con2PrimRefinement(CCTK_ARGUMENTS) {
   const state_fields st = read_state(CCTK_PASS_CTOC);
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        if (all || is_covered(box, n, p.I))
+        if (is_covered(box, n, p.I))
           st.recover(p, st.load(p));
       });
 }

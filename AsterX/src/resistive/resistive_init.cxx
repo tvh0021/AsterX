@@ -65,7 +65,7 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_InitPointValues;
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = Qcons_pv(p.I) = psiE_pv(p.I) = 0;
+        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = 0;
       });
   grid.loop_all_device<0, 1, 1>(grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p)
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_x(p.I) = 0; });
@@ -95,36 +95,32 @@ extern "C" void AsterX_Resistive_SetCellAverage_Initial(CCTK_ARGUMENTS) {
 extern "C" void AsterX_Resistive_SetPVnMinus1(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPVnMinus1;
   DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
   const bool first = *cons_pv_iter == n_conspv_iters;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<const CCTK_REAL>, 5> pv{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv), cgf(Qcons_pv), cgf(psiE_pv)};
+  const vec<GF3D2<const CCTK_REAL>, 3> avg{dEx, dEy, dEz};
+  const vec<GF3D2<CCTK_REAL>, 3> scr{dExrhs, dEyrhs, dEzrhs};
+  const vec<GF3D2<const CCTK_REAL>, 3> pv{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)};
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        for (int d = 0; d < n; ++d)
+        for (int d = 0; d < 3; ++d)
           scr(d)(p.I) = first ? avg(d)(p.I) : pv(d)(p.I);
-        if (n == 3)
-          Qcons_pv(p.I) = psiE_pv(p.I) = 0;
       });
 }
 
-// (e2): one pass of the PV solve for dEvec (evolved: also Qcons, psi_E),
+// (e2): one pass of the PV solve for dEvec,
 // pv = avg - theta_c L(scratch)/24, with the one-sided form in the
 // physical outer ghosts (gpu4 C2). Fourth-order runs only.
 extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPointValues;
   DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
   const bool fb = shock_pv_fallback;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<const CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<CCTK_REAL>, 5> pv{dEx_pv, dEy_pv, dEz_pv, Qcons_pv, psiE_pv};
+  const vec<GF3D2<const CCTK_REAL>, 3> avg{dEx, dEy, dEz};
+  const vec<GF3D2<const CCTK_REAL>, 3> scr{dExrhs, dEyrhs, dEzrhs};
+  const vec<GF3D2<CCTK_REAL>, 3> pv{dEx_pv, dEy_pv, dEz_pv};
   constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
   grid.loop_allmn_device<1, 1, 1>(
       grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool thetac = LOflag(p.I) == 0.0 || !fb;
-        for (int d = 0; d < n; ++d)
+        for (int d = 0; d < 3; ++d)
           pv(d)(p.I) = avg(d)(p.I) - thetac * one_over_24 * AsterUtils::laplace_3d(scr(d), p);
       });
   // gpu4 C2: one-sided deconvolution at physical outer ghosts; a copy across inter-process
@@ -136,14 +132,35 @@ extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
         vect<int, dim> side;
         if (HofvGhost::outer_stencil(p, lsh, per, side)) {
           const bool thetac = LOflag(p.I) == 0.0 || !fb;
-          for (int d = 0; d < n; ++d)
+          for (int d = 0; d < 3; ++d)
             pv(d)(p.I) = avg(d)(p.I) -
                          thetac * one_over_24 * HofvGhost::outer_laplace(scr(d), p, side);
           return;
         }
-        for (int d = 0; d < n; ++d)
+        for (int d = 0; d < 3; ++d)
           pv(d)(p.I) = avg(d)(p.I);
       });
+}
+
+// (e11): Qface_low_k = 1 on a shock face (LOflag > 0 on either side); faces whose four-point
+// stencil I-2..I+1 leaves the box keep the second-order value. The box is [0, lsh), not the CPU
+// tile that clips p.loop_min/max (a tile seam is not a box edge).
+template <int k, typename Grid>
+void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const CCTK_REAL> &LO) {
+  const int nk = grid.lsh[k];
+  grid.template loop_all_device<k != 0, k != 1, k != 2>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        Lk(p.I) = p.I[k] - 2 < 0 || p.I[k] + 1 > nk - 2 || LO(p.I - p.DI[k]) > 0 ||
+                  LO(p.I) > 0;
+      });
+}
+
+// (e11) (HOFV): the charge face masks, after the PV solve of every PostStep.
+extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetQfaceLow;
+  qface_low<0>(grid, Qface_low_x, LOflag);
+  qface_low<1>(grid, Qface_low_y, LOflag);
+  qface_low<2>(grid, Qface_low_z, LOflag);
 }
 
 } // namespace AsterX

@@ -1,7 +1,6 @@
 // Implicit-stage schedule routines
 // (CCTK_PRESTEP, ODESolvers_ImplicitRHS, ODESolvers_ImplicitStep); equation set (b8), (c5),
 // (c8); stage counters reported in the RESISTIVE-COUNTERS line.
-// Second order, derived charge. The evolved-charge steps and the HOFV arm are in other files.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -87,7 +86,6 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_E{dEx, dEy, dEz};
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Epv{dEx_pv, dEy_pv, dEz_pv};
   const vec<GF3D2<CCTK_REAL>, 3> gf_rhs{dExrhs, dEyrhs, dEzrhs};
-  const vec<GF3D2<CCTK_REAL>, 3> gf_J{Jccx, Jccy, Jccz}; // for the evolved charge
   const vec<GF3D2<CCTK_REAL>, 3> gf_Jbar{Jbar_condx, Jbar_condy, Jbar_condz};
   const state_fields st = read_state(CCTK_PASS_CTOC);
   grid.loop_int_device<1, 1, 1>(
@@ -118,7 +116,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
           J += conduction_current(c.m, pv.vel, pv.w_lor, sigma, er);
         }
         for (int d = 0; d < 3; ++d) {
-          gf_rhs(d)(p.I) = gf_J(d)(p.I) = R(d);
+          gf_rhs(d)(p.I) = R(d);
           gf_Jbar(d)(p.I) += bw * J(d);
         }
       });
@@ -162,7 +160,7 @@ extern "C" void AsterX_Resistive_KeepPointValues(CCTK_ARGUMENTS) {
 // eps = 1/3 (2D) or 1/2 (3D) at the grid frequency. The solve does not see r. With an explicit
 // stage 0, r would reach the next step multiplied by about eps^(n+1) sigma dt and grow without
 // bound once that exceeds 1. r therefore takes the linear part of the same solve at the solved
-// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond and Jvec_cc; stage 0 has the
+// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond; stage 0 has the
 // matching explicit source. A_d does not commute with a varying Ohm coefficient, which leaves a
 // small floor of low order in time with n = 1 (KNOWN-LIMITATIONS-resistive.md, section 6).
 //
@@ -191,7 +189,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Epv{dEx_pv, dEy_pv, dEz_pv};
   const vec<GF3D2<CCTK_REAL>, 3> gf_E{dEx, dEy, dEz};
   const vec<GF3D2<CCTK_REAL>, 3> gf_dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
-  const vec<GF3D2<CCTK_REAL>, 3> gf_J{Jccx, Jccy, Jccz}; // -(calE - calE_*)/h
   const vec<GF3D2<CCTK_REAL>, 3> gf_Jbar{Jbar_condx, Jbar_condy, Jbar_condz};
   vect<int, dim> lo, hi;
   grid.box_int<1, 1, 1>(grid.nghostzones, lo, hi);
@@ -263,8 +260,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
             gf_E(d)(p.I) = dE(d);
           else if (relax_rest)
             gf_E(d)(p.I) += dr(d);
-          // Under use_ho_fv ImplicitStep_Write adds the part of the increment.
-          gf_J(d)(p.I) = -(ho ? dr(d) : dp(d)) / h;
           gf_Jbar(d)(p.I) += bw * J(d);
         }
         c.E = dE / s;
@@ -284,18 +279,14 @@ extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
   CarpetX::SyncGroupsByDirI(cctkGH, 1, &gi, nullptr);
 }
 
-// (e5) under use_ho_fv: the point values take the increment everywhere, the averages A_d of it,
-// and the evolved stage current is the cell average -A_d(increment)/h plus the current of the
-// relaxed rest, which the solve stored.
+// (e5) under use_ho_fv: the point values take the increment everywhere, the averages A_d of it.
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;
-  const CCTK_REAL h = CCTK_DELTA_TIME;
   const bool fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
   const vec<GF3D2<CCTK_REAL>, 3> E{dEx, dEy, dEz};
   const vec<GF3D2<CCTK_REAL>, 3> Epv{dEx_pv, dEy_pv, dEz_pv};
-  const vec<GF3D2<CCTK_REAL>, 3> J{Jccx, Jccy, Jccz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         const bool theta_c = LOflag(p.I) == 0 || !fb;
@@ -303,7 +294,6 @@ extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
           const CCTK_REAL a = hofv_cell_avg_Ad(dp(d), p, theta_c);
           if (a != 0)
             E(d)(p.I) += a;
-          J(d)(p.I) -= a / h;
         }
       });
   grid.loop_all_device<1, 1, 1>(
