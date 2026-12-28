@@ -16,9 +16,10 @@ using namespace EOSX;
 using namespace Arith;
 using namespace AsterUtils;
 
-// Cell averages of the conserved variables from their point values: in every cell if `all`,
-// where the caller has not declared con2prim_flag, else where the recovery changed a value of the stencil.
-static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
+// Cell averages of the conserved variables from their point values: in every cell if `all`, else
+// where the recovery changed a value of the stencil. With `copy`, which reads con2prim_flag, a
+// changed cell of low order takes its point value.
+static void set_cell_averages(CCTK_ARGUMENTS, const bool all, const bool copy) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_SetCellAverage;
   DECLARE_CCTK_PARAMETERS;
 
@@ -42,7 +43,7 @@ static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
                                      (con2prim_flag(p.I - p.DI[1]) >= 6) ||
                                      (con2prim_flag(p.I + p.DI[2]) >= 6) ||
                                      (con2prim_flag(p.I - p.DI[2]) >= 6);
-        if (!all && (con2prim_flag(p.I) >= 6) &&
+        if (copy && (con2prim_flag(p.I) >= 6) &&
             ((LOflag(p.I) > 0.0) && shock_pv_fallback)) {
           dens(p.I) = dens_pv(p.I);
           momx(p.I) = momx_pv(p.I);
@@ -93,12 +94,14 @@ static void set_cell_averages(CCTK_ARGUMENTS, const bool all) {
 }
 
 extern "C" void AsterX_SetCellAverage(CCTK_ARGUMENTS) {
-  set_cell_averages(CCTK_PASS_CTOC, cctkGH->cctk_iteration == 0);
+  DECLARE_CCTK_PARAMETERS;
+  const bool first = cctkGH->cctk_iteration == 0;
+  set_cell_averages(CCTK_PASS_CTOC, first, !(first && use_resistive));
 }
 
 // At initial data and at delayed magnetic seeding, where cctk_iteration > 0
 extern "C" void AsterX_SetCellAverage_Initial(CCTK_ARGUMENTS) {
-  set_cell_averages(CCTK_PASS_CTOC, true);
+  set_cell_averages(CCTK_PASS_CTOC, true, false);
 }
 
 extern "C" void AsterX_InitPointValues(CCTK_ARGUMENTS) {
