@@ -266,63 +266,80 @@ void interpolate_from_coarse(const LevelData &leveldata, const std::vector<int> 
   }
 }
 
+// The conversion of groups with the same centring on one level
+struct Part {
+  const LevelData &leveldata;
+  const std::vector<int> &groups;
+  const ExtendedBoxes &ext;
+  MultiFab values; // the averages, then two iterates that swap roles
+  int valid;       // the layers of ghosts in which the newest iterate is up to date
+};
+
 // Apply the boundary conditions. Where a box ends with its array and no other box goes on, set the
 // ghosts so that the centred second difference is the one-sided 2 f0 - 5 f1 + 4 f2 - f3.
-void fill_outer_ghosts(const LevelData &leveldata, const std::vector<int> &groups,
-                       const ExtendedBoxes &ext, MultiFab &values, const int first) {
-  const auto info = amrex::MFItInfo().UseDefaultStream().DisableDeviceSync();
-  for (amrex::MFIter mfi(values, info); mfi.isValid(); ++mfi) {
-    const amrex::Box array_box = field(leveldata, groups[0])[mfi.index()].box();
-    for (amrex::OrientationIter it; it; ++it) {
-      const int d = it().coordDir();
-      if (values.ixType().nodeCentered(d) || mfi.validbox()[it()] != array_box[it()])
-        continue;
-      const IntVect in = IntVect::TheDimensionVector(d) * (it().isLow() ? 1 : -1);
-      const auto beyond = ext.beyond.const_array(mfi);
-      const auto f = values.array(mfi, first);
-      amrex::ParallelFor(amrex::adjCell(ext.grown.back().box(mfi.index()), it()), ext.ncomp,
-                         [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
-                           const IntVect I(i, j, k);
-                           if (beyond(I))
-                             f(I, n) = 4 * f(I + in, n) - 6 * f(I + 2 * in, n) +
-                                       4 * f(I + 3 * in, n) - f(I + 4 * in, n);
-                         });
-    }
+void fill_outer_ghosts(std::vector<Part> &parts, const int iterate) {
+  for (Part &part : parts) {
+    const MultiFab &mfab = field(part.leveldata, part.groups[0]);
+    for (const int box : part.values.IndexArray())
+      for (amrex::OrientationIter it; it; ++it) {
+        const int d = it().coordDir();
+        if (mfab.ixType().nodeCentered(d) || part.values.box(box)[it()] != mfab[box].box()[it()])
+          continue;
+        const IntVect in = IntVect::TheDimensionVector(d) * (it().isLow() ? 1 : -1);
+        const auto beyond = part.ext.beyond.const_array(box);
+        const auto f = part.values.array(box, iterate * part.ext.ncomp);
+        const amrex::Box layer = amrex::adjCell(part.ext.grown.back().box(box), it());
+        amrex::ParallelFor(layer, part.ext.ncomp,
+                           [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) noexcept {
+                             const IntVect I(i, j, k);
+                             if (beyond(I))
+                               f(I, n) = 4 * f(I + in, n) - 6 * f(I + 2 * in, n) +
+                                         4 * f(I + 3 * in, n) - f(I + 4 * in, n);
+                           });
+      }
   }
-  if (!ext.at_domain_edge)
-    return;
   CarpetX::synchronize();
-  int next = first;
-  for (const int gi : groups) {
-    MultiFab part(values, amrex::make_alias, next, field(leveldata, gi).nComp());
-    leveldata.groupdata.at(gi)->apply_boundary_conditions(part);
-    next += part.nComp();
+  for (Part &part : parts) {
+    // On an unrefined level without open faces the averages have all ghosts.
+    const bool filled = iterate == 0 && part.leveldata.level == 0 && !part.ext.extended();
+    if (filled || !part.ext.at_domain_edge)
+      continue;
+    int next = iterate * part.ext.ncomp;
+    for (const int gi : part.groups) {
+      MultiFab alias(part.values, amrex::make_alias, next, field(part.leveldata, gi).nComp());
+      part.leveldata.groupdata.at(gi)->apply_boundary_conditions(alias);
+      next += alias.nComp();
+    }
   }
   CarpetX::synchronize();
 }
 
-// out = in + residual * (avg - A in) + momentum * (in - old) in the boxes of `shape`. The averages
-// and the iterates `in`, `old` and `out` are parts of `values`. `out` may be `old`.
-void apply_pass(const amrex::iMultiFab &shape, MultiFab &values, const Pass pass, const int in,
-                const int old, const int out, const MultiFab &flag, const bool masked) {
+// out = in + residual * (avg - A in) + momentum * (in - old) in one layer of ghosts less than is
+// valid. `out` may be `old`.
+void apply_pass(Part &part, const Pass pass, const int in, const int old, const int out,
+                const bool masked) {
+  static const int flag_group = CCTK_GroupIndex("AsterX::LOflag");
+  const amrex::iMultiFab &shape = part.ext.grown.at(--part.valid);
+  const int ncomp = part.ext.ncomp;
   // A zero step removes the second difference along the normal of a face.
   const int di = shape.ixType().cellCentered(0);
   const int dj = shape.ixType().cellCentered(1);
   const int dk = shape.ixType().cellCentered(2);
-  const auto arrays = values.arrays();
-  const auto flags = flag.const_arrays();
+  const auto arrays = part.values.arrays();
+  const auto flags = field(part.leveldata, flag_group).const_arrays();
   amrex::ParallelFor(
-      shape, IntVect(0), values.nComp() / 3,
+      shape, IntVect(0), ncomp,
       [=] AMREX_GPU_DEVICE(int b, int i, int j, int k, int n) noexcept {
         const auto &f = arrays[b];
-        const int m = in + n;
+        const int m = in * ncomp + n;
         const CCTK_REAL u = f(i, j, k, m);
         const CCTK_REAL lap = (f(i - di, j, k, m) - 2 * u + f(i + di, j, k, m)) +
                               (f(i, j - dj, k, m) - 2 * u + f(i, j + dj, k, m)) +
                               (f(i, j, k - dk, m) - 2 * u + f(i, j, k + dk, m));
         const CCTK_REAL theta = masked && flags[b](i, j, k) != 0 ? 0 : 1;
-        f(i, j, k, out + n) = u + pass.residual * (f(i, j, k, n) - u - theta * lap / 24) +
-                              pass.momentum * (u - f(i, j, k, old + n));
+        f(i, j, k, out * ncomp + n) =
+            u + pass.residual * (f(i, j, k, n) - u - theta * lap / 24) +
+            pass.momentum * (u - f(i, j, k, old * ncomp + n));
       });
 }
 
@@ -331,76 +348,71 @@ void apply_pass(const amrex::iMultiFab &shape, MultiFab &values, const Pass pass
 void convert(const std::vector<std::vector<int>> &from, const std::vector<std::vector<int>> &to,
              const int old_passes, const Edge edge) {
   DECLARE_CCTK_PARAMETERS;
-  static const int flag_group = CCTK_GroupIndex("AsterX::LOflag");
   assert(CarpetX::ghext->num_patches() == 1);
   const bool faces = edge == Edge::convert_all;
   const std::vector<Pass> passes =
       old_passes > 0 ? solver_passes(old_passes, faces ? 2 : 3) : std::vector<Pass>{{-1, 0}};
-  // A named level type, not auto: nvcc refuses a device lambda inside a generic lambda.
-  CarpetX::active_levels->loop_coarse_to_fine([&](LevelData &leveldata) {
-    const bool refined = leveldata.level > 0;
-    const bool interpolated = refined && edge == Edge::from_coarse;
-    const int nghosts = field(leveldata, to[0][0]).nGrow();
-    const int layers = refined && !interpolated ? nghosts - (edge == Edge::keep_outermost) : 0;
-    // For each entry the averages, then two iterates that swap roles
-    std::vector<MultiFab> values(to.size());
-    std::vector<const ExtendedBoxes *> ext;
-    // The layers of ghosts in which the newest iterate is up to date: at first all, since the
-    // averages were exchanged. Outside the level, though, boxes may differ, except in face averages
-    // beyond an edge, which are the curl of an interpolated potential.
-    int valid = nghosts;
-    for (std::size_t s = 0; s < to.size(); ++s) {
-      ext.push_back(&extended_boxes(leveldata, to[s], layers, false));
-      if (!ext[s]->cuboid || (ext[s]->extended() && (!faces || ext[s]->at_domain_edge)))
-        valid = 0;
-      if (interpolated)
-        interpolate_from_coarse(leveldata, from[s], to[s]);
-      values[s].define(ext[s]->beyond.boxArray(), ext[s]->beyond.DistributionMap(),
-                       3 * ext[s]->ncomp, nghosts);
-      // On a refined level some ghosts of the iterates keep the values that they get here.
-      for (int n = 0; n < (refined ? 3 : 1); ++n)
-        copy(leveldata, interpolated ? to[s] : from[s], values[s], n * ext[s]->ncomp, {},
-             false);
-    }
-    // An exchange of three layers serves three passes and needs both iterates.
-    const int halo = ext[0]->cuboid && edge != Edge::keep_outermost ? 3 : 1;
-    const auto exchange = [&](const int first, const int niterates, const int nlayers) {
-      for (MultiFab &x : values)
-        x.FillBoundary_nowait(first * x.nComp() / 3, niterates * x.nComp() / 3, IntVect(nlayers),
-                              geometry(leveldata).periodicity(), nlayers == 1);
-      for (MultiFab &x : values)
-        x.FillBoundary_finish();
-    };
-    for (int k = 0; k < int(passes.size()); ++k) {
-      const int in = k == 0 ? 0 : 2 - k % 2;
-      const int out = 1 + k % 2;
-      if (valid == 0) {
-        const bool both = halo == 3 && k > 0;
-        exchange(both ? 1 : in, both ? 2 : 1, halo);
-        valid = halo;
-      }
-      --valid;
-      for (std::size_t s = 0; s < to.size(); ++s) {
-        const int ncomp = ext[s]->ncomp;
-        // On an unrefined level without open faces the averages have all ghosts.
-        if (k > 0 || refined || ext[s]->extended())
-          fill_outer_ghosts(leveldata, to[s], *ext[s], values[s], in * ncomp);
-        // The first passes have no momentum, and `out` holds no iterate yet.
-        apply_pass(ext[s]->grown.at(valid), values[s], passes[k], in * ncomp,
-                   (k < 2 ? in : out) * ncomp, out * ncomp, field(leveldata, flag_group),
-                   !faces && shock_pv_fallback);
-      }
-    }
-    const int result = 2 - passes.size() % 2;
-    exchange(result, 1, nghosts);
-    for (std::size_t s = 0; s < to.size(); ++s) {
-      copy(leveldata, to[s], values[s], result * ext[s]->ncomp, {}, true);
-      CarpetX::synchronize();
-      for (const int gi : to[s])
-        leveldata.groupdata.at(gi)->apply_boundary_conditions(field(leveldata, gi));
-    }
-    CarpetX::synchronize();
+  // All levels share each round of messages, unless they need the result on the coarser level.
+  std::vector<std::vector<const LevelData *>> rounds;
+  CarpetX::active_levels->loop_coarse_to_fine([&](const LevelData &leveldata) {
+    if (rounds.empty() || edge == Edge::from_coarse)
+      rounds.emplace_back();
+    rounds.back().push_back(&leveldata);
   });
+  for (const auto &levels : rounds) {
+    std::vector<Part> parts;
+    for (const LevelData *const level : levels) {
+      const bool refined = level->level > 0;
+      const bool interpolated = refined && edge == Edge::from_coarse;
+      const int nghosts = field(*level, to[0][0]).nGrow();
+      const int layers = refined && !interpolated ? nghosts - (edge == Edge::keep_outermost) : 0;
+      for (std::size_t s = 0; s < to.size(); ++s) {
+        const ExtendedBoxes &ext = extended_boxes(*level, to[s], layers, false);
+        if (interpolated)
+          interpolate_from_coarse(*level, from[s], to[s]);
+        // The averages were exchanged. Outside the level, though, boxes may differ, except in face
+        // averages beyond an edge, which are the curl of an interpolated potential.
+        const bool valid = ext.cuboid && (!ext.extended() || (faces && !ext.at_domain_edge));
+        parts.push_back({*level, to[s], ext, {}, valid ? nghosts : 0});
+        MultiFab &values = parts.back().values;
+        values.define(ext.beyond.boxArray(), ext.beyond.DistributionMap(), 3 * ext.ncomp, nghosts);
+        // On a refined level some ghosts of the iterates keep the values that they get here.
+        for (int n = 0; n < (refined ? 3 : 1); ++n)
+          copy(*level, interpolated ? to[s] : from[s], values, n * ext.ncomp, {}, false);
+      }
+    }
+    int in = 0; // the newest iterate
+    for (std::size_t k = 0;; ++k) {
+      const bool finished = k == passes.size();
+      for (Part &part : parts)
+        if (part.valid == 0 || finished) {
+          // An exchange of three layers serves three passes and needs both iterates.
+          const int halo = part.ext.cuboid && edge != Edge::keep_outermost ? 3 : 1;
+          const bool both = halo == 3 && k > 0 && !finished;
+          part.valid = finished ? part.values.nGrow() : halo;
+          part.values.FillBoundary_nowait(
+              (both ? 1 : in) * part.ext.ncomp, (both ? 2 : 1) * part.ext.ncomp,
+              IntVect(part.valid), geometry(part.leveldata).periodicity(), part.valid == 1);
+        }
+      for (Part &part : parts)
+        part.values.FillBoundary_finish();
+      if (finished)
+        break;
+      fill_outer_ghosts(parts, in);
+      const int out = 1 + k % 2;
+      // The first passes have no momentum, and `out` holds no iterate yet.
+      for (Part &part : parts)
+        apply_pass(part, passes[k], in, k < 2 ? in : out, out, !faces && shock_pv_fallback);
+      in = out;
+    }
+    for (Part &part : parts)
+      copy(part.leveldata, part.groups, part.values, in * part.ext.ncomp, {}, true);
+    CarpetX::synchronize();
+    for (const Part &part : parts)
+      for (const int gi : part.groups)
+        part.leveldata.groupdata.at(gi)->apply_boundary_conditions(field(part.leveldata, gi));
+    CarpetX::synchronize();
+  }
 }
 } // namespace
 
