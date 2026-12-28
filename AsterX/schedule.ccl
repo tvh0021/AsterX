@@ -315,7 +315,7 @@ if (use_resistive)
       SCHEDULE AsterX_Resistive_RepairCells AS AsterX_Resistive_ClampCells AT CCTK_EVOL AFTER (ODESolvers_Solve ODESolvers_Solve_Subcycling ODESolvers_CalledBySolve) BEFORE AsterX_Resistive_EndOfStepRepair
       {
         LANG: C
-        READS: AsterMasks::aster_mask_cc(interior) HydroBaseX::rho(interior) saved_prims(interior)
+        READS: AsterMasks::aster_mask_cc(interior) HydroBaseX::rho(interior) HydroBaseX::press(interior) diagnostics(interior) saved_prims(interior)
         READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
         READS: cons_vector(interior) dB(interior) dEvec(interior)
         READS: resistive_c2p_outcome(interior) resistive_step_flagged(interior)
