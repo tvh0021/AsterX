@@ -11,8 +11,8 @@
 // each box is extended into its ghosts, so that every point belongs to a box and an ordinary
 // exchange gives all copies one value. The result does not depend on the box layout.
 // Exchanges cost more than arithmetic on GPUs. So a pass also computes ghosts that other boxes
-// hold, one layer less in each pass, and several passes follow one exchange. The kernels all run
-// in the default stream and need no synchronization among themselves.
+// hold, one layer less in each pass, and several passes follow one exchange. All kernels run in
+// the default stream and need no synchronization among themselves.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -75,13 +75,10 @@ struct Outside {
 struct ExtendedBoxes {
   amrex::BoxArray level;
   int ncomp = 0;       // of all groups
-  bool open = false;   // extended beyond an outer face
   bool at_domain_edge; // some box is
   bool cuboid;         // the level is one cuboid, so all boxes end at the same outer faces
-  // The extended boxes, grown by 0, 1, ... layers into the other boxes, without data
-  std::vector<amrex::iMultiFab> grown;
-  // On the extended boxes: 1 in the ghosts that no box holds. It also keeps AMReX's cached
-  // communication patterns alive.
+  std::vector<amrex::iMultiFab> grown; // by 0, 1, ... layers into other boxes, without data
+  // On the extended boxes: 1 in ghosts that no box holds. It also keeps AMReX's caches alive.
   amrex::iMultiFab beyond;
   Outside ghosts; // for all ghosts outside the level
   Outside owned;  // for those in the extended box of the same array
@@ -124,7 +121,6 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
           open |= symmetries[side][d] == CarpetX::symmetry_t::none &&
                   leveldata.groupdata.at(gi)->boundaries[side][d] == CarpetX::boundary_t::none;
         box.grow(face, open ? nghosts[d] : 0);
-        ext.open |= open;
       } else if (edge > 0 && !cells.contains(amrex::adjCell(cells[n], face, edge)))
         box.grow(face, edge);
     }
@@ -327,12 +323,12 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
     std::vector<MultiFab> values(to.size());
     std::vector<const ExtendedBoxes *> ext;
     // The layers of ghosts in which the newest iterate is up to date. The averages have been
-    // exchanged. Beyond an edge the face averages are the curl of an interpolated potential, which
-    // is the same in all boxes; other averages outside the level need not be.
+    // exchanged. Outside the level only the face averages beyond an edge are known to be the same
+    // in all boxes: they are the curl of an interpolated potential.
     int valid = nghosts;
     for (std::size_t s = 0; s < to.size(); ++s) {
       ext.push_back(&extended_boxes(leveldata, to[s], layers, false));
-      if (!ext[s]->cuboid || ext[s]->open || (ext[s]->extended() && !faces))
+      if (!ext[s]->cuboid || (ext[s]->extended() && (!faces || ext[s]->at_domain_edge)))
         valid = 0;
       if (interpolated)
         interpolate_from_coarse(leveldata, from[s], to[s]);
@@ -344,7 +340,9 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
              false);
     }
     // An exchange of three layers needs both iterates, one of two layers only the newest.
-    const int halo = ext[0]->cuboid ? (faces ? 3 : 2) : 1;
+    int halo = faces ? 3 : 2;
+    if (!ext[0]->cuboid || edge == Edge::keep_outermost)
+      halo = 1;
     const auto exchange = [&](const int first, const int niterates, const int nlayers) {
       for (MultiFab &x : values)
         x.FillBoundary_nowait(first * x.nComp() / 3, niterates * x.nComp() / 3, IntVect(nlayers),
