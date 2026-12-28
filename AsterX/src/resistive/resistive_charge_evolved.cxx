@@ -277,22 +277,4 @@ extern "C" void AsterX_Resistive_UpdateQconsImplicit(CCTK_ARGUMENTS) {
       });
 }
 
-// Fill cell q = Q/s and psi_E = Psi_E/s everywhere before AsterX_Resistive_Fluxes
-// stencil-reads them across CarpetX tile boundaries.
-extern "C" void AsterX_Resistive_PrepareChargeFlux(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_PrepareChargeFlux;
-  DECLARE_CCTK_PARAMETERS;
-  const vec<GF3D2<const CCTK_REAL>, dim> gf_beta{betax, betay, betaz};
-  const smat<GF3D2<const CCTK_REAL>, dim> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const bool ho = use_ho_fv;
-  const int mio = metric_order(); // gpu4 E2 (S3)
-  grid.loop_all_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const CCTK_REAL s = cell_metric(alp, gf_beta, gf_g, p, mio).sqrtg;
-        Jccx(p.I) = (ho ? cgf(Qcons_pv) : cgf(Qcons))(p.I) / s;
-        Jccy(p.I) = (ho ? cgf(psiE_pv) : cgf(psiE))(p.I) / s;
-        Jccz(p.I) = 0;
-      });
-}
-
 } // namespace AsterX

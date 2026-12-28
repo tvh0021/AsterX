@@ -1,6 +1,6 @@
-// Face fluxes of resistive runs: the light-cone HLL flux (a11) of the fluid, E and, with an
-// evolved charge, Q and Psi_E, from reconstructed primitives, E and staggered B. The magnetic
-// flux is formed only where flux-CT reads it (!upwind_edges()).
+// Face fluxes of resistive runs: the light-cone HLL flux (a11) of the fluid and E, from
+// reconstructed primitives, E and staggered B. The magnetic flux is formed only where flux-CT
+// reads it (!upwind_edges()).
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -35,31 +35,26 @@ enum class velocity_var { v, z, s };
 using sides = std::array<CCTK_REAL, 2>; // left and right state of a face
 
 // Reconstructed variables of a face
-enum { RHO, ENTROPY, YE, HEAT, U, B = U + 3, E = B + 2, CHARGE = E + 3, PSI, NVARS };
-template <int n> using face_states = std::array<sides, n>;
+enum { RHO, ENTROPY, YE, HEAT, U, B = U + 3, E = B + 2, NVARS = E + 3 };
+using face_states = std::array<sides, NVARS>;
 
-// All fluxes of one face. The passive scalars ride on the D flux, F(D X) = F_D X per side;
-// psihat is the face value of psi_E in the GLM part of the E flux.
+// All fluxes of one face. The passive scalars ride on the D flux, F(D X) = F_D X per side.
 struct all_fluxes {
   face_state F;
-  CCTK_REAL DEnt, DYe, psihat;
+  CCTK_REAL DEnt, DYe;
 };
 
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline all_fluxes
 light_cone_flux(const int dir, const metric3 &m, const CCTK_REAL ap, const CCTK_REAL am,
                 const prim_vars &pL, const prim_vars &pR, const vec<CCTK_REAL, 3> &EL,
-                const vec<CCTK_REAL, 3> &ER, const sides &q, const sides &psi) {
+                const vec<CCTK_REAL, 3> &ER) {
   face_state UL, UR;
-  const face_state FL =
-      physical_flux(dir, m, pL, em_state{EL, pL.Bvec}, q[0], m.sqrtg * psi[0], UL);
-  const face_state FR =
-      physical_flux(dir, m, pR, em_state{ER, pR.Bvec}, q[1], m.sqrtg * psi[1], UR);
+  const face_state FL = physical_flux(dir, m, pL, em_state{EL, pL.Bvec}, 0, 0, UL);
+  const face_state FR = physical_flux(dir, m, pR, em_state{ER, pR.Bvec}, 0, 0, UR);
   const hll_solver hll(ap, am);
-  const CCTK_REAL zero = 0;
   return {hll_flux(FL, FR, UL, UR, -am, ap),
           hll(FL.D * pL.entropy, FR.D * pR.entropy, UL.D * pL.entropy, UR.D * pR.entropy),
-          hll(FL.D * pL.Ye, FR.D * pR.Ye, UL.D * pL.Ye, UR.D * pR.Ye),
-          hll(psi[0], psi[1], zero, zero)};
+          hll(FL.D * pL.Ye, FR.D * pR.Ye, UL.D * pL.Ye, UR.D * pR.Ye)};
 }
 
 // Not inlined: a kernel with one copy of every method per call would take minutes to compile.
@@ -79,13 +74,12 @@ struct redo_mask {
 // R >= 0, a method of with_scheme: every face at high order, and the mask is set.
 // R = -1: the faces of the mask, or all of them if `all`, with any method, the low-order
 // fallbacks and the positivity limiter. ORDER: of the metric interpolation.
-template <int d, int R, int ORDER, bool evolved, typename EOS>
+template <int d, int R, int ORDER, typename EOS>
 void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
                  const redo_mask &redo, const bool all) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Fluxes;
   DECLARE_CCTK_PARAMETERS;
   constexpr int j = (d + 1) % 3, k = (d + 2) % 3;
-  constexpr int nvars = evolved ? int(NVARS) : int(CHARGE);
 
   const vec<GFc, 3> gf_beta{betax, betay, betaz};
   const smat<GFc, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
@@ -100,12 +94,9 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
   const vec<GFc, 3> gf_mom{momx, momy, momz};
   const GFc gf_dB = vec<GFc, 3>{dBx_stag, dBy_stag, dBz_stag}(d);
   const GFc gf_dB_fa = vec<GFc, 3>{dBx_stag_fa, dBy_stag_fa, dBz_stag_fa}(d);
-  // AsterX_Resistive_PrepareChargeFlux: q and psi_E of every cell
-  const GFc gf_q(Jccx.layout, Jccx.ptr);
-  const GFc gf_psi(Jccy.layout, Jccy.ptr);
   const GFc gf_heat = reconstruct_with_temperature ? temperature : press;
   const std::array<GFc, NVARS> vars{rho,     entropy, Ye,      gf_heat, gf_u(0), gf_u(1), gf_u(2),
-                                    gf_B(j), gf_B(k), gf_E(0), gf_E(1), gf_E(2), gf_q,    gf_psi};
+                                    gf_B(j), gf_B(k), gf_E(0), gf_E(1), gf_E(2)};
 
   using GF = GF3D2<CCTK_REAL>;
   const std::array<GF, 7> out = std::array<std::array<GF, 7>, 3>{
@@ -116,10 +107,6 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
       vec<vec<GF, 3>, 3>{{fxBx, fxBy, fxBz}, {fyBx, fyBy, fyBz}, {fzBx, fzBy, fzBz}}(d);
   const vec<GF, 3> out_E =
       vec<vec<GF, 3>, 3>{{fxEx, fxEy, fxEz}, {fyEx, fyEy, fyEz}, {fzEx, fzEy, fzEz}}(d);
-  const GF out_Q = vec<GF, 3>{fxQ, fyQ, fzQ}(d);
-  const GF out_psi = vec<GF, 3>{fxPsiE, fyPsiE, fzPsiE}(d);
-  // Jflux is free in ODESolvers_RHS: it carries psihat to AsterX_Resistive_ChargeRHS.
-  const GF out_psihat = vec<GF, 3>{fxJ, fyJ, fzJ}(d);
   const GF out_ap = vec<GF, 3>{amax_xface, amax_yface, amax_zface}(d);
   const GF out_am = vec<GF, 3>{amin_xface, amin_yface, amin_zface}(d);
   const GF vbar_j = vec<GF, 3>{vbar_y_xface, vbar_z_yface, vbar_x_zface}(d);
@@ -152,14 +139,14 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
     return (LOflag(I) > 0) | (LOflag(I - vect<int, dim>::unit(d)) > 0);
   };
   // v^2, z^2 or s^2 of side f
-  const auto square = [=] CCTK_DEVICE(const metric3 &m, const face_states<nvars> &s,
+  const auto square = [=] CCTK_DEVICE(const metric3 &m, const face_states &s,
                                       const int f) CCTK_ATTRIBUTE_ALWAYS_INLINE {
     const vec<CCTK_REAL, 3> u{s[U][f], s[U + 1][f], s[U + 2][f]};
     return dot3(m, u, u);
   };
 
   const auto flux_of = [=] CCTK_DEVICE(const vect<int, dim> &I, const metric3 &m,
-                                       const face_states<nvars> &s, const CCTK_REAL ap,
+                                       const face_states &s, const CCTK_REAL ap,
                                        const CCTK_REAL am) CCTK_ATTRIBUTE_ALWAYS_INLINE {
     // Normal B from the staggered field: the face average where the shock detector takes
     // the flux at low order, so that div B = 0 holds in the flux stencil.
@@ -193,9 +180,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
     };
     const vec<CCTK_REAL, 3> E_L{s[E][0], s[E + 1][0], s[E + 2][0]};
     const vec<CCTK_REAL, 3> E_R{s[E][1], s[E + 1][1], s[E + 2][1]};
-    const sides zero{0, 0};
-    return light_cone_flux(d, m, ap, am, prims(0), prims(1), E_L, E_R,
-                           evolved ? s[nvars - 2] : zero, evolved ? s[nvars - 1] : zero);
+    return light_cone_flux(d, m, ap, am, prims(0), prims(1), E_L, E_R);
   };
   const auto write = [=] CCTK_DEVICE(const vect<int, dim> &I, const all_fluxes &H,
                                      const CCTK_REAL ap, const CCTK_REAL am)
@@ -210,11 +195,6 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
     out_E(0)(I) = H.F.Econs(0);
     out_E(1)(I) = H.F.Econs(1);
     out_E(2)(I) = H.F.Econs(2);
-    if constexpr (evolved) {
-      out_Q(I) = H.F.Q;
-      out_psi(I) = H.F.psiE;
-      out_psihat(I) = H.psihat;
-    }
     // The edges read the light-cone bounds as one-sided speeds.
     out_ap(I) = ap;
     out_am(I) = am;
@@ -241,7 +221,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
       const auto states = [&](const int n) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         return sweep<R>(vars[n], p.I, p.DI[d], rp);
       };
-      const face_states<nvars> s = array_of(std::make_index_sequence<nvars>(), states);
+      const face_states s = array_of(std::make_index_sequence<NVARS>(), states);
       write(p.I, flux_of(p.I, m, s, ap, am), ap, am);
       const auto suspect = [&](const int f) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         return (s[RHO][f] <= rho_atm_max * recon_thresh) | (s[ENTROPY][f] <= 0) |
@@ -260,7 +240,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
           out_B(a)(p.I) = 0;
         if (any(p.I < lo) || any(p.I >= hi)) {
           const vec<CCTK_REAL, 3> o{0, 0, 0}; // vec{} would be NaN
-          write(p.I, {{0, 0, o, o, o, 0, 0}, 0, 0, 0}, 0, 0);
+          write(p.I, {{0, 0, o, o, o, 0, 0}, 0, 0}, 0, 0);
           return;
         }
         const bool again = all || mask(layout, p.I) != 0;
@@ -273,7 +253,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
         const vect<int, dim> Im = p.I - p.DI[d];
         const metric3 m = face_metric<d, ORDER>(alp, gf_beta, gf_g, p);
         bool low = again && fallback && flagged(p.I);
-        face_states<nvars> s;
+        face_states s;
         const auto recon = [&](const int first, const int last) {
           for (int n = first; n < last; ++n)
             s[n] = reconstruct_any(vars[n], p, low ? rec_LO : method, d, n == RHO,
@@ -314,7 +294,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
             s[HEAT][f] = heat;
           }
         }
-        recon(U, nvars);
+        recon(U, NVARS);
         if (from_v && !low &&
             (square(m, s, 0) >= v_max * v_max || square(m, s, 1) >= v_max * v_max)) {
           low = true;
@@ -345,10 +325,8 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
           const auto E_at = [&](const vect<int, dim> &I) {
             return vec<CCTK_REAL, 3>{gf_E(0)(I), gf_E(1)(I), gf_E(2)(I)};
           };
-          const all_fluxes L = light_cone_flux(
-              d, m, ap, am, cell(Im), cell(p.I), E_at(Im), E_at(p.I),
-              evolved ? sides{gf_q(Im), gf_q(p.I)} : sides{0, 0},
-              evolved ? sides{gf_psi(Im), gf_psi(p.I)} : sides{0, 0});
+          const all_fluxes L =
+              light_cone_flux(d, m, ap, am, cell(Im), cell(p.I), E_at(Im), E_at(p.I));
           CCTK_REAL theta = 1;
           for (int f = 0; f < 2; ++f) {
             const vect<int, dim> &I = f ? p.I : Im;
@@ -393,11 +371,9 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
             return (1 - theta) * l + theta * h;
           };
           H = {{blend(L.F.D, H.F.D), blend(L.F.tau, H.F.tau), blend(L.F.S_lo, H.F.S_lo),
-                blend(L.F.Bcons, H.F.Bcons), blend(L.F.Econs, H.F.Econs), blend(L.F.Q, H.F.Q),
-                blend(L.F.psiE, H.F.psiE)},
+                blend(L.F.Bcons, H.F.Bcons), blend(L.F.Econs, H.F.Econs), 0, 0},
                blend(L.DEnt, H.DEnt),
-               blend(L.DYe, H.DYe),
-               blend(L.psihat, H.psihat)};
+               blend(L.DYe, H.DYe)};
         }
         write(p.I, H, ap, am);
         for (int a = 0; a < 3 && magnetic; ++a)
@@ -425,25 +401,17 @@ extern "C" void AsterX_Resistive_Fluxes(CCTK_ARGUMENTS) {
   const GF3D5layout layout(grid.tmin, grid.tmax);
   const GF3D5vector<CCTK_REAL> scratch(layout, 1);
   const redo_mask redo{layout, scratch(0)};
-  const auto faces = [&](const auto dir, const auto R, const auto order, const auto evolved) {
+  const auto faces = [&](const auto dir, const auto R, const auto order) {
     if (R.value >= 0)
-      face_fluxes<dir.value, R.value, order.value, evolved.value>(CCTK_PASS_CTOC, eos_3p, u,
-                                                                  redo, false);
-    face_fluxes<dir.value, -1, order.value, evolved.value>(CCTK_PASS_CTOC, eos_3p, u, redo,
-                                                           R.value < 0);
-  };
-  const auto all = [&](const auto... scheme) {
-    faces(std::integral_constant<int, 0>(), scheme...);
-    faces(std::integral_constant<int, 1>(), scheme...);
-    faces(std::integral_constant<int, 2>(), scheme...);
+      face_fluxes<dir.value, R.value, order.value>(CCTK_PASS_CTOC, eos_3p, u, redo, false);
+    face_fluxes<dir.value, -1, order.value>(CCTK_PASS_CTOC, eos_3p, u, redo, R.value < 0);
   };
   // The kernels that vectorize take z = W v and the pressure.
   with_scheme(u != velocity_var::z || reconstruct_with_temperature,
               [&](const auto R, const auto order) {
-                if (CCTK_EQUALS(resistive_charge_mode, "evolved"))
-                  all(R, order, std::true_type());
-                else
-                  all(R, order, std::false_type());
+                faces(std::integral_constant<int, 0>(), R, order);
+                faces(std::integral_constant<int, 1>(), R, order);
+                faces(std::integral_constant<int, 2>(), R, order);
               });
 }
 

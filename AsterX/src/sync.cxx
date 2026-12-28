@@ -289,18 +289,12 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   if (use_resistive) {
     for (const char *const g : {"Eflux_x", "Eflux_y", "Eflux_z"})
       groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
-    if (CCTK_EQUALS(resistive_charge_mode, "evolved"))
-      for (const char *const g : {"Qflux_x", "Qflux_y", "Qflux_z", "PsiEflux_x", "PsiEflux_y",
-                                  "PsiEflux_z", "Jflux_x", "Jflux_y", "Jflux_z"})
-        groups.push_back(CCTK_GroupIndex((std::string("AsterX::") + g).c_str()));
   }
   if (fluxes_are_face_averages()) {
-    // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B fluxes after
-    // them are read by flux-CT only and are left as they are, and so is Jflux, which carries
-    // the GLM face value psi_E-hat to the Ediag split.
-    const int n = std::min(int(groups.size()), 12);
+    // The first seven components (D, S_i, tau, DYe, DEnt) enter the right-hand side. The B
+    // fluxes after them are read by flux-CT only and are left as they are.
     FluxesToFaceAverages(restrict_groups, 7);
-    FluxesToFaceAverages({groups.begin() + 3, groups.begin() + n}, -1);
+    FluxesToFaceAverages({groups.begin() + 3, groups.end()}, -1);
   }
   RestrictFromAlignedChildren(cctkGH, groups);
   // The restriction only rewrites the coarse valid regions. At

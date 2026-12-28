@@ -354,13 +354,13 @@ CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed
 CCTK_REAL Qface_low_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on z faces (0.0 or 1.0)"
 
 # Evolved charge and GLM scalar (resistive_charge_mode = "evolved")
-CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="Qcons_rhs" dependents="AsterX::Qflux_x AsterX::Qflux_y AsterX::Qflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized charge"
+CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="Qcons_rhs" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized charge"
 
 CCTK_REAL Qcons_rhs TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="no"' "RHS of the densitized charge"
 
 CCTK_REAL Qcons_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="yes" evolve="no" prolongation_type="minmod" prolongation_order=1' "Point values of the densitized charge (HOFV)"
 
-CCTK_REAL psi_E TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="psi_E_rhs" dependents="AsterX::PsiEflux_x AsterX::PsiEflux_y AsterX::PsiEflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "GLM scalar for E, stored densitized as Psi_E = s psi_E"
+CCTK_REAL psi_E TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="psi_E_rhs" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "GLM scalar for E, stored densitized as Psi_E = s psi_E"
 {
   psiE
 } "Densitized GLM scalar"
@@ -375,6 +375,7 @@ CCTK_REAL psi_E_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='parities={+1 +1 +1
   psiE_pv
 } "Point values of the densitized GLM scalar"
 
+# Unused; declared because AsterXChargeDiag of the 0.2.3 suite names them in its schedule.
 CCTK_REAL Qflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Explicit convective charge flux Q V^k, x faces"
 {
   fxQ
@@ -389,21 +390,6 @@ CCTK_REAL Qflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "Explicit conve
 {
   fzQ
 } "Charge flux through z faces"
-
-CCTK_REAL PsiEflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, x faces"
-{
-  fxPsiE
-} "GLM flux through x faces"
-
-CCTK_REAL PsiEflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, y faces"
-{
-  fyPsiE
-} "GLM flux through y faces"
-
-CCTK_REAL PsiEflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, z faces"
-{
-  fzPsiE
-} "GLM flux through z faces"
 
 CCTK_REAL Jflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Implicit-stage current flux for Qcons, x faces"
 {
@@ -460,6 +446,7 @@ CCTK_REAL prims_proj TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1   +1 +1 +1
 CCTK_INT resistive_proj_nfail type=SCALAR tags='checkpoint="no"' "MPI-global number of interior cells that fell back to stored-E primitives in AsterX_Resistive_OutputProjection"
 
 # Diagnostics
+# Unused; declared because AsterXChargeDiag of the 0.2.3 suite names them in its schedule.
 CCTK_REAL Ediag_fluxdiv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "Charge diagnostic: flux divergence part of D_k F_E"
 {
   Ediag_fluxdivx, Ediag_fluxdivy, Ediag_fluxdivz

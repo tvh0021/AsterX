@@ -278,13 +278,6 @@ least_minor(const smat<T, 3> &g) {
   return fmin(fmin(g(0, 0), g(0, 0) * g(1, 1) - g(0, 1) * g(0, 1)), calc_det(g));
 }
 
-// Sylvester's criterion; false for NaN.
-template <typename T>
-CCTK_DEVICE CCTK_HOST CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
-positive_definite(const smat<T, 3> &g) {
-  return g(0, 0) > 0 && g(0, 0) * g(1, 1) - g(0, 1) * g(0, 1) > 0 && calc_det(g) > 0;
-}
-
 // The negative weights can cost the interpolated 3-metric its positive definiteness next to
 // a puncture or a coordinate singularity. There all components take the mean of the nearest
 // vertices. A computed weight, no comparison, so that loops over it vectorize.
@@ -350,7 +343,7 @@ calc_gamma_v2c(const smat<GF3D2<const T>, 3> &gf, const PointDesc &p) {
   if (ORDER == 4 && fits<true, true, true>(gf(0, 0), p.I)) {
     const smat<T, 3> g([&](int i, int j)
                            ARITH_INLINE { return interp4<true, true, true>(gf(i, j), p); });
-    if (positive_definite(g))
+    if (least_minor(g) > 0)
       return g;
   }
   return smat<T, 3>([&](int i, int j) ARITH_INLINE { return calc_avg_v2c(gf(i, j), p); });

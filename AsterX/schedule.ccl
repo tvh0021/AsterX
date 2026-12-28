@@ -72,15 +72,11 @@ if (use_resistive)
   if (CCTK_Equals(resistive_charge_mode, "evolved"))
   {
     STORAGE: Qcons[timelevels] Qcons_rhs psi_E[timelevels] psi_E_rhs
-    STORAGE: Qflux_x Qflux_y Qflux_z
-    STORAGE: PsiEflux_x PsiEflux_y PsiEflux_z
     STORAGE: Jflux_x Jflux_y Jflux_z Jvec_cc
-    STORAGE: Ediag_fluxdiv Ediag_glm
   }
 
   if (resistive_output_projection)
   {
-    STORAGE: Ediag_fluxdiv Ediag_glm
     STORAGE: vel_proj Evec_proj prims_proj resistive_proj_nfail
   }
 
@@ -1372,13 +1368,6 @@ if (use_resistive) {
     LANG: C
     WRITES: dEvec_rhs(interior)
   } "Set the electric field RHS to zero when freeze_evolution is enabled"
-  if (CCTK_Equals(resistive_charge_mode, "evolved")) {
-    SCHEDULE AsterX_Resistive_FreezeChargeRHS IN ODESolvers_RHS
-    {
-      LANG: C
-      WRITES: Qcons_rhs(interior) psi_E_rhs(interior)
-    } "Set the charge and Psi_E RHS to zero when freeze_evolution is enabled"
-  }
 }
 }
 
@@ -1518,38 +1507,6 @@ SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
   WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
 } "Calculate the hydro fluxes"
 } else {
-  # Evolved charge: Jvec_cc holds cell q and psi_E, filled everywhere before the fluxes so that
-  # no flux stencil reads a neighbouring tile's unwritten values; Jflux holds the GLM face value.
-  if (CCTK_Equals(resistive_charge_mode, "evolved"))
-  {
-    SCHEDULE AsterX_Resistive_PrepareChargeFlux IN AsterX_FluxGroup BEFORE AsterX_Resistive_Fluxes
-    {
-      LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: Qcons(everywhere) psi_E(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
-      WRITES: Jvec_cc(everywhere)
-    } "Fill cell q and psi_E everywhere before directional flux stencils"
-    SCHEDULE AsterX_Resistive_Fluxes IN AsterX_FluxGroup
-    {
-      LANG: C
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere)
-      READS: HydroBaseX::rho(everywhere) HydroBaseX::vel(everywhere) HydroBaseX::press(everywhere) HydroBaseX::eps(everywhere)
-      READS: HydroBaseX::temperature(everywhere) HydroBaseX::Ye(everywhere) HydroBaseX::Bvec(everywhere) HydroBaseX::entropy(everywhere)
-      READS: zvec(everywhere) svec(everywhere) cons_vector(everywhere) Evec(everywhere) LOflag(everywhere)
-      READS: dBx_stag(everywhere) dBy_stag(everywhere) dBz_stag(everywhere)
-      READS: dBx_stag_fa(everywhere) dBy_stag_fa(everywhere) dBz_stag_fa(everywhere)
-      READS: Jvec_cc(everywhere)
-      WRITES: flux_x(everywhere) flux_y(everywhere) flux_z(everywhere)
-      WRITES: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-      WRITES: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere)
-      WRITES: PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
-      WRITES: Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
-      WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
-      WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
-    } "Calculate the light-cone HLL fluxes of the fluid, E, Q and Psi_E (a11, a14-e, a16-e)"
-  }
-  else
-  {
   SCHEDULE AsterX_Resistive_Fluxes IN AsterX_FluxGroup
   {
     LANG: C
@@ -1564,7 +1521,6 @@ SCHEDULE AsterX_Fluxes IN AsterX_FluxGroup
     WRITES: vbar_xface(everywhere) vbar_yface(everywhere) vbar_zface(everywhere)
     WRITES: a_xface(everywhere) a_yface(everywhere) a_zface(everywhere)
   } "Calculate the light-cone HLL fluxes of the fluid and E (a11)"
-  }
 }
 
 # Fine-to-coarse restriction of the fluxes and of G replaces the coarse
@@ -1721,29 +1677,6 @@ SCHEDULE AsterX_SourceTerms IN AsterX_RHSGroup AFTER AsterX_TmunuSource
     READS: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
     WRITES: rhs_vector(interior) dEvec_rhs(interior)
   } "Geometric sources and flux differences of the hydro variables and E"
-  if (CCTK_Equals(resistive_charge_mode, "evolved")) {
-    SCHEDULE AsterX_Resistive_ChargeRHS IN AsterX_RHSGroup AFTER AsterX_Resistive_SourceTerms
-    {
-      LANG: C
-      READS: AsterMasks::aster_mask_vc(everywhere)
-      READS: ADMBaseX::metric(everywhere) ADMBaseX::lapse(everywhere) ADMBaseX::shift(everywhere) ADMBaseX::curv(everywhere)
-      READS: HydroBaseX::vel(everywhere) LOflag(everywhere) dEvec(everywhere) dEvec_pv(everywhere)
-      READS: Qcons(everywhere) psi_E(everywhere) Qcons_pv(everywhere) psi_E_pv(everywhere)
-      READS: Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-      READS: Qflux_x(everywhere) Qflux_y(everywhere) Qflux_z(everywhere)
-      READS: PsiEflux_x(everywhere) PsiEflux_y(everywhere) PsiEflux_z(everywhere)
-      READS: Jflux_x(everywhere) Jflux_y(everywhere) Jflux_z(everywhere)
-      READS: dEvec_rhs(interior)
-      WRITES: dEvec_rhs(interior) Qcons_rhs(interior) psi_E_rhs(interior) Ediag_fluxdiv(interior) Ediag_glm(interior)
-    } "Charge and GLM equations, and their part in the RHS of E"
-  } else if (resistive_output_projection) {
-    SCHEDULE AsterX_Resistive_EdiagRHS IN AsterX_RHSGroup AFTER AsterX_FluxGroup
-    {
-      LANG: C
-      READS: LOflag(everywhere) Eflux_x(everywhere) Eflux_y(everywhere) Eflux_z(everywhere)
-      WRITES: Ediag_fluxdiv(interior) Ediag_glm(interior)
-    } "Flux divergence of the E equation for the charge diagnostic"
-  }
 }
 
 if(update_tmunu && !use_resistive){
