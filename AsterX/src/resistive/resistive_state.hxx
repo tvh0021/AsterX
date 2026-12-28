@@ -123,8 +123,8 @@ struct state_fields {
 
   // The recovery of a cell: primitives(), written with everything that follows from them. A failed
   // cell is not in the flagged entry of RESISTIVE-COUNTERS, which counts implicit solves; the
-  // end-of-step repair reports it. Without may_search a cell that needs the search is not
-  // written, and the result is false.
+  // end-of-step repair reports it. Without may_search a cell that needs the search stays
+  // open: it is not written, and the result is false.
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
   recover(const PointDesc &p, const cell_state &c, const prim_vars *const solved = nullptr,
           const bool save = true, const bool may_search = true) const {

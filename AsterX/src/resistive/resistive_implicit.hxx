@@ -6,6 +6,7 @@
 
 #include <loop_device.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 
@@ -185,8 +186,7 @@ stage_continuation(const metric3 &m, stage_problem pb, const vec<CCTK_REAL, 3> &
   const CCTK_REAL lK = std::log10(K);
   newton_attempt at{stage_eval(m, pb, w0), 0, false};
   CCTK_REAL lk = lK;
-  using std::max;
-  for (int j = max(ip.first - 1, 1); j < ip.last && !at.ok; ++j) {
+  for (int j = std::max(ip.first - 1, 1); j < ip.last && !at.ok; ++j) {
     lk = lK - j;
     pb.K = K * std::pow(CCTK_REAL(10), CCTK_REAL(-j));
     at = stage_newton(m, pb, w0, ip);
@@ -274,11 +274,8 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   }
   const bool climbs = ip.continuation && pb.K > 0;
   const int first = climbs ? ip.first : 0;
-  newton_attempt at{};
-  if (first == 0) {
-    at = stage_newton(m, pb, w_grid, ip);
-    res.rung = 0;
-  }
+  newton_attempt at = first == 0 ? stage_newton(m, pb, w_grid, ip) : newton_attempt{};
+  res.rung = 0;
   if (!at.ok && first <= 1 && ip.last >= 1) {
     if (!ideal_tried)
       ideal_ok = ideal_solver_call(0, eos, no_atmo, ip.max_iter, ip.tol, m, pv, cv);

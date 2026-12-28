@@ -60,9 +60,9 @@ void require_stage_kind(const char *const who, const int m, const bool explicit_
 
 } // namespace
 
-// What a call of the stage solve does with the attempts that it runs: write the cell if one
-// succeeds and the solved state is closed, only tell whether one succeeds, or write in any case.
-enum class todo { write_if_closed, tell, write };
+// What a call of the stage solve does: write the cell if an attempt succeeds and the recovery
+// needs no search, only tell whether an attempt succeeds, or write the cell in any case.
+enum class todo { try_write, tell, write };
 
 // A cell that the first kernel of the solve leaves, and the attempt that solves it.
 struct open_cell {
@@ -201,8 +201,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const int nsource = int(sources.size());
   // Runs the attempts first..last of a cell. Attempt 0 starts from the last recovered state,
   // attempt 1 + n is attempt n of the full chain (imp_params) from the recovery of the stage base.
-  // The first that succeeds counts. Returns -1 if `what` is done, else the first attempt that may
-  // solve the cell.
+  // The first that succeeds counts. Returns the first attempt to go on with, or `done`.
   constexpr int done = -1;
   constexpr int last = 14;
   const auto update =
@@ -232,8 +231,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           res.E = efield_fixed_velocity(m, res.pv.vel, res.pv.w_lor, c.B, Es, K * res.pv.w_lor);
         } else if (solves) {
           const stage_base base{c.cv.dens, c.cv.tau, c.cv.mom, c.cv.dBvec, c.Econs};
-          imp_params part{ip.tol, max_iter, true, explicit_stage0, 0, 0};
-          part.ideal = what != todo::write_if_closed;
+          imp_params part{ip.tol, max_iter, true, explicit_stage0, 0, 0, what != todo::try_write};
           if (first == 0)
             res = implicit_stage_solve(m, base, K, part, st.saved_state(p, c), *eos);
           if (res.status == stage_status::failed && end > 0) {
@@ -244,7 +242,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
           }
         }
         const bool solved = res.status != stage_status::failed;
-        if (solves && (what == todo::tell || (what == todo::write_if_closed && !solved)))
+        if (solves && (what == todo::tell || (what == todo::try_write && !solved)))
           return solved ? done : last;
         const bool moved = solved || c.excised || (explicit_stage0 && sigma != 0);
         const vec<CCTK_REAL, 3> dE = moved ? c.Econs + s * (res.E - Es) : c.Econs;
@@ -308,7 +306,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   int *const nopen = count.data();
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const int a = update(p.I, todo::write_if_closed, 0, 0, few);
+        const int a = update(p.I, todo::try_write, 0, 0, few);
         if (a != done)
           open[atomics::Add(nopen, 1)] = {p.I, a};
       });

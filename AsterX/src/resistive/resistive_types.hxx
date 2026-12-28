@@ -30,11 +30,6 @@ CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL nan_real() {
   return std::numeric_limits<CCTK_REAL>::quiet_NaN();
 }
 
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
-nan_vec3() {
-  return vec<CCTK_REAL, 3>::pure(nan_real());
-}
-
 // ADM metric at a point: lapse, contravariant shift, covariant and contravariant
 // spatial metric, sqrt(det gamma).
 struct metric3 {
