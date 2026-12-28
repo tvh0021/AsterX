@@ -140,13 +140,14 @@ clamp_tau(const EOS &eos, const c2p_fixedE &search, const metric3 &m, const vec<
     if (found == c2p_fixedE_outcome::closed ||
         (found == c2p_fixedE_outcome::adjusted && trial.rho > atmo.rho_cut)) {
       const CCTK_REAL dtau = raised.tau - cv.tau;
+      atomics::Add(a + (covered ? k_tnc : k_tn), CCTK_REAL(1));
+      atomics::Add(a + (covered ? k_tTc : k_tT), dtau * (p.dx * p.dy * p.dz));
+      // The totals of a covered cell are those of the finer level: it takes the reset.
+      if (covered)
+        return;
       cv = raised;
       pv = trial;
       out = found;
-      atomics::Add(a + (covered ? k_tnc : k_tn), CCTK_REAL(1));
-      atomics::Add(a + (covered ? k_tTc : k_tT), dtau * (p.dx * p.dy * p.dz));
-      if (covered)
-        return;
       const CCTK_REAL r = sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
       atomics::Max(a + k_rmax, r);
       atomics::Max(a + k_rmin, -r);
