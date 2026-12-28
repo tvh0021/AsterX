@@ -28,6 +28,29 @@ The tags `resistive/v0.0.1` to `resistive/v0.2.2` are on the same commits as the
 
 ### Changed
 
+- **Fourth-order resistive runs get other values next to the outer boundary and next to a refinement boundary.** Turning cell and face averages into point values takes several passes, and each pass reads the neighbouring cells. Up to 0.2.3 the ghost zones were exchanged only after every third pass. In between, the outer two or three cells of a level were computed from old ghost values, and more passes did not remove the error. The ghost zones now follow every pass.
+  - Affected: runs with `AsterX::use_resistive = yes` and `AsterX::use_ho_fv = yes`. Second-order runs and ideal runs do not change. Ideal fourth-order runs keep the exchange after every third pass.
+  - Largest relative difference from 0.2.3 after one step, in a run of a magnetized torus around a hole on two levels, with 40 passes in both codes:
+
+    | Cells | Internal energy | B | E |
+    |---|---|---|---|
+    | Outer boundary, first two cells | 7.9e-4 | 6.7e-5 | 4.2e-3 |
+    | Outer boundary, next two cells | 7.2e-5 | 2.2e-5 | 7.4e-5 |
+    | Edge of the finer level, first three cells | 3.1e-3 | 2.6e-4 | 1.6e-2 |
+    | Edge of the finer level, next three cells | 2.3e-4 | 2.3e-5 | 5.1e-5 |
+    | Finer level, farther inside | 3.4e-6 | 1.9e-7 | 2.3e-6 |
+
+    0.2.3 changed to exchange after every pass agrees with the new code to 5e-12 in all of these cells except the last row, where the hole is.
+  - The new values are the better ones at the outer boundary. The start of the same run turns the given fluid state into averages and back. The largest error of the state that comes back:
+
+    | Quantity | Outer boundary, two cells: 0.2.3 | New | Finer level, first cell: 0.2.3 | New |
+    |---|---|---|---|---|
+    | Density | 6.5e-6 | 1.3e-12 | 1.3e-4 | 9.2e-5 |
+    | Velocity | 1.2e-4 | 1e-10 | 7.1e-4 | 5.1e-4 |
+    | Internal energy | 4.9e-5 | 1.6e-10 | 5.5e-4 | 5.8e-4 |
+
+    In the second cell of the finer level the error of the density falls from 1.5e-5 to 4.4e-6. E has no such test, because the run computes it.
+- **`AsterX::n_conspv_iters` and `AsterX::n_dBstagpv_iters` set an accuracy in resistive runs.** The conversion uses a faster iteration, with as many passes as it needs to be at least as accurate as the given number of old ones: 6 for the default 5, 13 instead of 22 for the cells, 12 instead of 18 for the faces. Ideal runs make the given number of passes, as before.
 - **The tau clamp is part of the repair routine.** Which cells are clamped, reset or capped, and the state they get, do not change apart from rounding. The arrays are no longer synced between the clamp and the repair. At fourth order the change of the point values is carried to the cell averages once per step and not twice.
 - **One reduction per repair.** The log lines of the end of a step come from a single MPI reduction. `RESISTIVE-FAIL-STREAK` now prints the same cell and the largest streak on every process. The last digits of the logged sums can differ on more than one process.
 - **The parameter checks run before the equation of state is set up.** Tags and conditions of the refusals are the same; some messages are shorter.
