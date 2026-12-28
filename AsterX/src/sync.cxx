@@ -271,8 +271,9 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
   // beyond each box's interior, so refresh the same-level ghost copies from
   // the (now restricted) neighbouring interiors; otherwise a cell next to an
   // interprocess boundary sees a restricted flux on one side and the stale
-  // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
-  if (use_ho_fv || hydro_correction_order > 2)
+  // unrestricted coarse flux on the other. At 2nd order no ghost face is read, nor
+  // where the fluxes are face averages, of which AsterX_RHS takes plain differences.
+  if ((use_ho_fv || hydro_correction_order > 2) && !fluxes_are_face_averages())
     FillGhostsFromNeighbours(cctkGH, groups);
 }
 
