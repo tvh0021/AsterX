@@ -121,7 +121,9 @@ ExtendedBoxes &extended_boxes(const LevelData &leveldata, const std::vector<int>
                   leveldata.groupdata.at(gi)->boundaries[side][d] == CarpetX::boundary_t::none;
         box.grow(face, open ? nghosts[d] : 0);
         ext.open |= open;
-      } else if (edge > 0 && !cells.contains(amrex::adjCell(cells[n], face, edge)))
+      } else if (edge > 0 &&
+                 !cells.complementIn(amrex::adjCell(cells[n], face, edge), geom.periodicity())
+                      .isEmpty())
         box.grow(face, edge);
     }
     boxes.push_back(box);
