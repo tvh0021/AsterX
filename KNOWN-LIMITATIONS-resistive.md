@@ -224,7 +224,7 @@ The runs of the first four items used the magnetization cap at `AsterX::resistiv
   - The magnetic field in the ghost faces is a face average that is used as a point value.
 
   Resistive runs of 0.2.1 and earlier have the same limit.
-  Evidence: `hofv_refinement()` in `AsterX/src/hofv_options.hxx`; CHANGELOG-resistive.md, section 0.2.2, "Caps at fourth order".
+  Evidence: `resistive_ho()` in `AsterX/src/hofv_options.hxx`; CHANGELOG-resistive.md, section 0.2.2, "Caps at fourth order".
 - **The fill of fine ghost cells at fourth order has no limiter.** In a resistive run with `use_ho_fv = yes` and mesh refinement, the interpolation of order 5 can overshoot where the density or pressure jumps by a large factor within a few cells of a refinement boundary. Nothing detects such a value as an overshoot: only the floors of the recovery act on it, and the caps where they are on. In one test, a density jump by a factor of 100 carried across the boundary, the density went 6e-6 above its largest and 0.4% below its lowest starting value, and no step reset a cell. Keep refinement boundaries away from sharp edges of the flow.
   Evidence: `AsterX/src/hofv_amr.cxx`; the test is of the fourth-order accretion work, run on the code of 0.2.2 (project test records, not public).
 - **The shock detector and the low-order fallback have limits that the code does not check.** They hold in ideal runs too and are older than 0.2.3.

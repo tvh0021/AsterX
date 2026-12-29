@@ -1,4 +1,4 @@
-// Fourth order across refinement boundaries (hofv_refinement()): how CarpetX
+// Fourth order across refinement boundaries (resistive_ho()): how CarpetX
 // fills and restricts the cell-centred groups. All other runs keep the tags of
 // interface.ccl. The tags take precedence over CarpetX::prolongation_type and
 // CarpetX::prolongation_order.
@@ -23,7 +23,7 @@ void set_tag(const char *const group, const char *const key,
 } // namespace
 
 extern "C" int AsterX_SetHOFVProlongation() {
-  if (!AsterX::hofv_refinement())
+  if (!AsterX::resistive_ho())
     return 0;
 
   // Cell averages: conservative interpolation of degree 4 (ghost error h^5),

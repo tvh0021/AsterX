@@ -38,7 +38,7 @@ if(use_ho_fv) {
 }
 
 if (use_ho_fv) {
-  # Does nothing unless hofv_refinement() (hofv_options.hxx).
+  # Does nothing unless resistive_ho() (hofv_options.hxx).
   SCHEDULE AsterX_SetHOFVProlongation AT CCTK_STARTUP
   {
     LANG: C
@@ -57,7 +57,7 @@ if (use_resistive)
   STORAGE: dEvec[timelevels] dEvec_rhs Evec
   STORAGE: Eflux_x Eflux_y Eflux_z
   STORAGE: resistive_c2p_outcome resistive_step_flagged resistive_fail_streak
-  STORAGE: resistive_nflag_stage resistive_nflag_after_repair
+  STORAGE: resistive_nflag_after_repair
   STORAGE: resistive_imex_stage resistive_convert_cells
   STORAGE: Ediag QJoule Jbar_cond
 
@@ -112,7 +112,7 @@ if (use_resistive)
       READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior) Evec(interior)
       WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
       WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_after_repair(everywhere)
       SYNC: dEvec Evec dEvec_pv
     } "Set the initial electric field from the initial data"
   }
@@ -125,7 +125,7 @@ if (use_resistive)
       READS: HydroBaseX::vel(interior) HydroBaseX::Bvec(interior)
       WRITES: Evec(interior) dEvec(interior) dEvec_pv(interior)
       WRITES: Jbar_cond(everywhere) resistive_fail_streak(everywhere) resistive_step_flagged(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+      WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_after_repair(everywhere)
       SYNC: dEvec Evec dEvec_pv
     } "Set the initial electric field (ideal or zero)"
   }
@@ -150,7 +150,7 @@ if (use_resistive)
   {
     LANG: C
     OPTIONS: global
-    WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_after_repair(everywhere)
   } "Restart the implicit-stage index and the counters"
 
   if (!freeze_evolution)
@@ -231,14 +231,14 @@ if (use_resistive)
       LANG: C
       OPTIONS: global
       READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere)
+      WRITES: resistive_imex_stage(everywhere)
     } "Reduce and print the stage counters, advance the stage index"
     SCHEDULE AsterX_Resistive_AdvanceStage IN AsterX_Resistive_ImplicitStepGroup AFTER AsterX_Resistive_ImplicitStep_Solve
     {
       LANG: C
       OPTIONS: global
       READS: resistive_imex_stage(everywhere) resistive_nflag_after_repair(everywhere)
-      WRITES: resistive_imex_stage(everywhere) resistive_nflag_stage(everywhere)
+      WRITES: resistive_imex_stage(everywhere)
     } "Reduce and print the stage counters, advance the stage index"
   }
 
@@ -358,7 +358,7 @@ if (use_resistive)
   {
     LANG: C
     OPTIONS: global
-    WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_stage(everywhere) resistive_nflag_after_repair(everywhere)
+    WRITES: resistive_imex_stage(everywhere) resistive_convert_cells(everywhere) resistive_nflag_after_repair(everywhere)
   } "Define the implicit-stage index and the counters after a restart"
   SCHEDULE AsterX_Resistive_PreStep AS AsterX_Resistive_RecoverResetFlags AT CCTK_POST_RECOVER_VARIABLES BEFORE ODESolvers_PostStep
   {

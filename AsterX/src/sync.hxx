@@ -49,7 +49,7 @@ void SyncAllGhosts(const std::vector<int> &groups);
 bool fluxes_are_face_averages();
 
 // True if the edge electric field that AsterX computes in coarse-fine ghosts is
-// kept (hofv_refinement() with more than one level), instead of being filled by
+// kept (resistive_ho() with more than one level), instead of being filled by
 // the driver.
 bool keep_local_edge_E();
 

@@ -122,12 +122,6 @@ template <typename T> inline T Min(T *const p, const T v) {
 } // namespace atomics
 #endif
 
-// Read-only view, so written and read-only groups can share one vec.
-template <typename T>
-CCTK_DEVICE CCTK_HOST inline Loop::GF3D2<const T> cgf(const Loop::GF3D2<T> &g) {
-  return {g.layout, g.ptr};
-}
-
 } // namespace Resistive
 } // namespace AsterX
 

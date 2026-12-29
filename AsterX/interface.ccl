@@ -368,7 +368,6 @@ CCTK_REAL resistive_step_flagged TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' 
 
 CCTK_REAL resistive_fail_streak TYPE=gf CENTERING={ccc} TAGS='checkpoint="yes" evolve="no" prolongation_type="conservative" prolongation_order=0' "Consecutive steps with a remaining con2prim failure"
 
-CCTK_INT resistive_nflag_stage type=SCALAR tags='checkpoint="no"' "MPI-global number of flagged cells at the current stage"
 CCTK_INT resistive_nflag_after_repair type=SCALAR tags='checkpoint="no"' "MPI-global number of remaining failures after the end-of-step repair"
 
 # Index of the next implicit stage; written only by the global routines

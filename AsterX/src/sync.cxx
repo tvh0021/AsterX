@@ -194,7 +194,7 @@ static void FillGhostsFromNeighbours(const cGH *const cctkGH,
 
 bool fluxes_are_face_averages() {
   DECLARE_CCTK_PARAMETERS;
-  return hofv_refinement() && restrict_fluxes && !use_subcycling &&
+  return resistive_ho() && restrict_fluxes && !use_subcycling &&
          ghext->num_levels() > 1;
 }
 
@@ -244,7 +244,7 @@ static void FluxesToFaceAverages(const std::vector<int> &groups,
 }
 
 bool keep_local_edge_E() {
-  return hofv_refinement() && ghext->num_levels() > 1;
+  return resistive_ho() && ghext->num_levels() > 1;
 }
 
 extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {

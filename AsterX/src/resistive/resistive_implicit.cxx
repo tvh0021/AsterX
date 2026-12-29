@@ -84,7 +84,6 @@ extern "C" void AsterX_Resistive_ResetCounters(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ResetCounters;
   *resistive_imex_stage = 0;
   *resistive_convert_cells = 1;
-  *resistive_nflag_stage = 0;
   *resistive_nflag_after_repair = 0;
 }
 
@@ -466,7 +465,6 @@ extern "C" void AsterX_Resistive_AdvanceStage(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   const long long flagged =
       report_counters(cctk_iteration, *resistive_imex_stage, *resistive_nflag_after_repair);
-  *resistive_nflag_stage = CCTK_INT(flagged);
   if (CCTK_EQUALS(resistive_imp_fallback, "abort") && flagged > 0)
     CCTK_VERROR("RESISTIVE-RECOVERY-FAILED: %lld cells failed the implicit stage solve at "
                 "iteration %d stage %d",

@@ -132,8 +132,8 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
       {{fxdens, fydens, fzdens}, {fxDEnt, fyDEnt, fzDEnt}, {fxDYe, fyDYe, fzDYe},
        {fxtau, fytau, fztau}, {fxmomx, fymomx, fzmomx}, {fxmomy, fymomy, fzmomy},
        {fxmomz, fymomz, fzmomz}, {fxEx, fyEx, fzEx}, {fxEy, fyEy, fzEy}, {fxEz, fyEz, fzEz}}};
-  const vec<GFc, 3> gf_dE = ho ? vec<GFc, 3>{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv)}
-                               : vec<GFc, 3>{cgf(dEx), cgf(dEy), cgf(dEz)};
+  const vec<GFc, 3> gf_dE =
+      ho ? vec<GFc, 3>{dEx_pv, dEy_pv, dEz_pv} : vec<GFc, 3>{dEx, dEy, dEz};
   const vec<GFc, 3> gf_low{Qface_low_x, Qface_low_y, Qface_low_z};
   const vect<CCTK_REAL, dim> dx = grid.dx;
 
