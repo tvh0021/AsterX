@@ -72,9 +72,16 @@ state_fields Resistive::read_state(CCTK_ARGUMENTS) {
 
 // Right after a restart (stage index -1) saved_prims keeps the values of the checkpoint: the next
 // implicit solve starts from them, as it does in a run that was not interrupted.
+// One loop with the whole search: on a GPU the two kernels of recover_cells took longer here than
+// one in runs with an evolved spacetime or with many slow cells.
 extern "C" void AsterX_Resistive_Con2Prim(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_Con2Prim;
-  recover_cells(grid, read_state(CCTK_PASS_CTOC), *resistive_imex_stage >= 0, true, false, {});
+  const bool save = *resistive_imex_stage >= 0;
+  const state_fields st = read_state(CCTK_PASS_CTOC);
+  grid.loop_all_device<1, 1, 1>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        st.recover(p, st.load(p), nullptr, save);
+      });
 }
 
 // After an implicit solve and the exchange of E: the cells whose primitives are not those of the
