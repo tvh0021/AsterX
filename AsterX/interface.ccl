@@ -344,21 +344,9 @@ CCTK_REAL Qface_low_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "HOFV fixed
 CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on y faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on z faces (0.0 or 1.0)"
 
-# Fields of the removed evolved-charge mode and projected output. No routine reads or writes them and they never get
-# storage; the test thorns of the acceptance suite still name them. Delete them with those uses.
+# Charge density of the removed evolved-charge mode. It never gets storage. A schedule entry of the reader thorn
+# AthenaKReaderX still names it, in a branch that never runs. Delete it with that entry.
 CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
-CCTK_REAL Qcons_rhs TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
-CCTK_REAL Qcons_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
-CCTK_REAL psi_E TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' { psiE }
-CCTK_REAL psi_E_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' { psiE_pv }
-CCTK_REAL Qflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' { fxQ }
-CCTK_REAL Qflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' { fyQ }
-CCTK_REAL Qflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' { fzQ }
-CCTK_REAL Jflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' { fxJ }
-CCTK_REAL Jflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' { fyJ }
-CCTK_REAL Jflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' { fzJ }
-CCTK_REAL Ediag_fluxdiv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' { Ediag_fluxdivx Ediag_fluxdivy Ediag_fluxdivz }
-CCTK_REAL Ediag_glm TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' { Ediag_glmx Ediag_glmy Ediag_glmz }
 
 # Con2prim bookkeeping. resistive_c2p_outcome holds exactly 0.0 (closed), 1.0 (adjusted) or
 # 2.0 (failed); a real grid function avoids CarpetX's assertion on integer grid functions.
