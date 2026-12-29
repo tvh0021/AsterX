@@ -64,6 +64,9 @@ hlle(vec<vec<CCTK_REAL, 4>, 2> lam, vec<CCTK_REAL, 2> var,
          charpm;
 }
 
+// Stops the run if the reconstruction methods need more ghost zones than the grid has.
+void check_ghost_zones(const cGH *cctkGH);
+
 } // namespace AsterX
 
 #endif // ASTERX_FLUXES_HXX

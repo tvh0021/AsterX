@@ -1,6 +1,4 @@
-// AsterX_InitElectricField: runs in CCTK_INITIAL, AsterX_InitialGroup,
-// AFTER AsterX_CheckPrims BEFORE AsterX_Resistive_Prim2Con_Initial.
-//
+// Initial electric field, and the point values and charge masks that second-order runs leave zero.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -9,13 +7,28 @@
 #include <loop_device.hxx>
 
 #include "../hofv_options.hxx"
-#include "../hofv_ghost.hxx"
+#include "../sync.hxx"
 #include "resistive_grid.hxx"
 #include "resistive_implicit.hxx"
 
 namespace AsterX {
 using namespace Loop;
 using namespace Resistive;
+
+namespace {
+// (e11): Qface_low_k = 1 on a shock face (LOflag > 0 on either side); faces whose four-point
+// stencil I-2..I+1 leaves the box keep the second-order value. The box is [0, lsh), not the CPU
+// tile that clips p.loop_min/max (a tile seam is not a box edge).
+template <int k, typename Grid>
+void qface_low(const Grid &grid, const GF3D2<CCTK_REAL> &Lk, const GF3D2<const CCTK_REAL> &LO) {
+  const int nk = grid.lsh[k];
+  grid.template loop_all_device<k != 0, k != 1, k != 2>(
+      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
+        Lk(p.I) = p.I[k] - 2 < 0 || p.I[k] + 1 > nk - 2 || LO(p.I - p.DI[k]) > 0 ||
+                  LO(p.I) > 0;
+      });
+}
+} // namespace
 
 extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_InitElectricField;
@@ -26,7 +39,7 @@ extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
                    : CCTK_EQUALS(initial_E_type, "zero") ? 1
                                                          : 2;
   *resistive_imex_stage = 0;
-  *resistive_nflag_stage = 0;
+  *resistive_convert_cells = 1;
   *resistive_nflag_after_repair = 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
@@ -65,7 +78,7 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_InitPointValues;
   grid.loop_all_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = Qcons_pv(p.I) = psiE_pv(p.I) = 0;
+        dEx_pv(p.I) = dEy_pv(p.I) = dEz_pv(p.I) = 0;
       });
   grid.loop_all_device<0, 1, 1>(grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p)
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_x(p.I) = 0; });
@@ -75,75 +88,12 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_z(p.I) = 0; });
 }
 
-// a2, (e1): initial cell averages of the densitized E from its point values (HOFV).
-extern "C" void AsterX_Resistive_SetCellAverage_Initial(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetCellAverage_Initial;
-  DECLARE_CCTK_PARAMETERS;
-  const vec<GF3D2<const CCTK_REAL>, 3> pv{dEx_pv, dEy_pv, dEz_pv};
-  const vec<GF3D2<CCTK_REAL>, 3> avg{dEx, dEy, dEz};
-  const bool fb = shock_pv_fallback;
-  grid.loop_int_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool theta_c = LOflag(p.I) == 0 || !fb;
-        for (int d = 0; d < 3; ++d)
-          avg(d)(p.I) = hofv_cell_avg_Ad(pv(d), p, theta_c);
-      });
-}
-
-// (e2): copy previous iterate (first pass: average) into _rhs scratch
-// in a separate LOCAL routine so SetPointValues never stencil-reads across tile boundaries.
-extern "C" void AsterX_Resistive_SetPVnMinus1(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPVnMinus1;
-  DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
-  const bool first = *cons_pv_iter == n_conspv_iters;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<const CCTK_REAL>, 5> pv{cgf(dEx_pv), cgf(dEy_pv), cgf(dEz_pv), cgf(Qcons_pv), cgf(psiE_pv)};
-  grid.loop_all_device<1, 1, 1>(
-      grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        for (int d = 0; d < n; ++d)
-          scr(d)(p.I) = first ? avg(d)(p.I) : pv(d)(p.I);
-        if (n == 3)
-          Qcons_pv(p.I) = psiE_pv(p.I) = 0;
-      });
-}
-
-// (e2): one pass of the PV solve for dEvec (evolved: also Qcons, psi_E),
-// pv = avg - theta_c L(scratch)/24, with the one-sided form in the
-// physical outer ghosts (gpu4 C2). Fourth-order runs only.
-extern "C" void AsterX_Resistive_SetPointValues(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetPointValues;
-  DECLARE_CCTK_PARAMETERS;
-  const int n = CCTK_EQUALS(resistive_charge_mode, "evolved") ? 5 : 3;
-  const bool fb = shock_pv_fallback;
-  const vec<GF3D2<const CCTK_REAL>, 5> avg{dEx, dEy, dEz, Qcons, psiE};
-  const vec<GF3D2<const CCTK_REAL>, 5> scr{dExrhs, dEyrhs, dEzrhs, Qcons_rhs, psiE_rhs};
-  const vec<GF3D2<CCTK_REAL>, 5> pv{dEx_pv, dEy_pv, dEz_pv, Qcons_pv, psiE_pv};
-  constexpr CCTK_REAL one_over_24 = CCTK_REAL(1) / CCTK_REAL(24);
-  grid.loop_allmn_device<1, 1, 1>(
-      grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        const bool thetac = LOflag(p.I) == 0.0 || !fb;
-        for (int d = 0; d < n; ++d)
-          pv(d)(p.I) = avg(d)(p.I) - thetac * one_over_24 * AsterUtils::laplace_3d(scr(d), p);
-      });
-  // gpu4 C2: one-sided deconvolution at physical outer ghosts; a copy across inter-process
-  // and periodic faces, which the group sync then overwrites.
-  const vect<bool, dim> per = HofvGhost::periodic_dirs();
-  const vect<int, dim> lsh = grid.lsh;
-  grid.loop_outer_n_device<1, 1, 1>(
-      grid.nghostzones, 1, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
-        vect<int, dim> side;
-        if (HofvGhost::outer_stencil(p, lsh, per, side)) {
-          const bool thetac = LOflag(p.I) == 0.0 || !fb;
-          for (int d = 0; d < n; ++d)
-            pv(d)(p.I) = avg(d)(p.I) -
-                         thetac * one_over_24 * HofvGhost::outer_laplace(scr(d), p, side);
-          return;
-        }
-        for (int d = 0; d < n; ++d)
-          pv(d)(p.I) = avg(d)(p.I);
-      });
+// (e11) (HOFV): the charge face masks, after the PV solve of every PostStep.
+extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
+  DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetQfaceLow;
+  qface_low<0>(grid, Qface_low_x, LOflag);
+  qface_low<1>(grid, Qface_low_y, LOflag);
+  qface_low<2>(grid, Qface_low_z, LOflag);
 }
 
 } // namespace AsterX

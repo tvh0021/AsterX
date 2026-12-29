@@ -31,12 +31,25 @@ void RestrictFromAlignedChildren(const cGH *cctkGH,
 // every active level. No prolongation.
 void SyncGhostsOnly(const cGH *cctkGH, const std::vector<int> &groups);
 
-// True if AsterX_RestrictFluxes leaves face averages in flux_*, Eflux_* (and
-// Qflux_*, PsiEflux_*), so that the right-hand side takes plain differences.
+// Same-level ghost exchange and outer boundary conditions of `groups`; the validity marks stay.
+void ApplyOuterBC(CCTK_ARGUMENTS, const std::vector<int> &groups);
+
+// True if any of `groups` has an outer face with neither a symmetry nor a boundary condition.
+bool has_open_faces(const std::vector<int> &groups);
+
+// Same-level ghost exchange and outer boundary conditions of cell-centred groups, all groups of a
+// level in one message. With keep_local_edge_E(), also give each ghost beyond the edge of a refined
+// level, where several boxes hold it, the value of a box in which it is not in the outermost layer.
+// The recovery computes these ghosts in every box, and in the outermost layer its metric is of
+// second order, so without this the result depends on the box layout.
+void SyncAllGhosts(const std::vector<int> &groups);
+
+// True if AsterX_RestrictFluxes leaves face averages in flux_* and Eflux_*, so that
+// the right-hand side takes plain differences.
 bool fluxes_are_face_averages();
 
 // True if the edge electric field that AsterX computes in coarse-fine ghosts is
-// kept (hofv_refinement() with more than one level), instead of being filled by
+// kept (resistive_ho() with more than one level), instead of being filled by
 // the driver.
 bool keep_local_edge_E();
 

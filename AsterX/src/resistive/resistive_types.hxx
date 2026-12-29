@@ -30,16 +30,6 @@ CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL nan_real() {
   return std::numeric_limits<CCTK_REAL>::quiet_NaN();
 }
 
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
-nan_vec3() {
-  return vec<CCTK_REAL, 3>::pure(nan_real());
-}
-
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<CCTK_REAL, 3>
-nan_smat3() {
-  return smat<CCTK_REAL, 3>::pure(nan_real());
-}
-
 // ADM metric at a point: lapse, contravariant shift, covariant and contravariant
 // spatial metric, sqrt(det gamma).
 struct metric3 {
@@ -112,6 +102,11 @@ struct imp_params {
   // (a_imp[0][0] != 0, e.g. IMEX32L) keeps the solve bit for bit; true changes the
   // pre-check and the last resort of stage_solve. See AsterX_Resistive_ImplicitStep_Solve.
   bool explicit_stiff_stage0 = false;
+  // The part of the chain to run: 0 grid seed, 1 ideal-MHD seed, 1 + j continuation from the
+  // decade j of K. The attempts before `first` must be known to fail.
+  int first = 0;
+  int last = 13;
+  bool ideal = true; // false: a stage base that needs the ideal-MHD recovery fails without it
 };
 
 enum class stage_status : int { ok = 0, ok_fallback = 1, failed = 2 };

@@ -7,8 +7,10 @@
 
 #include <loop_device.hxx>
 
+#include <AMReX_Arena.H>
 #include <AMReX_GpuAtomic.H>
 
+#include <algorithm>
 #include <cmath>
 
 #include "aster_utils.hxx"
@@ -26,23 +28,11 @@ template <typename T>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
 cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
             const smat<Loop::GF3D2<T>, 3> &g, const Loop::PointDesc &p, const int mio = 2) {
-  using AsterUtils::calc_avg_v2c;
-  metric3 m;
-  if (mio == 4) {
-    const AsterUtils::metric_pt<CCTK_REAL> mp =
-        AsterUtils::calc_metric_v2c<4>(alp, beta, g, p);
-    m.alp = mp.alp;
-    m.betaup = mp.beta;
-    m.glo = mp.g;
-  } else {
-    m.alp = calc_avg_v2c(alp, p);
-    m.betaup = vec<CCTK_REAL, 3>([&](int i) { return calc_avg_v2c(beta(i), p); });
-    m.glo = smat<CCTK_REAL, 3>([&](int i, int j) { return calc_avg_v2c(g(i, j), p); });
-  }
-  const CCTK_REAL detg = Arith::calc_det(m.glo);
-  m.gup = Arith::calc_inv(m.glo, detg);
-  m.sqrtg = std::sqrt(detg);
-  return m;
+  using AsterUtils::calc_metric_v2c;
+  const AsterUtils::metric_pt<CCTK_REAL> c =
+      mio == 4 ? calc_metric_v2c<4>(alp, beta, g, p) : calc_metric_v2c<2>(alp, beta, g, p);
+  const CCTK_REAL detg = Arith::calc_det(c.g);
+  return {c.alp, c.beta, c.g, Arith::calc_inv(c.g, detg), std::sqrt(detg)};
 }
 
 // Graded atmosphere of the ideal con2prim at radius r (con2prim.cxx:84-140).
@@ -86,30 +76,51 @@ cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {
                     m.sqrtg * em.E, 0, 0};
 }
 
+// N values in device-accessible memory, process-local, zero at first; one array per Tag type.
+template <typename Tag, typename T, int N> T *device_slots() {
+  static T *const slots = [] {
+    T *const p = static_cast<T *>(amrex::The_Managed_Arena()->alloc(N * sizeof(T)));
+    std::fill(p, p + N, T(0));
+    return p;
+  }();
+  return slots;
+}
+
 // Stage counters, process-local, in device-accessible memory: [0] cells flagged by the
 // stage solve, [1] adjusted con2prim outcomes, [2] cap hits (a stage solve whose last
 // Newton attempt used resistive_imp_max_iter iterations). Kernels add with atomics::Add;
-// AsterX_Resistive_AdvanceStage reduces, prints and resets.
+// report_counters (collective) reduces, prints and resets them and returns the flagged count.
 enum counter : int { cnt_flagged = 0, cnt_adjusted = 1, cnt_cap_hits = 2, n_counters = 3 };
-CCTK_INT *stage_counters();
+inline CCTK_INT *stage_counters() { return device_slots<counter, CCTK_INT, n_counters>(); }
+long long report_counters(int it, int stage, int after_repair);
 
-// Log line of the tau clamp (resistive_tau_clamp.cxx), collective. cap_dT: the
-// energy the magnetization cap added in the same end-of-step repair.
-void report_tau_clamp(int it, CCTK_REAL cap_dT);
-
-// GPU: amrex::Gpu::Atomic. CPU: this AMReX has no AMREX_USE_OMP, so its host Add/Min/Max are
-// plain updates, but CarpetX loops run on OpenMP threads, so the host atomics are needed. Same signatures and return.
+// GPU: amrex::Gpu::Atomic. CPU: this AMReX has no AMREX_USE_OMP, so its host Add, Max and Min are
+// plain updates, but CarpetX loops run on OpenMP threads, so the host atomics are needed. Same
+// signatures and return values.
 #ifdef AMREX_USE_GPU
 namespace atomics = amrex::Gpu::Atomic;
 #else
-namespace atomics { template <class T> inline T Add(T *p, T v) { T o; _Pragma("omp atomic capture") { o = *p; *p += v; } return o; }
-template <class T> inline T Min(T *p, T v) { T o; _Pragma("omp critical(resistive_atomics)") { o = *p; *p = o < v ? o : v; } return o; }
-template <class T> inline T Max(T *p, T v) { T o; _Pragma("omp critical(resistive_atomics)") { o = *p; *p = o > v ? o : v; } return o; } }
+namespace atomics {
+template <typename T, typename F> inline T update(T *const p, const F &f) {
+  T old;
+#pragma omp critical(resistive_atomics)
+  {
+    old = *p;
+    *p = f(old);
+  }
+  return old;
+}
+template <typename T> inline T Add(T *const p, const T v) {
+  return update(p, [v](const T old) { return old + v; });
+}
+template <typename T> inline T Max(T *const p, const T v) {
+  return update(p, [v](const T old) { return std::max(old, v); });
+}
+template <typename T> inline T Min(T *const p, const T v) {
+  return update(p, [v](const T old) { return std::min(old, v); });
+}
+} // namespace atomics
 #endif
-
-// Read-only view, so written and read-only groups can share one vec.
-template <typename T>
-CCTK_DEVICE CCTK_HOST inline Loop::GF3D2<const T> cgf(const Loop::GF3D2<T> &g) { return {g.layout, g.ptr}; }
 
 } // namespace Resistive
 } // namespace AsterX

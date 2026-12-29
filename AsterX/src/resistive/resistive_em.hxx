@@ -14,17 +14,11 @@ struct em_split {
   smat<CCTK_REAL, 3> M_lo;
 };
 
-// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha (a10), written by
-// AsterX_Resistive_TmunuSource to Tmunu_src_pv / Tt_i_pv for AsterX_SourceTerms.
+// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha (a10).
 struct tmunu_up_mixed {
   smat<CCTK_REAL, 4> T_up;
   vec<CCTK_REAL, 3> Tt_lo;
 };
-
-CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline tmunu_up_mixed
-nan_tmunu_up_mixed() {
-  return tmunu_up_mixed{smat<CCTK_REAL, 4>::pure(nan_real()), nan_vec3()};
-}
 
 // Maxwell U, S_i, M_ij of (a7): U = (E^2 + B^2)/2, S = s E x B,
 // M_ij = U gamma_ij - E_i E_j - B_i B_j.

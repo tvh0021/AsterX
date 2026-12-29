@@ -3,15 +3,16 @@
 #include <cctk_Parameters.h>
 #include <cctk_Schedule.h>
 
-#include "../../../CarpetX/CarpetX/src/fillpatch.hxx"
-#include "../../../CarpetX/CarpetX/src/schedule.hxx"
-#include "../../../CarpetX/CarpetX/src/task_manager.hxx"
+#include "CarpetX/CarpetX/src/fillpatch.hxx"
+#include "CarpetX/CarpetX/src/schedule.hxx"
+#include "CarpetX/CarpetX/src/task_manager.hxx"
 
-#include "hofv_ghost_sync.hxx"
 #include "hofv_options.hxx"
 #include "sync.hxx"
 
+#include <algorithm>
 #include <cassert>
+#include <set>
 #include <vector>
 
 namespace AsterX {
@@ -76,23 +77,15 @@ extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
   if (!(use_resistive && use_ho_fv))
     return;
 
-  static const std::vector<int> candidates = {
+  static const std::set<int> nodal = {
       CCTK_GroupIndex("AsterX::Avec_x"), CCTK_GroupIndex("AsterX::Avec_y"),
       CCTK_GroupIndex("AsterX::Avec_z"), CCTK_GroupIndex("AsterX::Psi"),
       CCTK_GroupIndex("AsterX::IG")};
-
   const cFunctionData *const fd = CCTK_ScheduleQueryCurrentFunction(cctkGH);
-  if (!fd)
-    return;
-  std::vector<int> selected;
-  for (const int gi : candidates)
-    for (int i = 0; i < fd->n_SyncGroups; ++i)
-      if (fd->SyncGroups[i] == gi) {
-        selected.push_back(gi);
-        break;
-      }
-  if (selected.empty())
-    return;
+  std::set<int> selected;
+  for (int i = 0; fd && i < fd->n_SyncGroups; ++i)
+    if (nodal.count(fd->SyncGroups[i]))
+      selected.insert(fd->SyncGroups[i]);
 
   assert(active_levels);
   active_levels->loop_serially([&](auto &leveldata) {
@@ -159,28 +152,6 @@ extern "C" void AsterX_ApplyOuterBCOnPrim(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::dBz_stag")};
 
   ApplyOuterBC(CCTK_PASS_CTOC, groups);
-  DECLARE_CCTK_PARAMETERS;
-  if (use_resistive) { // AsterX_Resistive_ApplyOuterBC
-    static const std::vector<int> resistive_groups = {CCTK_GroupIndex("AsterX::Evec")};
-    ApplyOuterBC(CCTK_PASS_CTOC, resistive_groups);
-  }
-  if (keep_local_edge_E()) {
-    // The recovered fields that the edge electric field reads in the ghosts
-    // beyond a refinement boundary.
-    static const std::vector<int> recovered = {
-        CCTK_GroupIndex("HydroBaseX::rho"),
-        CCTK_GroupIndex("HydroBaseX::vel"),
-        CCTK_GroupIndex("HydroBaseX::eps"),
-        CCTK_GroupIndex("HydroBaseX::press"),
-        CCTK_GroupIndex("HydroBaseX::Bvec"),
-        CCTK_GroupIndex("HydroBaseX::temperature"),
-        CCTK_GroupIndex("HydroBaseX::entropy"),
-        CCTK_GroupIndex("HydroBaseX::Ye"),
-        CCTK_GroupIndex("AsterX::zvec"),
-        CCTK_GroupIndex("AsterX::svec"),
-        CCTK_GroupIndex("AsterX::Evec")};
-    HofvGhost::exchange_refinement_ghosts(recovered);
-  }
 }
 
 // Same-level ghost exchange of `groups` on every active level that has an
@@ -223,7 +194,7 @@ static void FillGhostsFromNeighbours(const cGH *const cctkGH,
 
 bool fluxes_are_face_averages() {
   DECLARE_CCTK_PARAMETERS;
-  return hofv_refinement() && restrict_fluxes && !use_subcycling &&
+  return resistive_ho() && restrict_fluxes && !use_subcycling &&
          ghext->num_levels() > 1;
 }
 
@@ -234,8 +205,7 @@ bool fluxes_are_face_averages() {
 // misses the coarse point value by H^2/32 lap_perp(F), and a transverse
 // correction added after the restriction differs between the levels. Averages
 // of face-averaged fluxes: McCorquodale & Colella 2011.
-// The first `ncomp` components of each group are converted (all if ncomp < 0).
-// `groups` come in triples x, y, z.
+// Of each group the first `ncomp` components are converted. `groups` come in triples x, y, z.
 static void FluxesToFaceAverages(const std::vector<int> &groups,
                                  const int ncomp) {
   const int gi_flag = CCTK_GroupIndex("AsterX::LOflag");
@@ -247,7 +217,7 @@ static void FluxesToFaceAverages(const std::vector<int> &groups,
     active_levels->loop_serially([&](LevelData &leveldata) {
       auto &mfab = *leveldata.groupdata.at(groups[g])->mfab.at(0);
       const auto &flag = *leveldata.groupdata.at(gi_flag)->mfab.at(0);
-      const int nc = ncomp < 0 ? mfab.nComp() : ncomp;
+      const int nc = std::min(ncomp, mfab.nComp());
       amrex::MultiFab old(mfab.boxArray(), mfab.DistributionMap(), nc,
                           mfab.nGrowVect());
       amrex::MultiFab::Copy(old, mfab, 0, 0, nc, mfab.nGrowVect());
@@ -274,7 +244,7 @@ static void FluxesToFaceAverages(const std::vector<int> &groups,
 }
 
 bool keep_local_edge_E() {
-  return hofv_refinement() && ghext->num_levels() > 1;
+  return resistive_ho() && ghext->num_levels() > 1;
 }
 
 extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
@@ -284,47 +254,27 @@ extern "C" void AsterX_RestrictFluxes(CCTK_ARGUMENTS) {
       CCTK_GroupIndex("AsterX::flux_x"), CCTK_GroupIndex("AsterX::flux_y"),
       CCTK_GroupIndex("AsterX::flux_z")};
 
-  // The first seven components (D, S_i, tau, DYe, DEnt) enter AsterX_RHS. The B
+  static const std::vector<int> E_groups = {
+      CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
+      CCTK_GroupIndex("AsterX::Eflux_z")};
+  std::vector<int> groups = restrict_groups;
+  if (use_resistive)
+    groups.insert(groups.end(), E_groups.begin(), E_groups.end());
+  // The first seven components (D, S_i, tau, DYe, DEnt) enter the right-hand side. The B
   // fluxes after them are read by flux-CT only and are left as they are.
   if (fluxes_are_face_averages())
-    FluxesToFaceAverages(restrict_groups, 7);
-  RestrictFromAlignedChildren(cctkGH, restrict_groups);
+    FluxesToFaceAverages(groups, 7);
+  RestrictFromAlignedChildren(cctkGH, groups);
   // The restriction only rewrites the coarse valid regions. At
   // hydro_correction_order > 2 or with use_ho_fv (calc_FV_flux reads
   // laplace_perp), the flux-difference stencil in AsterX_RHS reads one face
   // beyond each box's interior, so refresh the same-level ghost copies from
   // the (now restricted) neighbouring interiors; otherwise a cell next to an
   // interprocess boundary sees a restricted flux on one side and the stale
-  // unrestricted coarse flux on the other. At 2nd order no ghost face is read.
-  if (use_ho_fv || hydro_correction_order > 2)
-    FillGhostsFromNeighbours(cctkGH, restrict_groups);
-  if (use_resistive) { // AsterX_Resistive_RestrictFluxes
-    static const std::vector<int> resistive_groups = {
-        CCTK_GroupIndex("AsterX::Eflux_x"), CCTK_GroupIndex("AsterX::Eflux_y"),
-        CCTK_GroupIndex("AsterX::Eflux_z")};
-    if (fluxes_are_face_averages())
-      FluxesToFaceAverages(resistive_groups, -1);
-    RestrictFromAlignedChildren(cctkGH, resistive_groups);
-    if (use_ho_fv || hydro_correction_order > 2)
-      FillGhostsFromNeighbours(cctkGH, resistive_groups);
-    // Evolved charge (a14-e): the Q and GLM fluxes, and Jflux, which carries the
-    // GLM face value psi_E-hat to the Ediag split here.
-    if (CCTK_EQUALS(resistive_charge_mode, "evolved")) {
-      const std::vector<int> evolved_groups = {
-          CCTK_GroupIndex("AsterX::Qflux_x"),    CCTK_GroupIndex("AsterX::Qflux_y"),
-          CCTK_GroupIndex("AsterX::Qflux_z"),    CCTK_GroupIndex("AsterX::PsiEflux_x"),
-          CCTK_GroupIndex("AsterX::PsiEflux_y"), CCTK_GroupIndex("AsterX::PsiEflux_z"),
-          CCTK_GroupIndex("AsterX::Jflux_x"),    CCTK_GroupIndex("AsterX::Jflux_y"),
-          CCTK_GroupIndex("AsterX::Jflux_z")};
-      // Not Jflux: built from cell averages (Q) or holding psi_E-hat.
-      if (fluxes_are_face_averages())
-        FluxesToFaceAverages(
-            {evolved_groups.begin(), evolved_groups.begin() + 6}, -1);
-      RestrictFromAlignedChildren(cctkGH, evolved_groups);
-      if (use_ho_fv || hydro_correction_order > 2)
-        FillGhostsFromNeighbours(cctkGH, evolved_groups);
-    }
-  }
+  // unrestricted coarse flux on the other. At 2nd order no ghost face is read, nor
+  // where the fluxes are face averages, of which AsterX_RHS takes plain differences.
+  if ((use_ho_fv || hydro_correction_order > 2) && !fluxes_are_face_averages())
+    FillGhostsFromNeighbours(cctkGH, groups);
 }
 
 extern "C" void AsterX_CheckHOFVParams(CCTK_ARGUMENTS) {
@@ -415,23 +365,22 @@ extern "C" void AsterX_RestrictAuxTermsForAvecPsiRHS(CCTK_ARGUMENTS) {
     FillGhostsFromNeighbours(cctkGH, restrict_groups);
 }
 
+bool has_open_faces(const std::vector<int> &groups) {
+  bool open = false;
+  active_levels->loop_serially([&](const auto &leveldata) {
+    for (const int gi : groups)
+      open |= !leveldata.groupdata.at(gi)->all_faces_have_symmetries_or_boundaries();
+  });
+  return open;
+}
+
 extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::Ex"),
                                           CCTK_GroupIndex("AsterX::Ey"),
                                           CCTK_GroupIndex("AsterX::Ez")};
 
-  bool uncovered = false;
-  if (use_resistive) {
-    assert(active_levels);
-    active_levels->loop_serially([&](const auto &leveldata) {
-      for (const int gi : groups) {
-        const auto &gd = *leveldata.groupdata.at(gi);
-        if (!gd.mfab.empty() && !gd.all_faces_have_symmetries_or_boundaries())
-          uncovered = true;
-      }
-    });
-  }
+  const bool uncovered = use_resistive && has_open_faces(groups);
 
   // Under subcycling, exchange same-level and physical-boundary ghosts only so
   // UCT's stage-local longitudinal refinement ghosts are not overwritten by
@@ -443,14 +392,19 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
   // the EMF routine computed in coarse-fine ghosts by a first-order fill from
   // the coarse level, which the line-average conversion in AsterX_RHS reads.
   // Keep the local values, as under subcycling: each level computes its own
-  // edge field from its own fourth-order ghosts.
-  if (use_subcycling || uncovered || keep_local_edge_E()) {
-    SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  // edge field from its own fourth-order ghosts. All boxes compute the same
+  // values except at uncovered faces, so only the outer boundary conditions are left to apply.
+  const bool local = keep_local_edge_E() && !uncovered;
+  if (use_subcycling || uncovered || local) {
+    if (!local)
+      SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
     assert(active_levels);
     for (const int gi : groups) {
       active_levels->loop_serially([&](auto &restrict leveldata) {
         auto &restrict groupdata = *leveldata.groupdata.at(gi);
         assert(!groupdata.mfab.empty());
+        if (local)
+          groupdata.apply_boundary_conditions(*groupdata.mfab.at(0));
         for (int vi = 0; vi < groupdata.numvars; ++vi) {
           groupdata.valid.at(0).at(vi).set_ghosts(true, []() {
             return "AsterX_SyncE: Mark ghost zones as valid";
@@ -462,6 +416,8 @@ extern "C" void AsterX_SyncE(CCTK_ARGUMENTS) {
         }
       });
     }
+    if (local)
+      synchronize();
   } else {
     // The local EMF writes all locations. Force the full driver sync even in presync-only mode.
     if (use_resistive)
@@ -497,9 +453,6 @@ extern "C" void AsterX_CommdB(CCTK_ARGUMENTS) {
 }
 
 extern "C" void AsterX_CommConsCA(CCTK_ARGUMENTS) {
-  DECLARE_CCTK_PARAMETERS;
-  if (!use_ho_fv)
-    return;
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::cons_vector")};
 
   SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);

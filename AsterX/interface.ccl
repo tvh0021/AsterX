@@ -16,13 +16,10 @@ USES INCLUDE HEADER: prims.hxx cons.hxx atmo.hxx
 
 # Tableau facts of the active IMEX method, provided by ODESolvers (interface.ccl there;
 # gpu4 ledger K003). The resistive integrator reads the stage count, the implicit weights
-# b_imp[i] (which can be negative), the implicit diagonals and the explicit-first-stage
-# property from these instead of keeping copies keyed on the method name. Host functions.
+# b_imp[i] (which can be negative) and the implicit diagonals from these instead of keeping
+# copies keyed on the method name. Host functions.
 CCTK_INT FUNCTION ODESolvers_IMEXNumStages()
 USES FUNCTION ODESolvers_IMEXNumStages
-
-CCTK_INT FUNCTION ODESolvers_IMEXFirstStageExplicit()
-USES FUNCTION ODESolvers_IMEXFirstStageExplicit
 
 CCTK_REAL FUNCTION ODESolvers_IMEXImplicitWeight(CCTK_INT IN stage)
 USES FUNCTION ODESolvers_IMEXImplicitWeight
@@ -43,7 +40,6 @@ INCLUDES HEADER: resistive/resistive_c2p.hxx IN resistive_c2p.hxx
 INCLUDES HEADER: resistive/resistive_flux.hxx IN resistive_flux.hxx
 INCLUDES HEADER: resistive/resistive_sources.hxx IN resistive_sources.hxx
 INCLUDES HEADER: resistive/resistive_edge_emf.hxx IN resistive_edge_emf.hxx
-INCLUDES HEADER: resistive/resistive_projection.hxx IN resistive_projection.hxx
 
 PUBLIC:
 
@@ -98,15 +94,6 @@ CCTK_REAL Tt_i_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
 {
   Tt_x_pv, Tt_y_pv, Tt_z_pv 
 } "Point values of T^t_i used for source term"
-
-# gpu4 E1 (S6): cell-centred scratch of fourth-order resistive runs: the
-# pointwise source density alpha sqrt(gamma) s at every cell, written by
-# AsterX_SourceDensity and read by AsterX_SourceTerms (its cell average on the
-# interior). Storage only in those runs.
-CCTK_REAL hofv_src_pv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no" restrict="no"'
-{
-  src_tau_pv, src_momx_pv, src_momy_pv, src_momz_pv
-} "Pointwise geometric source density of tau and mom (gpu4 E1)"
 
 # DEnt is the conserved "evolved" entropy.
 # The corresponding primitive is stored in HydroBaseX::entropy.
@@ -308,11 +295,11 @@ CCTK_REAL a_zface TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"'
 
 # ----- resistive GRMHD (v1). Every group below is PUBLIC and receives STORAGE only
 # inside if (use_resistive) in schedule.ccl, so ideal runs allocate nothing.
-# Prolongation of dEvec, Qcons and psi_E:
+# Prolongation of dEvec:
 # conservative, order 1 (CarpetX maps it to the order-2 conservative cell-centred stencil,
 # the same operator as ddf order 3), chosen because it conserves the charge across coarse-fine boundaries and leaks least in AMR tests. The *_pv copies keep minmod 1.
 
-CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
+CCTK_REAL dEvec TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} rhs="dEvec_rhs" dependents="AsterX::Evec AsterX::Eflux_x AsterX::Eflux_y AsterX::Eflux_z" implicit_step_sets="HydroBaseX::rho HydroBaseX::eps HydroBaseX::press HydroBaseX::temperature HydroBaseX::Ye HydroBaseX::Bvec HydroBaseX::vel HydroBaseX::entropy TmunuBaseX::eTtt TmunuBaseX::eTti TmunuBaseX::eTij AsterX::Evec" implicit_step_static_thorns="AsterMasks KerrSchildX TmunuBaseX" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized electric field"
 {
   dEx, dEy, dEz
 } "Densitized electric field components: sqrt(det(gamma_ij))*E^k"
@@ -353,86 +340,13 @@ CCTK_REAL dEvec_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1
   dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp
 } "Scratch for the implicit E update"
 
-CCTK_REAL cons_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1    -1 +1 +1    +1 -1 +1    +1 +1 -1    +1 +1 +1    +1 +1 +1    +1 +1 +1} checkpoint="no"' "HOFV stage-0 and AdjustPV D_d fluid scratch"
-{
-  dens_imp_tmp, momx_imp_tmp, momy_imp_tmp, momz_imp_tmp, tau_imp_tmp, DYe_imp_tmp, DEnt_imp_tmp
-} "Fluid scratch with the components of cons_vector"
-
 CCTK_REAL Qface_low_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on x faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on y faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on z faces (0.0 or 1.0)"
 
-# Evolved charge and GLM scalar (resistive_charge_mode = "evolved")
-CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="Qcons_rhs" dependents="AsterX::Qflux_x AsterX::Qflux_y AsterX::Qflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "Densitized charge"
-
-CCTK_REAL Qcons_rhs TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="no"' "RHS of the densitized charge"
-
-CCTK_REAL Qcons_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="yes" evolve="no" prolongation_type="minmod" prolongation_order=1' "Point values of the densitized charge (HOFV)"
-
-CCTK_REAL psi_E TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} rhs="psi_E_rhs" dependents="AsterX::PsiEflux_x AsterX::PsiEflux_y AsterX::PsiEflux_z" checkpoint="yes" prolongation_type="conservative" prolongation_order=1' "GLM scalar for E, stored densitized as Psi_E = s psi_E"
-{
-  psiE
-} "Densitized GLM scalar"
-
-CCTK_REAL psi_E_rhs TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="no"' "RHS of the densitized GLM scalar"
-{
-  psiE_rhs
-} "Densitized GLM scalar RHS"
-
-CCTK_REAL psi_E_pv TYPE=gf TIMELEVELS=2 CENTERING={ccc} TAGS='parities={+1 +1 +1} checkpoint="yes" evolve="no" prolongation_type="minmod" prolongation_order=1' "Point values of the densitized GLM scalar (HOFV)"
-{
-  psiE_pv
-} "Point values of the densitized GLM scalar"
-
-CCTK_REAL Qflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Explicit convective charge flux Q V^k, x faces"
-{
-  fxQ
-} "Charge flux through x faces"
-
-CCTK_REAL Qflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "Explicit convective charge flux Q V^k, y faces"
-{
-  fyQ
-} "Charge flux through y faces"
-
-CCTK_REAL Qflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "Explicit convective charge flux Q V^k, z faces"
-{
-  fzQ
-} "Charge flux through z faces"
-
-CCTK_REAL PsiEflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, x faces"
-{
-  fxPsiE
-} "GLM flux through x faces"
-
-CCTK_REAL PsiEflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, y faces"
-{
-  fyPsiE
-} "GLM flux through y faces"
-
-CCTK_REAL PsiEflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "Explicit GLM flux alpha dE^k - beta^k Psi_E, z faces"
-{
-  fzPsiE
-} "GLM flux through z faces"
-
-CCTK_REAL Jflux_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "Implicit-stage current flux for Qcons, x faces"
-{
-  fxJ
-} "Current flux through x faces"
-
-CCTK_REAL Jflux_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "Implicit-stage current flux for Qcons, y faces"
-{
-  fyJ
-} "Current flux through y faces"
-
-CCTK_REAL Jflux_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "Implicit-stage current flux for Qcons, z faces"
-{
-  fzJ
-} "Current flux through z faces"
-
-CCTK_REAL Jvec_cc TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} checkpoint="no"' "Cell-centered implicit-stage current"
-{
-  Jccx, Jccy, Jccz
-} "Cell-centered current components"
+# Charge density of the removed evolved-charge mode. It never gets storage. A schedule entry of the reader thorn
+# AthenaKReaderX still names it, in a branch that never runs. Delete it with that entry.
+CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
 
 # Con2prim bookkeeping. resistive_c2p_outcome holds exactly 0.0 (closed), 1.0 (adjusted) or
 # 2.0 (failed); a real grid function avoids CarpetX's assertion on integer grid functions.
@@ -442,43 +356,14 @@ CCTK_REAL resistive_step_flagged TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' 
 
 CCTK_REAL resistive_fail_streak TYPE=gf CENTERING={ccc} TAGS='checkpoint="yes" evolve="no" prolongation_type="conservative" prolongation_order=0' "Consecutive steps with a remaining con2prim failure"
 
-CCTK_INT resistive_nflag_stage type=SCALAR tags='checkpoint="no"' "MPI-global number of flagged cells at the current stage"
 CCTK_INT resistive_nflag_after_repair type=SCALAR tags='checkpoint="no"' "MPI-global number of remaining failures after the end-of-step repair"
 
 # Index of the next implicit stage; written only by the global routines
-# AsterX_Resistive_ResetStage and AsterX_Resistive_AdvanceStage.
+# AsterX_Resistive_ResetCounters and AsterX_Resistive_AdvanceStage.
 CCTK_INT resistive_imex_stage type=SCALAR tags='checkpoint="no"' "Index of the next implicit stage"
-
-# Output projection: diagnostic outputs, storage only with use_resistive and
-# resistive_output_projection, never fed back.
-CCTK_REAL vel_proj TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} checkpoint="no"' "Projected Eulerian 3-velocity (diagnostic)"
-{
-  velx_proj, vely_proj, velz_proj
-} "Projected Eulerian 3-velocity components"
-
-CCTK_REAL Evec_proj TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1 +1   +1 +1 -1} checkpoint="no"' "Projected undensitized electric field (diagnostic, paired with vel_proj)"
-{
-  Evecx_proj, Evecy_proj, Evecz_proj
-} "Projected electric field components"
-
-CCTK_REAL prims_proj TYPE=gf CENTERING={ccc} TAGS='parities={+1 +1 +1   +1 +1 +1   +1 +1 +1   +1 +1 +1} checkpoint="no"' "Projected fluid primitives (diagnostic)"
-{
-  rho_proj, eps_proj, press_proj, w_lorentz_proj
-} "Projected fluid primitives"
-
-CCTK_INT resistive_proj_nfail type=SCALAR tags='checkpoint="no"' "MPI-global number of interior cells that fell back to stored-E primitives in AsterX_Resistive_OutputProjection"
+CCTK_INT resistive_convert_cells type=SCALAR tags='checkpoint="no"' "0 right after a restart: the point values are those of the checkpoint"
 
 # Diagnostics
-CCTK_REAL Ediag_fluxdiv TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "Charge diagnostic: flux divergence part of D_k F_E"
-{
-  Ediag_fluxdivx, Ediag_fluxdivy, Ediag_fluxdivz
-} "Flux divergence part of the E equation"
-
-CCTK_REAL Ediag_glm TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "Charge diagnostic: GLM source part of the E equation"
-{
-  Ediag_glmx, Ediag_glmy, Ediag_glmz
-} "GLM source part of the E equation"
-
 CCTK_REAL Ediag TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"' "Diagnostic Ohm-inverted E"
 {
   Ediagx, Ediagy, Ediagz

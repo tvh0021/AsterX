@@ -2,10 +2,8 @@
 #define ASTERX_RESISTIVE_C2P_HXX
 
 // Con2prim with fixed E: equation set (d1)-(d3). Floors and ceilings are off here;
-// version 1 closes on IdealGas only (resistive-mode floors are tests only); the EOS stays a template
-// parameter. Con2PrimFactory's solvers are called unchanged.
-// This header is resistive_c2p.hxx (an earlier draft called it resistive_c2p_fixedE.hxx);
-// the function and type names keep the c2p_fixedE form.
+// version 1 closes on IdealGas only (resistive-mode floors are tests only); the EOS stays a
+// template parameter. Con2PrimFactory's solvers are called unchanged.
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +15,7 @@
 namespace AsterX {
 namespace Resistive {
 
-enum class c2p_fixedE_outcome : int { closed = 0, adjusted = 1, failed = 2 };
+enum class c2p_fixedE_outcome : int { closed = 0, adjusted = 1, failed = 2, open = 3 };
 
 // (d2) admissibility of the fluid part, undensitized: D > 0 and U_f > sqrt(D^2 + S_f^2)
 // with S_f^2 = gamma^ij S_f,i S_f,j. The squared form is rejected.
@@ -35,18 +33,18 @@ fixedE_admissible(const metric3 &m, CCTK_REAL D, CCTK_REAL U_f,
 // speed or magnetic limit (vw_lim = B_lim = 1e100), because in resistive mode floors
 // are tests only, never writes; sigma_max = inv_beta_max = 1e100 (ceilings
 // off); soft root convergence off (solver success is never evidence).
-template <typename EOS>
+template <bool pal_only = false, typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 ideal_solver_call(int which, const EOS &eos, const atmosphere &atmo, int max_iter,
                   CCTK_REAL tol, const metric3 &m, prim_vars &pv, cons_vars &cv) {
   constexpr CCTK_REAL off = 1e100; // ceilings off
   Con2PrimFactory::c2p_report rep;
-  if (which == 0) {
+  if (pal_only || which == 0) {
     const Con2PrimFactory::c2p_1DPalenzuela solver(
         &eos, atmo, max_iter, tol, 0, off, off, off, off, off, off, off, false,
         false, false, false, false, 1);
     solver.solve(&eos, pv, cv, m.alp, m.betaup, m.glo, rep);
-  } else {
+  } else if constexpr (!pal_only) {
     const Con2PrimFactory::c2p_1DRePrimAnd solver(
         &eos, atmo, max_iter, tol, 0, off, off, off, off, off, off, off, false,
         false, false, false, false, 1);
@@ -64,13 +62,15 @@ public:
   // Fixed-E recovery (d2), (d3) of the densitized totals cv at the physical E^i = Ephys
   // and B^i = pv.Bvec (the stored fields). pv carries the seed and, on failed, keeps it.
   // pv.E = Ephys and pv.Bvec are restored on every exit; cv is not written.
-  template <typename EOS>
+  // With fast = true, only Palenzuela runs with iter_limit iterations and no RePrimAnd
+  // fallback; an unfinished admissible cell returns open without modifying pv.
+  template <bool fast = false, typename EOS>
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline c2p_fixedE_outcome
   solve(const EOS &eos, prim_vars &pv, cons_vars &cv, const metric3 &m,
-        const vec<CCTK_REAL, 3> &Ephys) const {
+        const vec<CCTK_REAL, 3> &Ephys, const int iter_limit = 0) const {
     const CCTK_REAL s = m.sqrtg;
     const vec<CCTK_REAL, 3> B = pv.Bvec;
-    // (d1) densitized: S_f = S - [ijk] calE^j calB^k (the expression of the atmosphere reset below),
+    // (d1) densitized: S_f = S - [ijk] calE^j calB^k (as in the atmosphere reset below),
     // tau_f = tau - s u_EM. (d3): B = 0 in the workspace only.
     const vec<CCTK_REAL, 3> Sf = cv.mom - levi_civita(s * Ephys, s * B);
     const CCTK_REAL uem = 0.5 * (dot3(m, Ephys, Ephys) + dot3(m, B, B));
@@ -87,19 +87,34 @@ public:
       // Fixed root tolerance. A W-scaled c2p_tol leaves dp/p ~ Gamma c2p_tol,
       // and at the production c2p_tol = 1e-8 it closes floored states.
       constexpr CCTK_REAL root_tol = 1e-14;
-      for (int which = 0; which < 2 && out == c2p_fixedE_outcome::failed; ++which) {
+      for (int which = 0; which < (fast ? 1 : 2) && out == c2p_fixedE_outcome::failed; ++which) {
         prim_vars trial = pv;
         cons_vars work = ws;
-        if (!ideal_solver_call(which, eos, atmo, max_iter, root_tol, m, trial, work))
+        if (!ideal_solver_call<fast>(which, eos, atmo, fast ? iter_limit : max_iter, root_tol, m,
+                                     trial, work))
           continue;
         out = classify(eos, m, D, U_f, Sf / s, trial);
         if (out != c2p_fixedE_outcome::failed)
           pv = trial;
       }
+      if (fast && out == c2p_fixedE_outcome::failed)
+        return c2p_fixedE_outcome::open;
     }
     pv.E = Ephys;
     pv.Bvec = B;
     return out;
+  }
+
+  // Whether pv, found by another solver at the same totals and field, passes the closed test.
+  template <typename EOS>
+  CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
+  is_closed(const EOS &eos, const prim_vars &pv, const cons_vars &cv, const metric3 &m,
+            const vec<CCTK_REAL, 3> &Ephys) const {
+    const CCTK_REAL s = m.sqrtg;
+    const CCTK_REAL uem = 0.5 * (dot3(m, Ephys, Ephys) + dot3(m, pv.Bvec, pv.Bvec));
+    const CCTK_REAL U_f = (cv.tau - s * uem + cv.dens) / s;
+    const vec<CCTK_REAL, 3> Sf = cv.mom / s - cross_lo(m, Ephys, pv.Bvec);
+    return classify(eos, m, cv.dens / s, U_f, Sf, pv) == c2p_fixedE_outcome::closed;
   }
 
 private:
@@ -270,8 +285,8 @@ magnetization_cap(const EOS &eos, const metric3 &m, CCTK_REAL sigma_max,
   return true;
 }
 
-// Capped drift state of a reset cell above the cap (an exception to the atmosphere reset above, for these
-// cells only). pv enters as the rest atmosphere with pv.Bvec = B and leaves
+// Capped drift state of a reset cell above the cap (an exception to the atmosphere reset above,
+// for these cells only). pv enters as the rest atmosphere with pv.Bvec = B and leaves
 // with v = E x B / B^2 (speed limited to W |v| = vw_lim), rho = max(rho_atm, b^2/sigma_max),
 // p = max(p_atm, b^2/(2 inv_beta_max)), Ye = Ye_atm and eps, T, entropy from the EOS.
 // pv.E and pv.Bvec are not written. Called only when B^2 > 0. The caller builds the

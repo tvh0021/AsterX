@@ -132,28 +132,24 @@ template <typename EOSType> void CalcLOFlag(CCTK_ARGUMENTS, EOSType *eos_3p) {
         const bool compressive = (-div_v_undiv > eta_thresh * cs);
         const bool steep_press = (max_dp_rel > 0.1);
 
-        if (compressive || steep_press || iter == 0) {
-          // Check pressure
-          etacL = LOFlagVar(press, press(p.I), p);
+        // Check pressure
+        etacL = compressive || steep_press || iter == 0 ? LOFlagVar(press, press(p.I), p) : 0;
+        if (etacL > etac_tot) {
+          etac_tot = etacL;
+          if (etac_tot > eta_thresh) {
+            etac(p.I) = etac_tot;
+            return;
+          }
+        }
+
+        // Check velocity
+        for (int dir = 0; dir < 3; dir++) {
+          etacL = compressive ? LOFlagVar(gf_vels(dir), cs, p) : 0;
           if (etacL > etac_tot) {
             etac_tot = etacL;
             if (etac_tot > eta_thresh) {
               etac(p.I) = etac_tot;
               return;
-            }
-          }
-        }
-
-        if (compressive) {
-          // Check velocity
-          for (int dir = 0; dir < 3; dir++) {
-            etacL = LOFlagVar(gf_vels(dir), cs, p);
-            if (etacL > etac_tot) {
-              etac_tot = etacL;
-              if (etac_tot > eta_thresh) {
-                etac(p.I) = etac_tot;
-                return;
-              }
             }
           }
         }
@@ -254,19 +250,15 @@ extern "C" void AsterX_SetLOFlag(CCTK_ARGUMENTS) {
           return;
         }
         // Check self, 6 face-adjacent, and 12 edge-adjacent neighbors
-        // (|di| + |dj| + |dk| <= 2). This matches the 19-cell footprint of
+        // (|ii| + |jj| + |kk| <= 2). This matches the 19-cell footprint of
         // laplace_3d and calc_FV_flux (whose transverse laplace_perp reads
         // faces bordering edge-adjacent cells), omitting only the 8 corners.
         bool flag = false;
-        for (int dk = -1; dk <= 1 && !flag; ++dk) {
-          for (int dj = -1; dj <= 1 && !flag; ++dj) {
-            for (int di = -1; di <= 1 && !flag; ++di) {
-              if (abs(di) + abs(dj) + abs(dk) <= 2) {
-                if (etac(p.I + di * p.DI[0] + dj * p.DI[1] + dk * p.DI[2]) >
-                    eta_thresh) {
-                  flag = true;
-                }
-              }
+        for (int kk=-1; kk<2; kk++) { 
+          for (int jj=-1; jj<2; jj++) { 
+            for (int ii=-1; ii<2; ii++) { 
+              const auto II = p.I + ii * p.DI[0] + jj * p.DI[1] + kk * p.DI[2];
+              flag = flag || (abs(ii) + abs(jj) + abs(kk) <= 2 && etac(II) > eta_thresh);
             }
           }
         }

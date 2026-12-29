@@ -143,11 +143,6 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
 # use_resistive, conductivity_sigma, initial_E_type and resistive_charge_mode are restricted
 # (below) so that AsterAnalysis, AsterSeeds and the suite thorns can share them.
 
-CCTK_REAL resistive_glm_kappa "GLM damping kappa_E of Psi_E (0 allowed for the undamped arm; the bound on alpha (K + kappa_E) dt is checked on the mesh)" STEERABLE=recover
-{
-  0:* :: "non-negative"
-} 1.0
-
 CCTK_REAL resistive_imp_tol "Relative tolerance of the implicit stage solve" STEERABLE=recover
 {
   (0:* :: "positive"
@@ -179,10 +174,6 @@ CCTK_REAL resistive_inv_beta_max "Ceiling on b^2/(2 press) applied by the resist
   (0:* :: "must be positive"
 } 1.0e100
 
-BOOLEAN resistive_output_projection "Compute the diagnostic arrays: the projected velocity, electric field and primitives (vel_proj, Evec_proj, prims_proj) and the split of the E update into flux divergence and GLM part (Ediag_fluxdiv, Ediag_glm)" STEERABLE=never
-{
-} no
-
 restricted:
 
 BOOLEAN use_resistive "Evolve the electric field with constant-conductivity resistive GRMHD" STEERABLE=never
@@ -201,10 +192,9 @@ KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
   "test_specific" :: "leave Evec as written by the initial data thorn"
 } "ideal"
 
-KEYWORD resistive_charge_mode "How the charge density enters Ohm's law" STEERABLE=never
+KEYWORD resistive_charge_mode "How the charge density enters Ohm's law. One value is left; the parameter stays for one release, for old parameter files" STEERABLE=never
 {
   "derived" :: "Q = D_k E^k at every evaluation"
-  "evolved" :: "evolve Q and the GLM scalar Psi_E (deprecated since 0.2.2, planned for removal in 0.3)"
 } "derived"
 
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
@@ -228,7 +218,7 @@ CCTK_INT n_dBstagpv_iters "Number of times to iteratively correct dBstag point v
   1:* :: "1 = only calculate from <dBstag>, greater = use Taylor expansion"
 } 5
 
-CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value" STEERABLE=always
+CCTK_INT n_conspv_iters "Number of times to iteratively correct cons point value; above 7, resistive runs use fewer passes, whose error at any scale is at most the one that this number of passes leaves at the worst scale" STEERABLE=always
 {
   1:* :: "1 = only calculate from <U>, greater = use Taylor expansion"
 } 5

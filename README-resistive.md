@@ -59,7 +59,7 @@ One kind of run stopped in 0.2.1 and goes on now: with mesh refinement, a failin
 
 The caps (section "Caps" below) and the fourth-order option now work together. 0.2.1 refused a run that set both (`RESISTIVE-REFUSE-CAP-HOFV`); that refusal is gone.
 
-The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. Two diagnostics moved: `AsterX::resistive_output_projection` also writes `Ediag_fluxdiv` and `Ediag_glm`, and `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
+The speed switch is gone; all resistive fluxes use light-cone wave speeds, as before by default. `AsterX::debug_mode`, set at the start of the run, also prints the `RESISTIVE-STAGEDIAG` line.
 
 A resistive run needs the lines under "Enable and run". For an accretion flow, or any run with a nearly empty, strongly magnetized region, also set the two ceilings (section "Caps" below). They are off by default. Use this pair:
 
@@ -88,7 +88,7 @@ New settings:
 
 - `ODESolvers::method = "ARK436L2SA"`, a fourth-order integrator, for fourth-order runs on a uniform grid. `IMEX32L` remains recommended for second-order runs, and `IMEX42L` stays available through 0.x.
 - 0.2.0 also added four fourth-order settings for the metric, the sources and the outer ghost zones. 0.2.2 removed them: a resistive run with `AsterX::use_ho_fv = yes` always uses the fourth-order forms, and every other run the second-order ones.
-- `ODESolvers::imex_stage_base_poststep = "light"`, for resistive runs on a fixed spacetime only.
+- `ODESolvers::imex_stage_base_poststep = "auto"`, the new default: `"light"` on a fixed spacetime, `"full"` where the spacetime evolves.
 
 Check earlier results if they come from one of these runs:
 
@@ -123,20 +123,18 @@ What still does not work is under "Known limits in brief" below.
 | Resistive mode switch | `AsterX::use_resistive` | Turn it on |
 | Ohm's law, one constant conductivity | `AsterX::conductivity_sigma` | Ohm's law and the conductivity model |
 | Implicit conduction term | `ODESolvers::method` (`IMEX32L`, `IMEX42L`, `ARK436L2SA`) | Stiffness and the IMEX split |
-| Charge density derived from the field (default) or evolved (deprecated since 0.2.2, planned for removal in 0.3) | `AsterX::resistive_charge_mode` | Charge mode |
+| Charge density, always derived from the electric field. The parameter has one value, `derived`, and stays for one release | `AsterX::resistive_charge_mode` | Charge mode |
 | Initial electric field | `AsterX::initial_E_type` | Initial electric field |
 | Primitive recovery at fixed electric field, failure handling, end-of-step repair | `AsterX::resistive_imp_fallback`, `AsterX::resistive_fail_streak_limit` | Atmosphere and end-of-step repair |
 | Upwind constrained transport for the edge EMF: at second order with Godunov, minmod and monocentral reconstruction (flux-CT with the others), and with the fourth-order option | `ReconX::reconstruction_method`, `AsterX::use_ho_fv`. `AsterX::use_uct` has no effect in a resistive run | CHANGELOG-resistive.md; Fourth-order option |
-| Projected output, off by default | `AsterX::resistive_output_projection` | Output and diagnostics |
 | Magnetization cap in the end-of-step repair, off by default | `AsterX::resistive_sigma_max`, `AsterX::resistive_inv_beta_max` | Magnetization cap (below); parameter reference |
 | Tau clamp in the end-of-step repair, always on since 0.2.2 | none | METHODS-resistive.md, section 7 |
 | Start-up and runtime refusals of unsupported settings | several | Turn it on; Known limits |
 | Refined-mesh checks at start-up and during the run (no subcycling) | `CarpetX::do_reflux`, `AsterX::restrict_fluxes`, `CarpetX::restrict_during_sync` | CHANGELOG-resistive.md |
-| Per-step damping-bound log line (evolved charge mode) | `RESISTIVE-GLM-BOUND` | CHANGELOG-resistive.md |
 | Black-hole excision, off by default | `AsterX::excise`, `AsterX::use_mask`, `Con2PrimFactory::alp_thresh`, `rho_BH`, `eps_BH`, `vwlim_BH` | CHANGELOG-resistive.md |
 | Evolving spacetime with Z4cow (SpacetimeX fork) | `Z4cow::set_initial_lapse_to_W` | CHANGELOG-resistive.md |
 | Fourth-order metric interpolation, sources and outer ghost zones in resistive runs with the fourth-order option | `AsterX::use_ho_fv` | CHANGELOG-resistive.md |
-| Lighter update before each implicit stage on a fixed spacetime, off by default (new in 0.2.0) | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
+| Lighter updates around each implicit stage on a fixed spacetime, on by default | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
 | Diagnostics of each implicit stage solve, off by default | `AsterX::debug_mode` | CHANGELOG-resistive.md |
 
 ## Status and evidence
@@ -195,7 +193,7 @@ The table lists the active tests of 0.2.3, which are those of 0.2.2. All groups 
 | Smooth problems with exact solutions | Uniform electric field decaying by Ohm's law; telegraph waves, travelling (1D and oblique 2D) and slowly diffusing; the circularly polarized Alfvén wave on a uniform grid and on two refinement levels; resistive damping of an Alfvén wave; the `IMEX42L` integrator on these problems; second-order upwind constrained transport on the oblique 2D telegraph mode | Agreement with the exact discrete solution to 1e-12, or a measured convergence order of at least 1.9 to 1.95 (lower bounds for a few stiff cases, and 0.8 with the `minmod` limiter); at least 3.9 in space for the fourth-order option where it applies |
 | Shocks and strong fields | The Balsara 1 shock tube along x, y and z at conductivity 1e2 to 1e8; Balsara 1 with `IMEX42L` at conductivity 1e6 (50, 100 and 200 cells) and 2e6 (200 cells); a magnetic rotor and a cylindrical blast wave in 2D; a magnetized TOV star on a fixed metric with two refinement levels | The run finishes; at conductivity 1e8 the Balsara 1 error, measured against a fine ideal run, stays within 1.5 times the ideal code's own error at the same resolution; `IMEX42L` matches `IMEX32L` from the same build within fixed thresholds; div B at most 1e-12; the star's central-density drift within 1.5 times the ideal drift |
 | Fourth order in space and time (new in 0.2.0; the last test new in 0.2.2) | `ARK436L2SA` with the fourth-order option: convergence in time at low, high and very high conductivity; convergence in space on a charged vortex, on the whole domain and near the outer boundary, on an oblique periodic wave and on a curved fixed metric; div B on a magnetic loop and a magnetic rotor (9 tests); the charged vortex at conductivity 1e5 next to faces that a routine fills (1 test) | A measured order of at least 3.8, and at least 2.8 for the electric field in time at very high conductivity; where the order is reduced at high conductivity, an error no larger than that of `IMEX32L`; div B at most 1e-12 with `AsterX::n_dBstagpv_iters = 18`; an error of the electric field of at most 1e-6 after 16 steps in the last test |
-| Evolving spacetime | A magnetized TOV star with Z4cow and `IMEX42L` at conductivity 1e6 for 800 steps, to t = 200 M | Agreement with a stored `IMEX32L` reference within fixed thresholds; every `RESISTIVE-GLM-BOUND` maximum stays below 1.95 |
+| Evolving spacetime | A magnetized TOV star with Z4cow and `IMEX42L` at conductivity 1e6 for 800 steps, to t = 200 M | Agreement with a stored `IMEX32L` reference within fixed thresholds |
 | Excision | Uniform electric field on a flat metric for 20 steps, with every cell excised by a uniform lapse below `Con2PrimFactory::alp_thresh`, with parameter refusals; a two-level Schwarzschild box for 10 steps with lapse-threshold and mask excision and second-order upwind constrained transport; the same box for 12 steps with cells that fail on every step, and for 12 steps at fourth order with both caps | The electric field in excised cells follows the exact decay; excised cells hold the black-hole interior state; `RESISTIVE-REFUSE-EXCISE-PARAMS` stops the refused settings; div B at most 1e-12 relative; failing coarse cells under the finer level do not stop the run, and failing cells that nothing covers stop it on the eighth step in a row; at fourth order the caps act on both levels, and no cell is above a ceiling after the repair. Long-time excision on Kerr-Schild data is not covered |
 | Charge | Charge carried by the flow in 1D, obliquely, on a curved metric and across a refinement boundary | Charge conserved to round-off and charge errors converge |
 | Refined mesh, repair, restart and run safety | Refined-mesh refusals and the `CarpetX::restrict_during_sync = no` warning; checkpoint recovery of a refined run with `CarpetX::restrict_during_sync = no` and `yes`; checkpoint and restart, bit-identical at constant conductivity and correct across a conductivity change; end-of-step entropy reset and repair totals; detection of non-finite values | `RESISTIVE-REFUSE-AMR-REFLUX`, `RESISTIVE-REFUSE-AMR-NO-RESTRICT-FLUXES` and `RESISTIVE-WARN-AMR-NO-RESTRICT-SYNC` appear as expected; a recovered run equals the uninterrupted run byte for byte; bit-identity or agreement to the stated tolerance |
@@ -321,7 +319,7 @@ Read KNOWN-LIMITATIONS-resistive.md before you rely on a result. It gives eviden
 
 - One constant conductivity for the whole grid and the whole run.
 - Only the `IdealGas` equation of state and the `IMEX32L`, `IMEX42L` and `ARK436L2SA` integrators. Other settings are refused at start-up.
-- Refined runs without subcycling must set `CarpetX::do_reflux = no` and `AsterX::restrict_fluxes = yes` (refused otherwise); `CarpetX::restrict_during_sync = no` prints a warning. Subcycling with more than one refinement level is refused. `ARK436L2SA` and `ODESolvers::imex_stage_base_poststep = "light"` need `CarpetX::use_subcycling = no`, also on one level.
+- Refined runs without subcycling must set `CarpetX::do_reflux = no` and `AsterX::restrict_fluxes = yes` (refused otherwise); `CarpetX::restrict_during_sync = no` prints a warning. Subcycling with more than one refinement level is refused. `ARK436L2SA` needs `CarpetX::use_subcycling = no`, also on one level.
 - The suite's two excision tests are short: 20 steps with a uniform electric field on a flat metric, and 10 to 12 steps on a two-level Schwarzschild box. Long-time behaviour of resistive runs with excision on Kerr-Schild data is not covered by the suite, and no test measures the electric field in excised cells when `Con2PrimFactory::vwlim_BH` is positive on a curved metric.
 - At conductivity 1e6 the Balsara 1 shock tube does not reproduce the ideal result, because of how the resistive flux is built at cell faces. Both runs approach the same solution as cells are added.
 - With 400 cells the published resistive Balsara 1 file stops at iteration 527 on a non-finite flux value, while the suite's Balsara 1 setup in the figure above runs to t = 0.4 at 400 cells. A diagnosis after the 0.0.1 release tests traced it to a disturbance at the outer x boundary that grows only with resistivity on, through the linearly extrapolated corner ghost cells the file uses in x and y. Setting the y and z boundaries to `"neumann"` avoided it. No later release has a code fix.

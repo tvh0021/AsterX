@@ -151,20 +151,20 @@ if (CCTK_Equals(test_type, "3DTest")) {
       } "Set up initial conditions for the vector potential"
 
       if (use_ho_fv) {
-        SCHEDULE AsterX_LineAvgAvec_Initial IN Seeding_Tasks AFTER AsterSeeds_InitializeStagAvec_BNS 
-        {
-          LANG: C
-          READS: AsterX::Avec_x(everywhere) AsterX::Avec_y(everywhere) AsterX::Avec_z(everywhere)
-          WRITES: AsterX::Ex(interior) AsterX::Ey(interior) AsterX::Ez(interior)
-        } "Compute line-averages of vector potential, temporarily store them in E gridfunctions"
+      SCHEDULE AsterX_LineAvgAvec_Initial IN Seeding_Tasks AFTER AsterSeeds_InitializeStagAvec_BNS 
+      {
+        LANG: C
+        READS: AsterX::Avec_x(everywhere) AsterX::Avec_y(everywhere) AsterX::Avec_z(everywhere)
+        WRITES: AsterX::Ex(interior) AsterX::Ey(interior) AsterX::Ez(interior)
+      } "Compute line-averages of vector potential, temporarily store them in E gridfunctions"
 
-        SCHEDULE AsterX_CopyLineAvgAvec_Initial IN Seeding_Tasks AFTER AsterX_LineAvgAvec_Initial 
-        {
-          LANG: C
-          READS: AsterX::Ex(interior) AsterX::Ey(interior) AsterX::Ez(interior)
-          WRITES: AsterX::Avec_x(interior) AsterX::Avec_y(interior) AsterX::Avec_z(interior)
-          SYNC: Avec_x Avec_y Avec_z
-        } "Copy line-averages of vector potential from E gridfunctions"
+      SCHEDULE AsterX_CopyLineAvgAvec_Initial IN Seeding_Tasks AFTER AsterX_LineAvgAvec_Initial 
+      {
+        LANG: C
+        READS: AsterX::Ex(interior) AsterX::Ey(interior) AsterX::Ez(interior)
+        WRITES: AsterX::Avec_x(interior) AsterX::Avec_y(interior) AsterX::Avec_z(interior)
+        SYNC: Avec_x Avec_y Avec_z
+      } "Copy line-averages of vector potential from E gridfunctions"
       }
 
       SCHEDULE GROUP AsterX_Con2PrimGroup IN Seeding_Tasks AFTER (AsterSeeds_InitializeStagAvec_BNS AsterX_CopyLineAvgAvec_Initial)
@@ -205,19 +205,19 @@ if (CCTK_Equals(test_type, "3DTest")) {
       } "Update cons after setting initial beta"
 
       if (use_ho_fv) {
-        SCHEDULE AsterX_SetCellAverage_Initial IN Seeding_Tasks AFTER AsterX_Prim2Con_Initial
-        {
-          LANG: C
-          READS: AsterX::cons_vector_pv(everywhere)
-          READS: AsterX::LOflag(everywhere)
-          WRITES: AsterX::cons_vector(everywhere)
-        } "Compute cell-averages of conserved variables unconditionally after seeding"
+      SCHEDULE AsterX_SetCellAverage_Initial IN Seeding_Tasks AFTER AsterX_Prim2Con_Initial
+      {
+        LANG: C
+        READS: AsterX::cons_vector_pv(everywhere)
+        READS: AsterX::LOflag(everywhere)
+        WRITES: AsterX::cons_vector(everywhere)
+      } "Compute cell-averages of conserved variables unconditionally after seeding"
 
-        SCHEDULE AsterX_CommConsCA IN Seeding_Tasks AFTER AsterX_SetCellAverage_Initial
-        {
-          LANG: C
-          OPTIONS: global
-        } "Communicate cell-averaged conservatives between processes"
+      SCHEDULE AsterX_CommConsCA IN Seeding_Tasks AFTER AsterX_SetCellAverage_Initial
+      {
+        LANG: C
+        OPTIONS: global
+      } "Communicate cell-averaged conservatives between processes"
       }
 
       SCHEDULE GROUP TmunuBaseX_SetTmunuVars IN Seeding_Tasks AFTER AsterX_Prim2Con_Initial
