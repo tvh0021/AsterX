@@ -31,12 +31,7 @@ namespace {
 // ODESolvers/interface.ccl, gpu4 ledger K003) instead of being copied here. The stage index
 // m is resistive_imex_stage. The weight b_imp[m] can be negative (ARK436L2SA: b_imp[4] =
 // -2260/8211); nothing below assumes a sign. Host-side calls only, never inside a kernel.
-CCTK_REAL b_imp_weight(const int m) {
-  const int ns = ODESolvers_IMEXNumStages();
-  if (m < 0 || m >= ns)
-    CCTK_VERROR("resistive_imex_stage = %d outside the %d stages of the ODESolvers method", m, ns);
-  return ODESolvers_IMEXImplicitWeight(m);
-}
+// ODESolvers stops the run if the stage index is outside its tableau.
 
 // The cells on each side that the prolongation of saved_prims reads.
 int saved_prims_radius() {
@@ -107,7 +102,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   const CCTK_REAL sigma = conductivity(conductivity_sigma);
   require_stage_kind("AsterX_Resistive_ImplicitRHS_Eval", *resistive_imex_stage, true);
-  const CCTK_REAL bw = b_imp_weight(*resistive_imex_stage);
+  const CCTK_REAL bw = ODESolvers_IMEXImplicitWeight(*resistive_imex_stage);
   const bool ho = use_ho_fv;
   const bool fb = shock_pv_fallback;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_E{dEx, dEy, dEz};
@@ -184,7 +179,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const CCTK_REAL h = CCTK_DELTA_TIME;
   const int stage = *resistive_imex_stage;
   require_stage_kind("AsterX_Resistive_ImplicitStep_Solve", stage, false);
-  const CCTK_REAL bw = b_imp_weight(stage);
+  const CCTK_REAL bw = ODESolvers_IMEXImplicitWeight(stage);
   const CCTK_REAL flag_bit = CCTK_REAL(1 << stage);
   const bool explicit_stage0 = ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter), true, explicit_stage0};
