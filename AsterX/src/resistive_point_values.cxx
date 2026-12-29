@@ -411,16 +411,28 @@ void convert(const std::vector<std::vector<int>> &from, const std::vector<std::v
     int in = 0; // the newest iterate
     for (std::size_t k = 0;; ++k) {
       const bool finished = k == passes.size();
-      for (Part &part : parts)
-        if (part.valid == 0 || finished) {
+      // A ghost face on a periodic boundary has both copies of that face as sources, and they can
+      // differ by rounding. The second fill, not across that boundary, sets it to its own side's.
+      for (int fill = 0; fill < (faces && geometry(*levels[0]).isAnyPeriodic() ? 2 : 1); ++fill) {
+        for (Part &part : parts) {
+          const IntVect period = geometry(part.leveldata).periodicity().intVect();
+          const IntVect normal = period * part.values.ixType().ixType();
+          const bool twice = part.leveldata.level == 0 && normal != 0;
+          // FillPatch_Sync below fills all these ghosts again.
+          if (finished && faces && part.leveldata.level == 0 && period != 0 && !part.ext.extended())
+            continue;
+          if ((part.valid != 0 && !finished) || (fill == 1 && !twice))
+            continue;
           // Passes with momentum also use the iterate before, whose one valid layer allows two.
           const int halo = part.ext.cuboid && edge != Edge::keep_outermost ? (faces ? 3 : 2) : 1;
-          part.valid = finished ? part.values.nGrow() : halo;
-          part.values.FillBoundary_nowait(in * part.ext.ncomp, part.ext.ncomp, IntVect(part.valid),
-                                          geometry(part.leveldata).periodicity(), part.valid == 1);
+          const int layers = finished ? part.values.nGrow() : halo;
+          part.values.FillBoundary_nowait(in * part.ext.ncomp, part.ext.ncomp, IntVect(layers),
+                                          amrex::Periodicity(period - fill * normal), layers == 1);
+          part.valid = fill == int(twice) ? layers : 0; // 0: the second fill is still to come
         }
-      for (Part &part : parts)
-        part.values.FillBoundary_finish();
+        for (Part &part : parts)
+          part.values.FillBoundary_finish();
+      }
       if (finished)
         break;
       fill_outer_ghosts(parts, in);
