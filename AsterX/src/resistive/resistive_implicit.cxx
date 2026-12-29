@@ -404,9 +404,7 @@ extern "C" void AsterX_Resistive_StageDiag(CCTK_ARGUMENTS) {
         atomics::Max(a + sd_scale, scale);
         const stage_problem pb{c.cv.dens / s, (c.cv.tau + c.cv.dens) / s, c.cv.mom / s, c.B, c.E,
                                h * m.alp * sigma, kg};
-        stage_point pt_seed;
-        if (ip.explicit_stiff_stage0)
-          pt_seed = stage_eval(m, pb, seed.w_lor * seed.vel);
+        const stage_point pt_seed = stage_eval(m, pb, seed.w_lor * seed.vel);
         if (!stage_base_admissible(m, pb, ip, pt_seed)) {
           atomics::Add(a + sd_inadm, CCTK_REAL(1));
           prim_vars pv = seed;
