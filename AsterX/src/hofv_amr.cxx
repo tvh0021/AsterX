@@ -13,12 +13,9 @@
 #include "hofv_options.hxx"
 
 namespace {
-void set_tag(const char *const group, const char *const key,
-             const char *const value) {
-  const int tags = CCTK_GroupTagsTable(group);
-  if (tags < 0 || Util_TableSetString(tags, value, key) < 0 ||
-      Util_TableSetInt(tags, 5, "prolongation_order") < 0)
-    CCTK_VERROR("Cannot set the tag %s of %s", key, group);
+void set_tags(const char *const group, const char *const tags) {
+  if (Util_TableSetFromString(CCTK_GroupTagsTable(group), tags) < 0)
+    CCTK_VERROR("Cannot set the tags %s of %s", tags, group);
 }
 } // namespace
 
@@ -30,7 +27,7 @@ extern "C" int AsterX_SetHOFVProlongation() {
   // without a limiter. Precedent: the unlimited conservative fill of
   // McCorquodale & Colella 2011, sec. 3 (degree 3 there).
   for (const char *const group : {"AsterX::cons_vector", "AsterX::dEvec"})
-    set_tag(group, "prolongation_type", "ddf");
+    set_tags(group, "prolongation_type='ddf' prolongation_order=5");
 
   // Point values: Lagrange interpolation of order 5, since a conservative
   // operator would read them as averages. Precedent for a high-order fill that
@@ -46,10 +43,8 @@ extern "C" int AsterX_SetHOFVProlongation() {
   // point values of momentum and tau from it.
   for (const char *const group :
        {"AsterX::cons_vector_pv", "AsterX::dEvec_pv", "AsterX::dEvec_imp_tmp",
-        "AsterX::dB", "AsterX::Evec"}) {
-    set_tag(group, "prolongation_type", "interpolate");
-    set_tag(group, "restrict", "no");
-  }
+        "AsterX::dB", "AsterX::Evec"})
+    set_tags(group, "prolongation_type='interpolate' prolongation_order=5 restrict='no'");
 
   return 0;
 }
