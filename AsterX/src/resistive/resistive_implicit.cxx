@@ -194,7 +194,10 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const bool ho = use_ho_fv;
   const bool fb = shock_pv_fallback;
   const bool relax_rest = ho && explicit_stage0 && sigma != 0;
-  const bool solve_ghosts = ho && has_open_faces({CCTK_GroupIndex("AsterX::dEvec_imp_tmp")});
+  // Not has_open_faces: it loops over the levels, which is not allowed inside a parallel region.
+  const int gi = CCTK_GroupIndex("AsterX::dEvec_imp_tmp");
+  const auto &groups = CarpetX::ghext->patchdata.at(grid.patch).leveldata.at(grid.level).groupdata;
+  const bool solve_ghosts = ho && !groups.at(gi)->all_faces_have_symmetries_or_boundaries();
   const vec<GF3D2<const CCTK_REAL>, 3> gf_Epv{dEx_pv, dEy_pv, dEz_pv};
   const vec<GF3D2<CCTK_REAL>, 3> gf_E{dEx, dEy, dEz};
   const vec<GF3D2<CCTK_REAL>, 3> gf_dp{dEx_imp_tmp, dEy_imp_tmp, dEz_imp_tmp};
