@@ -253,6 +253,8 @@ The mode is part of one Cactus executable built from the checkouts above, with t
 
 **Libraries built once.** Cactus compiles ADIOS2, openPMD, GSL and the other bundled libraries again in every new configuration. You can build them once per machine, keep them in a folder, and name that folder in the option list (`<LIB>_DIR`, `<LIB>_INC_DIRS`, `<LIB>_LIB_DIRS` and `<LIB>_LIBS` for each library). The option lists of the acceptance suite do this. Its script `extlibs.py` builds the folder with the library thorns themselves, so versions and configure options are those of a bundled build. The lists for the Mac and the GPU cluster name that folder in the entry `EXTLIBS_DIR`.
 
+The whole way from a new machine to a linked program, and what to do after a change, is in `README-COMPILE.md` of the workspace repository, which also holds the acceptance suite and `extlibs.py`.
+
 The first build on a new machine makes the folder and pays the full time. When a library version, a flag or the compiler changes, build the folder again: run `extlibs.py ensure`, then `extlibs.py write` (suite `README.md`, "Libraries built once").
 
 ```bash
