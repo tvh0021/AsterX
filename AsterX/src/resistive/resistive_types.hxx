@@ -118,6 +118,7 @@ struct stage_result {
   int iters;
   CCTK_REAL resid;
   int rung;
+  bool held = false; // a failed solve whose E and pv are those of implicit_stage_hold
 };
 
 } // namespace Resistive

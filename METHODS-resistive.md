@@ -1,6 +1,6 @@
 # How resistive mode solves and repairs a cell
 
-This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 0.2.3. The releases 0.0.1 to 0.2.2 were published as 1.0.1 to 1.2.2; CHANGELOG-resistive.md has the table. The text follows the code in `AsterX/src/resistive/`; each section names the file.
+This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 0.2.3 and, in sections 2, 4, 10 and 11, the solve at held pressure that the code after 0.2.3 has (CHANGELOG-resistive.md, "Unreleased"). The releases 0.0.1 to 0.2.2 were published as 1.0.1 to 1.2.2; CHANGELOG-resistive.md has the table. The text follows the code in `AsterX/src/resistive/`; each section names the file.
 
 Contents:
 
@@ -54,7 +54,12 @@ File: `resistive_implicit.hxx`, function `stage_solve`. Every cell that is not e
 2. **Newton from the current velocity.** Newton iterations on F = 0 with the analytic 3 x 3 Jacobian, solved with pivoting. A step is at most 2 (1 + |w|) long, and it is halved, down to about a thousandth, until |F| gets smaller.
 3. **Newton from the ideal-MHD velocity.** The same iterations, started from the velocity that an ideal-MHD recovery (Palenzuela) gives for the same totals.
 4. **Stiffness continuation** (section 3), if K > 0.
-5. **Last resort.** The cell is marked as failed. With `IMEX32L` it keeps E_*. With `IMEX42L` and `ARK436L2SA` it takes the closed-form E at the starting velocity instead: E_* contains an explicit term of size sigma times the time step, and keeping it would multiply that term in the next step. The repair at the end of the step then looks at the cell (section 6).
+5. **Last resort.** The cell is marked as failed, and the repair at the end of the step looks at it (section 6). The field it takes depends on the integrator:
+   - With `IMEX32L` it keeps E_*.
+   - With `IMEX42L` and `ARK436L2SA` the code solves a smaller problem, the solve at held pressure (function `implicit_stage_hold`). It keeps the pressure of the state that the solve starts from (0 if that is negative) and drops the energy equation. Newton iterations from the current velocity then solve F = 0 for w, with E(w) from the closed form and Z = D W + p W^2 / k. The result is accepted if |F| / U_tot is at most `AsterX::resistive_imp_tol`, and the cell takes its E. If the recovery at this E finds no fluid state, the recovery still counts as failed, and the cell takes the fluid state of the solve too. That state then also replaces the saved state, which a later recovery that fails falls back to. At fourth order every cell is recovered once more after the solve.
+   - If D <= 0, or if the solve at held pressure fails too, the cell takes the closed-form E at the starting velocity. It does not keep E_*, which contains an explicit term of size sigma times the time step: the next step would multiply that term.
+
+   The closed-form E at the starting velocity does not follow the change of the momentum in the stage, so it can be far from the field of the velocity that the recovery then finds. The explicit first stage of the next step multiplies this mismatch by about K W. The solve at held pressure avoids it.
 
 A solution is accepted in steps 2 to 4 if |F| / U_tot is at most `AsterX::resistive_imp_tol`, p > 0, and D > 0 and U_f > sqrt(D^2 + S_f^2) hold at the new E.
 
@@ -105,7 +110,7 @@ These rows, except the first two, come from `cap_hits` in the `RESISTIVE-COUNTER
 - If all 12 lowered values of K in the continuation fail, the solver returns the last failed attempt. It is counted if it used all 30; the others are not.
 - If a lowered value of K succeeds but the way back up fails, the solver returns the last successful attempt. The failed attempts on the way up are not counted.
 
-The counter also leaves out the ideal-MHD recoveries of steps 1 and 3 and the solves in the first ghost layer at fourth order (section 5).
+The counter also leaves out the ideal-MHD recoveries of steps 1 and 3, the solve at held pressure of step 5, which has the same limit, and the solves in the first ghost layer at fourth order (section 5).
 
 A solve that fails for good is always counted in `flagged`. It is counted in `cap_hits` too only if the attempt it returns used all 30. The log does not hold the number of iterations of the other solves, so it cannot say how close to 30 a normal solve comes, and a limit below 30 was not tested.
 
@@ -232,15 +237,26 @@ Evidence: log lines `RESISTIVE-CAP` and `RESISTIVE-FAIL-STREAK`; project test re
 
 ## 10. The stop after repeated failures
 
-File: `resistive_repair.cxx`. Each cell has a counter. At the end of a step it goes up by one in a cell above the atmosphere cut if the recovery that the repair runs again fails, or if the solve of one stage was flagged. That stage is the first one for `IMEX32L` and the second one, the first implicit stage, for `ARK436L2SA`. Under `IMEX42L` the code looks at the first stage, which is explicit and never flags a cell, so only a failed recovery counts there. In any other step the counter goes back to 0, and so it does in cells below the cut and in excised cells. On refined grids it stays at 0 in a coarse cell that a finer level covers, because the values there are replaced by averages from that level. The code asks CarpetX for the boxes of the finer level at every step, so nothing has to be updated after a regrid or a restart. When it reaches `AsterX::resistive_fail_streak_limit` (default 8), the run stops with `RESISTIVE-FAIL-STREAK`, the position of one such cell, and |E| and |B| there.
+File: `resistive_repair.cxx`. Each cell has a counter, `resistive_fail_streak`. At the end of a step it goes up by one in a cell above the atmosphere cut in two cases:
 
-One failure is repaired and forgotten. A cell that fails on every step is held in place by the repair alone, and its state means nothing; in our torus runs the failing cells then spread. We found no paper with such a limit, and 8 is our choice.
+- The recovery that the repair runs again still fails after the tau clamp.
+- A stage left the cell with an electric field that is not the field of its velocity. Under `IMEX32L` this is a flag of the first stage, whose solve starts from the repaired state of the last step. A later stage that fails keeps the field of its base and does not count. Under `IMEX42L` and `ARK436L2SA` it is a flag of any stage in which the solve at held pressure (section 2) did not succeed.
+
+A stage in which the solve at held pressure succeeded does not count. The repair still treats the cell.
+
+In any other step the counter goes back to 0, and so it does in cells below the cut and in excised cells. On refined grids it stays at 0 in a coarse cell that a finer level covers, because the values there are replaced by averages from that level. The code asks CarpetX for the boxes of the finer level at every step, so nothing has to be updated after a regrid or a restart. When it reaches `AsterX::resistive_fail_streak_limit` (default 8), the run stops with `RESISTIVE-FAIL-STREAK`, the position of one such cell, and |E| and |B| there.
+
+One failure is repaired and forgotten. A cell that counts on every step is kept going by the repair alone, and its state means nothing; in our torus runs the failing cells then spread. We found no paper with such a limit, and 8 is our choice.
+
+To see a stop coming, read the `RESISTIVE-STREAK` lines: `max` is the longest streak, and the run stops when it reaches the limit. `r_max` and `r_min` give the range of radii of the cells that took the solve at held pressure, so they show whether these cells stay next to an excised region or also lie farther out.
 
 ## 11. Log lines
 
 | Tag | When | What it says |
 |---|---|---|
 | `RESISTIVE-COUNTERS` | after each stage of the integrator, and once at the end of the step | `flagged`: solves that failed for good. `adjusted`: cells whose recovery met a floor, and cells below the atmosphere cut. `cap_hits`: interior cells whose returned attempt used all `resistive_imp_max_iter` iterations; section 4 says what it leaves out. It has nothing to do with the caps of section 9 |
+| `RESISTIVE-HELD` | after a stage, only if `held` is not zero | `held`: flagged cells in which the solve at held pressure (section 2) succeeded at this stage, cells below the atmosphere cut included |
+| `RESISTIVE-STREAK` | at the end of a step, only if `counted` or `held_cells` is not zero | `counted`: evolved cells whose counter of section 10 went up in this step. `max`: the largest counter among them, 0 if none. `held_cells`: evolved cells above the atmosphere cut in which the solve at held pressure succeeded at one stage or more. A cell counts once per step here; `RESISTIVE-HELD` counts it once per stage and also counts covered cells and cells below the cut. `r_max`, `r_min`: largest and smallest coordinate radius of the `held_cells`, -1 if none |
 | `RESISTIVE-TAU-CLAMP` | every step | `n_clamp`, `dT`: evolved cells clamped and the change of tau (see below the table). `n_left`: failed dense cells left to the reset, without those whose energy is not finite. `cum_clamp`, `cum_dT`: totals since the start or restart. `r_max`, `r_min`: largest and smallest coordinate radius of the clamped evolved cells, -1 if none. `dT_clamp_cap`: change of tau by clamp and caps together, covered cells included. `n_clamp_covered`, `dT_covered`, `n_left_covered`, `cum_dT_covered`: the same for coarse cells that a finer level covers |
 | `RESISTIVE-TAU-CLAMP-CELL` | steps that clamp an evolved cell | one of these cells: position, `D`, `q_before` (U_f minus sqrt(D^2 + S_f^2) before the clamp) and `dtau` |
 | `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S in evolved cells; `n_reset_covered`, `dD_covered` and `dT_covered` for coarse cells that a finer level covers |
@@ -250,7 +266,7 @@ One failure is repaired and forgotten. A cell that fails on every step is held i
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a step, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |
 
-**Totals on refined grids.** `RESISTIVE-REPAIR` and `RESISTIVE-TAU-CLAMP` count evolved cells and print coarse cells that are covered by a finer level apart, in the fields that end in `_covered`. The totals in the `RESISTIVE-CAP` and `RESISTIVE-COUNTERS` lines, and `dT_clamp_cap`, include the covered cells, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What such a total means depends on the sign of its terms:
+**Totals on refined grids.** `RESISTIVE-REPAIR` and `RESISTIVE-TAU-CLAMP` count evolved cells and print coarse cells that are covered by a finer level apart, in the fields that end in `_covered`. `RESISTIVE-STREAK` counts evolved cells only. The totals in the `RESISTIVE-CAP`, `RESISTIVE-COUNTERS` and `RESISTIVE-HELD` lines, and `dT_clamp_cap`, include the covered cells, so with mesh refinement they over-count; `adjusted` also includes ghost cells. What such a total means depends on the sign of its terms:
 
 - The numbers of cells are upper bounds, because no cell lowers them.
 - `dD` and `dT` of the caps, and with them `dT_clamp_cap`, are not bounds, because a cell can contribute with either sign. The pressure cap, for example, lowers D: it slows the gas along B at fixed density.

@@ -71,15 +71,18 @@ solve3_pivoted(Arith::mat<CCTK_REAL, 3> A, vec<CCTK_REAL, 3> rhs,
 }
 
 // Undensitized stage problem (d1): D, U_tot = tau/s + D, S_i, B^i, E_*^i, K = h alpha
-// sigma, k_g = (Gamma - 1)/Gamma (d5).
+// sigma, k_g = (Gamma - 1)/Gamma (d5). p_held >= 0 is the problem of implicit_stage_hold: the
+// pressure is given, and U_tot enters only the scale of the tolerance.
 struct stage_problem {
   CCTK_REAL D, U_tot;
   vec<CCTK_REAL, 3> S, B, Es;
   CCTK_REAL K, kg;
+  CCTK_REAL p_held = -1;
 };
 
 // One trial point: w = W v (d4), E(w) by (c6), U_f at E(w), p and the residual
 // f_i = Z w_i / W + eps_ijk E^j B^k - S_i (d5) with |F| = sqrt(gamma^ij f_i f_j) (d7).
+// At held pressure Z = rho h W^2 = D W + p W^2 / k_g, without U_f.
 struct stage_point {
   vec<CCTK_REAL, 3> w, v, E, F;
   CCTK_REAL W, U_f, p, Fnorm;
@@ -94,8 +97,9 @@ stage_eval(const metric3 &m, const stage_problem &pb, const vec<CCTK_REAL, 3> &w
   pt.E = efield_fixed_velocity(m, pt.v, pt.W, pb.B, pb.Es, pb.K * pt.W);
   pt.U_f = pb.U_tot - 0.5 * (dot3(m, pt.E, pt.E) + dot3(m, pb.B, pb.B));
   // p = Z - U_f = k_g (U_f - D W)/(W^2 - k_g), without the subtraction Z - U_f.
-  pt.p = pb.kg * (pt.U_f - pb.D * pt.W) / (pt.W * pt.W - pb.kg);
-  const CCTK_REAL Z = pt.U_f + pt.p;
+  const bool held = pb.p_held >= 0;
+  pt.p = held ? pb.p_held : pb.kg * (pt.U_f - pb.D * pt.W) / (pt.W * pt.W - pb.kg);
+  const CCTK_REAL Z = held ? pb.D * pt.W + pt.p * pt.W * pt.W / pb.kg : pt.U_f + pt.p;
   pt.F = (Z / pt.W) * lower3(m, w) + cross_lo(m, pt.E, pb.B) - pb.S;
   pt.Fnorm = std::sqrt(dot3(m, mat_vec3(m.gup, pt.F), mat_vec3(m.gup, pt.F)));
   return pt;
@@ -104,6 +108,7 @@ stage_eval(const metric3 &m, const stage_problem &pb, const vec<CCTK_REAL, 3> &w
 // Analytic Jacobian J_ij = df_i/dw^j (d6) with A = Z/W and
 // M_E dE/dw^j = -(dlambda/dw^j) r - lambda dC/dw^j + lambda[(E.dv) v + (E.v) dv],
 // solved in closed form: M_E^-1 y = a [y + lambda b (y.v) v] (the (c6) inverse).
+// At held pressure A = D + p W / k_g and dA/dw^j = (p / k_g) w_j / W.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline Arith::mat<CCTK_REAL, 3>
 stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt) {
   const CCTK_REAL W = pt.W;
@@ -111,7 +116,8 @@ stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt)
   const CCTK_REAL a = 1 / (1 + lambda);
   const CCTK_REAL b = 1 / (1 + lambda / (W * W));
   const CCTK_REAL den = W * W - pb.kg;
-  const CCTK_REAL A = (pt.U_f + pt.p) / W;
+  const bool held = pb.p_held >= 0;
+  const CCTK_REAL A = held ? pb.D + pt.p * W / pb.kg : (pt.U_f + pt.p) / W;
   const CCTK_REAL Ev = dot3(m, pt.E, pt.v);
   const vec<CCTK_REAL, 3> wl = lower3(m, pt.w);
   const vec<CCTK_REAL, 3> r = ohm_bracket(m, pt.v, em_state{pt.E, pb.B});
@@ -122,7 +128,8 @@ stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt)
                                 lambda * (dot3(m, pt.E, dv) * pt.v + Ev * dv);
     const vec<CCTK_REAL, 3> dE = a * (y + (lambda * b * dot3(m, y, pt.v)) * pt.v);
     const CCTK_REAL dA =
-        (pt.U_f * wl(j) / W - W * dot3(m, pt.E, dE) - 2 * A * wl(j)) / den;
+        held ? (pt.p / pb.kg) * wl(j) / W
+             : (pt.U_f * wl(j) / W - W * dot3(m, pt.E, dE) - 2 * A * wl(j)) / den;
     const vec<CCTK_REAL, 3> col = dA * wl + cross_lo(m, dE, pb.B);
     for (int i = 0; i < 3; ++i)
       J(i, j) = A * m.glo(i, j) + col(i);
@@ -131,9 +138,12 @@ stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt)
 }
 
 // (d7) acceptance: |F|/U_tot <= tol, p > 0, and the state at the stored E passes (d2).
+// At held pressure: |F|/U_tot <= tol.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 stage_accept(const metric3 &m, const stage_problem &pb, const stage_point &pt,
              CCTK_REAL tol) {
+  if (pb.p_held >= 0)
+    return pt.Fnorm <= tol * pb.U_tot;
   return pt.Fnorm <= tol * pb.U_tot && pt.p > 0 &&
          fixedE_admissible(m, pb.D, pt.U_f, pb.S - cross_lo(m, pt.E, pb.B));
 }
@@ -255,7 +265,8 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would give
   //   this stage a zero implicit source, so the stage-0 term would not cancel in the
   //   later stages, and the next step's stage 0 would multiply what is left by about
-  //   sigma dt.
+  //   sigma dt. The caller replaces this E by that of implicit_stage_hold where that solve
+  //   succeeds.
   // The cell is still reported as failed.
   stage_point pt_seed;
   if (ip.explicit_stiff_stage0) {
@@ -312,20 +323,62 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   return res;
 }
 
-// Hook entry point: densitized stage base, K = h alpha sigma (c5).
+// The undensitized problem of a densitized stage base, K = h alpha sigma (c5).
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage_problem
+stage_problem_of(const metric3 &m, const stage_base &base, CCTK_REAL K, const EOS &eos) {
+  const CCTK_REAL s = m.sqrtg;
+  return stage_problem{base.D / s,
+                       (base.tau + base.D) / s,
+                       base.S_lo / s,
+                       base.Bcons / s,
+                       base.Econs_star / s,
+                       K,
+                       (eos.gamma - 1) / eos.gamma};
+}
+
+// Hook entry point of the stage solve.
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage_result
 implicit_stage_solve(const metric3 &m, const stage_base &base, CCTK_REAL K,
                      const imp_params &ip, const prim_vars &seed, const EOS &eos) {
-  const CCTK_REAL s = m.sqrtg;
-  const stage_problem pb{base.D / s,
-                         (base.tau + base.D) / s,
-                         base.S_lo / s,
-                         base.Bcons / s,
-                         base.Econs_star / s,
-                         K,
-                         (eos.gamma - 1) / eos.gamma};
-  return stage_solve(m, pb, ip, seed, eos);
+  return stage_solve(m, stage_problem_of(m, base, K, eos), ip, seed, eos);
+}
+
+// A failed stage solve of a method with an explicit first stage (IMEX42L, ARK436L2SA), before
+// its last resort. Most such cells are cold and strongly magnetized, and their total energy
+// admits no pressure > 0. The last resort keeps the seed velocity, so the (c6) field does not
+// follow the change of the momentum S over the stage; the recovery at that field then gives all
+// of the change to the gas, which holds a small part of the momentum, and the cell leaves the
+// step far off the Ohm relation. Here the three momentum equations (d5) are solved for w with
+// E(w) by (c6), as in the full solve, and the pressure held at that of the seed, the last
+// recovered state of the cell; the energy equation is not used. On success res takes this E and
+// state and res.held is set; res.status stays stage_status::failed, and the repair at the end
+// of the step treats the cell as before.
+template <typename EOS>
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
+implicit_stage_hold(const metric3 &m, const stage_base &base, CCTK_REAL K, const imp_params &ip,
+                    const prim_vars &seed, const EOS &eos, stage_result &res) {
+  stage_problem pb = stage_problem_of(m, base, K, eos);
+  if (!(pb.D > 0))
+    return;
+  pb.p_held = std::fmax(seed.press, CCTK_REAL(0));
+  const newton_attempt at = stage_newton(m, pb, seed.w_lor * seed.vel, ip);
+  if (!at.ok)
+    return;
+  const stage_point &pt = at.pt;
+  res.held = true;
+  res.E = pt.E;
+  res.pv = seed;
+  res.pv.rho = pb.D / pt.W;
+  res.pv.press = pt.p;
+  res.pv.eps = eos.eps_from_rho_press_ye(res.pv.rho, pt.p, seed.Ye);
+  res.pv.temperature = eos.temp_from_rho_eps_ye(res.pv.rho, res.pv.eps, seed.Ye);
+  res.pv.entropy = eos.kappa_from_rho_eps_ye(res.pv.rho, res.pv.eps, seed.Ye);
+  res.pv.vel = pt.v;
+  res.pv.w_lor = pt.W;
+  res.pv.Bvec = pb.B;
+  res.pv.E = pt.E;
 }
 
 // (c8) source of the densitized field at a stage with a_imp[m][m] = 0 (the first,
