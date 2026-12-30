@@ -71,8 +71,8 @@ solve3_pivoted(Arith::mat<CCTK_REAL, 3> A, vec<CCTK_REAL, 3> rhs,
 }
 
 // Undensitized stage problem (d1): D, U_tot = tau/s + D, S_i, B^i, E_*^i, K = h alpha
-// sigma, k_g = (Gamma - 1)/Gamma (d5). p_held >= 0 is the problem of stage_hold: the pressure
-// is given, and U_tot enters only the scale of the tolerance.
+// sigma, k_g = (Gamma - 1)/Gamma (d5). p_held >= 0 is the problem of implicit_stage_hold: the
+// pressure is given, and U_tot enters only the scale of the tolerance.
 struct stage_problem {
   CCTK_REAL D, U_tot;
   vec<CCTK_REAL, 3> S, B, Es;
@@ -265,7 +265,8 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would give
   //   this stage a zero implicit source, so the stage-0 term would not cancel in the
   //   later stages, and the next step's stage 0 would multiply what is left by about
-  //   sigma dt. The caller replaces this E by that of stage_hold where that solve succeeds.
+  //   sigma dt. The caller replaces this E by that of implicit_stage_hold where that solve
+  //   succeeds.
   // The cell is still reported as failed.
   stage_point pt_seed;
   if (ip.explicit_stiff_stage0) {

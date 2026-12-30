@@ -524,8 +524,8 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
              it, int(*resistive_imex_stage), a[k_stage + int(cnt_flagged)],
              a[k_stage + int(cnt_adjusted)], a[k_stage + int(cnt_cap_hits)]);
   // What the fail streak sees: the cells this step counts and the longest streak among them,
-  // and the evolved cells above the cut in which a stage took the held state (they do not
-  // count). r_max and r_min are -1 without such a cell.
+  // and the evolved cells above the cut in which a stage took the held state (such a
+  // stage does not count). r_max and r_min are -1 without such a cell.
   if (a[k_ncount] > 0 || a[k_nheld] > 0)
     CCTK_VINFO("RESISTIVE-STREAK it=%d counted=%.0f max=%.0f held_cells=%.0f r_max=%.17g "
                "r_min=%.17g",

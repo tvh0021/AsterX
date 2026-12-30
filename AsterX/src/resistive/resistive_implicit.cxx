@@ -148,7 +148,8 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // a_ii dt here), write E and the primitives that the recovery would find at the new E. A failed
 // cell gets bit 2^m in resistive_step_flagged and is counted. It keeps calE_*, except under
 // methods with an explicit stage 0 (a_imp[0][0] == 0, i.e. IMEX42L and ARK436L2SA), where it
-// takes the frozen-velocity (c6) field.
+// takes the state of the solve at held pressure (implicit_stage_hold) or, if that fails too, the
+// frozen-velocity (c6) field.
 // Jbar_cond += b_imp[m] sigma W [E_* + v x B - b v (E_*.v)] / (1 + lambda), lambda = K W,
 // b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h) (b8).
 //
@@ -156,7 +157,8 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // off the Ohm relation, dt R_0 has size sigma dt |r| and the intermediate bases calE_* carry it;
 // it cancels in the final stage base only if every implicit stage returns an O(1) state. A stage
 // that kept its base would leave a fraction of dt R_0, which the next stage 0 multiplies by about
-// sigma dt (seen in a TOV star with Z4cow). Hence the (c6) field in a failed cell.
+// sigma dt (seen in a TOV star with Z4cow). Hence a failed cell never keeps its base: it takes the
+// held-pressure state or the (c6) field.
 //
 // Fourth order. The solve works on the point values, and A_d of their increment goes to the cell
 // average (AsterX_Resistive_ImplicitStep_Write). The point values are a truncated inverse of A_d:
