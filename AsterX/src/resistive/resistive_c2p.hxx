@@ -81,7 +81,7 @@ public:
     c2p_fixedE_outcome out = c2p_fixedE_outcome::failed;
     if (fixedE_admissible(m, D, U_f, Sf / s)) {
       // RePrimAnd runs only when Palenzuela gives no usable state, as the ideal path's
-      // second solver (con2prim.cxx:333). Its eps-floored root rebuilds the totals within
+      // second solver (con2prim.hxx). Its eps-floored root rebuilds the totals within
       // eta with eps_tot ~ eps_min, so trying it after an adjusted result would turn
       // floored states into closed ones.
       // Fixed root tolerance. A W-scaled c2p_tol leaves dp/p ~ Gamma c2p_tol,

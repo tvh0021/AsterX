@@ -2,7 +2,7 @@
 #define ASTERX_RESISTIVE_GRID_HXX
 
 // Grid-side helpers of the schedule routines: the cell-centred metric3, the graded
-// atmosphere of the ideal con2prim (con2prim.cxx:84-140, IdealGas branch set) and the
+// atmosphere of the ideal con2prim (con2prim.hxx, IdealGas branch set) and the
 // stage counters reported in the RESISTIVE-COUNTERS line.
 
 #include <loop_device.hxx>
@@ -35,7 +35,7 @@ cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
   return {c.alp, c.beta, c.g, Arith::calc_inv(c.g, detg), std::sqrt(detg)};
 }
 
-// Graded atmosphere of the ideal con2prim at radius r (con2prim.cxx:84-140).
+// Graded atmosphere of the ideal con2prim at radius r (con2prim.hxx).
 template <typename EOS1, typename EOS3>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline atmosphere
 graded_atmosphere(const EOS1 *eos_1p, const EOS3 *eos_3p, CCTK_REAL r,
