@@ -185,6 +185,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
   const imp_params ip{resistive_imp_tol, int(resistive_imp_max_iter), true, explicit_stage0};
   const auto *const eos = EOSX::global_eos_3p_ig;
   CCTK_INT *const cnt = stage_counters();
+  CCTK_INT *const n_held = held_counter();
   const bool ho = use_ho_fv;
   const bool fb = shock_pv_fallback;
   const bool relax_rest = ho && explicit_stage0 && sigma != 0;
@@ -244,6 +245,8 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
             c2p_fixedE_outcome out;
             res = implicit_stage_solve(m, base, K, part, st.primitives(p, c, out), *eos);
           }
+          if (explicit_stage0 && what == todo::write && res.status == stage_status::failed)
+            implicit_stage_hold(m, base, K, part, st.saved_state(p, c), *eos, res);
         }
         const bool solved = res.status != stage_status::failed;
         if (solves && (what == todo::tell || (what == todo::try_write && !solved)))
@@ -264,11 +267,18 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         c.E = dE / s;
         if (!st.recover(p, c, solved ? &res.pv : nullptr, false, may_search))
           return 0;
+        // No state at the new E: the cell takes that of the solve at held pressure, also as its
+        // saved state, which a later recovery that fails falls back to (at fourth order
+        // AsterX_Resistive_Con2PrimSolved recovers every cell again).
+        if (res.held && st.outcome(p.I) == CCTK_REAL(int(c2p_fixedE_outcome::failed)))
+          st.store(p, c.m, res.pv, c.E, true);
         if (solves && res.iters >= ip.max_iter)
           atomics::Add(cnt + cnt_cap_hits, CCTK_INT(1));
         if (solves && !solved) {
-          resistive_step_flagged(p.I) += flag_bit;
+          resistive_step_flagged(p.I) += res.held ? flag_bit * (1 + held_shift) : flag_bit;
           atomics::Add(cnt + cnt_flagged, CCTK_INT(1));
+          if (res.held)
+            atomics::Add(n_held, CCTK_INT(1));
         }
         vec<CCTK_REAL, 3> J{0, 0, 0};
         vec<CCTK_REAL, 3> dr{0, 0, 0};
@@ -447,6 +457,11 @@ long long Resistive::report_counters(const int it, const int stage, const int af
   CCTK_VINFO("RESISTIVE-COUNTERS it=%d stage=%d flagged=%lld adjusted=%lld cap_hits=%lld "
              "after_repair=%d",
              it, stage, n[cnt_flagged], n[cnt_adjusted], n[cnt_cap_hits], after_repair);
+  long long held = *held_counter();
+  *held_counter() = 0;
+  MPI_Allreduce(MPI_IN_PLACE, &held, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+  if (held > 0)
+    CCTK_VINFO("RESISTIVE-HELD it=%d stage=%d held=%lld", it, stage, held);
   return n[cnt_flagged];
 }
 

@@ -57,12 +57,17 @@ enum slot : int {
   k_left_cov,
   k_nfail,                              // failed recoveries
   k_nlimit,                             // cells at resistive_fail_streak_limit
+  k_ncount,                             // cells that this step counts for the fail streak
+  k_nheld,                              // evolved cells above the cut with a held stage
   k_stage,                              // the stage counters of the last PostStep
   n_sums = k_stage + n_counters,
   // Maxima.
   k_streak = n_sums,
   k_rmax,                               // radius of the clamped evolved cells
   k_minus_rmin,
+  k_streak_top,                         // the longest fail streak of a cell, below the limit too
+  k_held_rmax,                          // radius of the k_nheld cells
+  k_held_minus_rmin,
   n_reduced,
   // Samples: a counter, then the data of the first cell counted.
   k_clamp_cell = n_reduced,             // x, y, z, D, margin before the clamp, rise of tau
@@ -178,10 +183,16 @@ extern "C" void AsterX_Resistive_SetRepairMode(CCTK_ARGUMENTS) {
 // (hofv_amr.cxx), and one call does both.
 //
 // The fail streak counts the steps in a row in which this recovery failed after the clamp, or
-// in which the first implicit stage flagged a cell above the cut. Later stages, and a failure of
-// the last PostStep, only cause the repair. IMEX42L solves no implicit first stage, so only the
-// recovery counts there. Excised cells, cells below the cut, which vacuum would soon bring to
-// the limit, and cells under a finer level have no streak.
+// in which a stage solve left a cell above the cut with an electric field that is not the
+// field of the cell's velocity. Under IMEX32L that is a flag of the first stage, whose solve
+// starts from the repaired state of the last step; a later stage that fails keeps the field of
+// its base. Under a method with an explicit first stage (IMEX42L, ARK436L2SA) it is a flag of
+// any stage that did not take the state of the solve at held pressure (implicit_stage_hold):
+// such a cell has the field of its seed velocity, and the first stage of the next step feeds
+// the mismatch into every stage base. A stage that took the held state counts nowhere, and
+// like a failure of the last PostStep it only causes the repair. Excised cells, cells below
+// the cut, which vacuum would soon bring to the limit, and cells under a finer level have no
+// streak.
 extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_RepairCells;
   DECLARE_CCTK_PARAMETERS;
@@ -191,13 +202,8 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
   const bool clamp_only =
       strcasestr(CCTK_ScheduleQueryCurrentFunction(cctkGH)->where, "evol") != nullptr;
   const CCTK_REAL limit = resistive_fail_streak_limit;
-  int ptype;
-  const void *const pmethod = CCTK_ParameterGet("method", "ODESolvers", &ptype);
-  int first_implicit = 0;
-  if (CCTK_EQUALS(*static_cast<const char *const *>(pmethod), "ARK436L2SA"))
-    while (ODESolvers_IMEXImplicitDiagonal(first_implicit) == 0)
-      ++first_implicit;
-  const int streak_bit = 1 << first_implicit;
+  const bool explicit_stage0 =
+      ODESolvers_IMEXNumStages() > 0 && ODESolvers_IMEXImplicitDiagonal(0) == 0;
   const auto *const eos_1p = EOSX::global_eos_1p_poly;
   const auto *const eos_3p = EOSX::global_eos_3p_ig;
   using GFr = GF3D2<CCTK_REAL>;
@@ -386,10 +392,20 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
 
         if (!at_end)
           return;
-        const bool counts =
-            !excised && !covered && (failed || (!below && (stages & streak_bit)));
+        const int not_held = (stages % held_shift) & ~(stages / held_shift);
+        const bool stage_counts = explicit_stage0 ? not_held != 0 : (stages & 1) != 0;
+        const bool counts = !excised && !covered && (failed || (!below && stage_counts));
         const CCTK_REAL streak = counts ? resistive_fail_streak(p.I) + 1 : 0;
         resistive_fail_streak(p.I) = streak;
+        if (counts) {
+          atomics::Add(a + k_ncount, CCTK_REAL(1));
+          atomics::Max(a + k_streak_top, streak);
+        }
+        if (stages >= held_shift && !excised && !covered && !below) {
+          atomics::Add(a + k_nheld, CCTK_REAL(1));
+          atomics::Max(a + k_held_rmax, r);
+          atomics::Max(a + k_held_minus_rmin, -r);
+        }
         if (streak >= limit) {
           atomics::Max(a + k_streak, streak);
           atomics::Add(a + k_nlimit, CCTK_REAL(1));
@@ -507,6 +523,15 @@ extern "C" void AsterX_Resistive_RepairReport(CCTK_ARGUMENTS) {
              "after_repair=0",
              it, int(*resistive_imex_stage), a[k_stage + int(cnt_flagged)],
              a[k_stage + int(cnt_adjusted)], a[k_stage + int(cnt_cap_hits)]);
+  // What the fail streak sees: the cells this step counts and the longest streak among them,
+  // and the evolved cells above the cut in which a stage took the held state (they do not
+  // count). r_max and r_min are -1 without such a cell.
+  if (a[k_ncount] > 0 || a[k_nheld] > 0)
+    CCTK_VINFO("RESISTIVE-STREAK it=%d counted=%.0f max=%.0f held_cells=%.0f r_max=%.17g "
+               "r_min=%.17g",
+               it, a[k_ncount], a[k_ncount] > 0 ? a[k_streak_top] : 0, a[k_nheld],
+               a[k_nheld] > 0 ? a[k_held_rmax] : -1,
+               a[k_nheld] > 0 ? -a[k_held_minus_rmin] : -1);
   c = a + k_streak_cell;
   if (a[k_nlimit] > 0)
     CCTK_VERROR("RESISTIVE-FAIL-STREAK: it=%d streak=%.0f >= %d in %.0f cells; one at "

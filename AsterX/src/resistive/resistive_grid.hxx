@@ -94,6 +94,16 @@ enum counter : int { cnt_flagged = 0, cnt_adjusted = 1, cnt_cap_hits = 2, n_coun
 inline CCTK_INT *stage_counters() { return device_slots<counter, CCTK_INT, n_counters>(); }
 long long report_counters(int it, int stage, int after_repair);
 
+// resistive_step_flagged holds, for the stages of the current step, 2^m if stage m flagged the
+// cell, plus held_shift * 2^m if the cell then took the state of the solve at held pressure
+// (implicit_stage_hold). A held stage has both bits.
+constexpr int held_shift = 256;
+// Number of cells that took the held state at the current stage, cells under a finer level
+// included. Process-local; report_counters reduces it, prints it (RESISTIVE-HELD, only if not
+// zero) and resets it.
+struct held_tag {};
+inline CCTK_INT *held_counter() { return device_slots<held_tag, CCTK_INT, 1>(); }
+
 // GPU: amrex::Gpu::Atomic. CPU: this AMReX has no AMREX_USE_OMP, so its host Add, Max and Min are
 // plain updates, but CarpetX loops run on OpenMP threads, so the host atomics are needed. Same
 // signatures and return values.
