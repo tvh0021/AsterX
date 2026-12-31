@@ -265,6 +265,11 @@ BOOLEAN excise "Avoid C2P and use BH values in masked region" STEERABLE=always
 {
 } no
 
+CCTK_REAL resistive_excised_drift_vw "Excised cells take the drift velocity E x B / B^2, with W v at most this value, in place of the velocity of vwlim_BH: Ohm's law then leaves their E across B to Maxwell's equations and relaxes the rest. 0 switches it off (use_resistive)" STEERABLE=recover
+{
+  0:1e6 :: ""
+} 0
+
 BOOLEAN use_mask "Use AsterMasks gridfunctions?" STEERABLE=always
 {
 } no

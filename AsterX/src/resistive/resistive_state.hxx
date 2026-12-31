@@ -45,7 +45,7 @@ struct state_fields {
   int metric_interp, max_iter;
   bool use_mask, excise, thermal_eos_atmo, use_press_atmo;
   CCTK_REAL alp_thresh, r_atmo, rho_abs_min, n_rho_atmo, p_atmo, n_press_atmo, t_atmo, n_temp_atmo;
-  CCTK_REAL Ye_atmo, atmo_tol, rho_BH, eps_BH, vwlim_BH, vw_lim, c2p_tol;
+  CCTK_REAL Ye_atmo, atmo_tol, rho_BH, eps_BH, vwlim_BH, drift_vw, vw_lim, c2p_tol;
 
   CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline cell_state load(const PointDesc &p) const {
     using AsterUtils::calc_avg_v2c;
@@ -99,7 +99,8 @@ struct state_fields {
     const atmosphere atmo = atmosphere_at(p);
     out = c2p_fixedE_outcome::adjusted;
     if (c.excised)
-      return bh_interior_state(eos, m, c.E, c.B, c.cv.mom, rho_BH, eps_BH, vwlim_BH, Ye_atmo);
+      return bh_interior_state(eos, m, c.E, c.B, c.cv.mom, rho_BH, eps_BH, vwlim_BH, drift_vw,
+                               Ye_atmo);
     if (c.cv.dens <= m.sqrtg * atmo.rho_cut)
       return prim_vars(atmo.rho_atmo, atmo.eps_atmo, atmo.ye_atmo, atmo.press_atmo,
                        atmo.temp_atmo, atmo.entropy_atmo, {0, 0, 0}, 1, c.B);
