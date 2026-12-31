@@ -198,7 +198,7 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 
 The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 0.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
 
-**Why it acts next to an excised region, and the parameter against it.** By default an excised cell is at rest. At high conductivity Ohm's law then takes its E to about zero while its B stays, and the evolved cell beside it sees a jump of E that no physics made. The flux across that jump drains the evolved cell until its recovery fails, and the clamp refills it, step after step. With `AsterX::resistive_excised_drift_vw` = u_max above 0 (after 0.2.3; 0, the default, is off) an excised cell keeps its fixed density and pressure but takes the velocity
+**Why it acts next to an excised region, and the parameter against it.** With `Con2PrimFactory::vwlim_BH` = 0 an excised cell is at rest. At high conductivity Ohm's law then takes its E to about zero while its B stays, and the evolved cell beside it sees a jump of E that no physics made. The flux across that jump drains the evolved cell until its recovery fails, and the clamp refills it, step after step. With `AsterX::resistive_excised_drift_vw` = u_max above 0 (after 0.2.3; 0, the default, is off) an excised cell keeps its fixed density and pressure but takes the velocity
 
     v = E x B / B^2,   with |v| at most u_max / sqrt(1 + u_max^2)
 
