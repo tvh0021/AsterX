@@ -169,6 +169,13 @@ atmosphere_reset_totals(const EOS &, const metric3 &m,
   pv.E = Ephys;
 }
 
+// The limit of W v in the excised cells that AsterX::resistive_excised_drift_vw asks for: -1 stands
+// for vw_lim. Above 1e6 the Lorentz factor would lose its digits.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
+excised_drift_limit(CCTK_REAL parameter, CCTK_REAL vw_lim) {
+  return parameter < 0 ? std::fmin(vw_lim, CCTK_REAL(1e6)) : parameter;
+}
+
 // BH-interior primitive state for resistive mode (mirrors Con2PrimFactory::c2p::bh_interior
 // with limiting = false, using the fluid momentum Sf = S - [ijk] calE^j calB^k and keeping
 // E and B untouched). At vwlim_bh <= 0 the velocity is identically zero (W = 1). With

@@ -274,7 +274,7 @@ extern "C" void AsterX_Resistive_RepairCells(CCTK_ARGUMENTS) {
         bool changed = excised || need;
         if (excised) {
           pv = bh_interior_state(*eos_3p, m, E, B, cv.mom, rho_BH, eps_BH, vwlim_BH,
-                                 resistive_excised_drift_vw, Ye_atmo);
+                                 excised_drift_limit(resistive_excised_drift_vw, vw_lim), Ye_atmo);
           cv = totals(m, pv, E, B);
         } else if (need) {
           // Seed from saved_prims, speed capped at vw_lim as in the PostStep recovery.

@@ -19,6 +19,7 @@
 #include <cstring>
 #include <string>
 
+#include "resistive_c2p.hxx"
 #include "resistive_rhs.hxx"
 
 namespace AsterX {
@@ -87,6 +88,7 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
     upwind_edges_at_start = use_ho_fv || upwind_ct_2nd;
   const bool bh_state_ok = rho_BH > 0 && rho_BH < 1e90 && eps_BH >= 0 && eps_BH < 1e90 &&
                            vwlim_BH >= 0 && vwlim_BH <= 1e6;
+  const CCTK_REAL drift_vw = Resistive::excised_drift_limit(resistive_excised_drift_vw, vw_lim);
 
   const rule rules[] = {
       {action::refuse, !CCTK_EQUALS(evolution_eos, "IdealGas"),
@@ -155,6 +157,10 @@ extern "C" void AsterX_CheckResistiveParams(CCTK_ARGUMENTS) {
        "RESISTIVE-FLUX-CT recon=" + recon +
            ": every edge keeps the flux-CT EMF; upwind CT at second order needs Godunov, minmod "
            "or monocentral (AsterX::use_uct has no effect in resistive runs)"},
+      {action::note, excise && drift_vw > 0,
+       "RESISTIVE-EXCISED-DRIFT: excised cells move with E x B / B^2, W v at most " + str(drift_vw) +
+           "; Con2PrimFactory::vwlim_BH (" + str(vwlim_BH) +
+           ") is used only with AsterX::resistive_excised_drift_vw = 0"},
       {action::note, CCTK_EQUALS(flux_type, "LxF") != 0,
        "flux_type = LxF is ignored: resistive fluxes use the light-cone HLLE solver"},
       {action::note, !(resistive_sigma_max < 1e100) && !(resistive_inv_beta_max < 1e100),
