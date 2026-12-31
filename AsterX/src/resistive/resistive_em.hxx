@@ -1,7 +1,7 @@
 #ifndef ASTERX_RESISTIVE_EM_HXX
 #define ASTERX_RESISTIVE_EM_HXX
 
-// Electromagnetic and total stress-energy (equation set (a7), (a10)).
+// Electromagnetic and total stress-energy.
 
 #include "resistive_types.hxx"
 
@@ -14,13 +14,13 @@ struct em_split {
   smat<CCTK_REAL, 3> M_lo;
 };
 
-// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha (a10).
+// Contravariant T^{mu nu} and mixed T^0_i = S_i / alpha.
 struct tmunu_up_mixed {
   smat<CCTK_REAL, 4> T_up;
   vec<CCTK_REAL, 3> Tt_lo;
 };
 
-// Maxwell U, S_i, M_ij of (a7): U = (E^2 + B^2)/2, S = s E x B,
+// Maxwell U, S_i, M_ij: U = (E^2 + B^2)/2, S = s E x B,
 // M_ij = U gamma_ij - E_i E_j - B_i B_j.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline em_split
 em_stress_energy(const metric3 &m, const em_state &em) {
@@ -45,7 +45,7 @@ comoving_b2(const metric3 &m, const CCTK_REAL W, const vec<CCTK_REAL, 3> &v,
 }
 
 // Covariant T_ij = M_ij, T_0i = -alpha S_i + beta^j M_ij,
-// T_00 = alpha^2 U - 2 alpha beta^i S_i + beta^i beta^j M_ij (a10).
+// T_00 = alpha^2 U - 2 alpha beta^i S_i + beta^i beta^j M_ij.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<CCTK_REAL, 4>
 tmunu_lo_from_split(const metric3 &m, const em_split &sp) {
   const vec<CCTK_REAL, 3> Mb = mat_vec3(sp.M_lo, m.betaup);
@@ -68,7 +68,7 @@ em_tmunu_lo(const metric3 &m, const em_state &em) {
   return tmunu_lo_from_split(m, em_stress_energy(m, em));
 }
 
-// Assemble contravariant T^{mu nu} and mixed T^0_i from 3+1 projections (U, S_i, M_{ij}) (a10).
+// Assemble contravariant T^{mu nu} and mixed T^0_i from 3+1 projections (U, S_i, M_{ij}).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline tmunu_up_mixed
 tmunu_up_mixed_from_split(const metric3 &m, const em_split &sp) {
   const CCTK_REAL a2 = m.alp * m.alp;
@@ -93,13 +93,13 @@ tmunu_up_mixed_from_split(const metric3 &m, const em_split &sp) {
   return tmunu_up_mixed{T, sp.S_lo / m.alp};
 }
 
-// Maxwell-only contravariant T^{mu nu}_EM and mixed T^0_{EM,i} (a10).
+// Maxwell-only contravariant T^{mu nu}_EM and mixed T^0_{EM,i}.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline tmunu_up_mixed
 em_tmunu_up_mixed(const metric3 &m, const em_state &em) {
   return tmunu_up_mixed_from_split(m, em_stress_energy(m, em));
 }
 
-// Total (fluid + EM) 3+1 projections (a7): U, S_i, M_{ij}.
+// Total (fluid + EM) 3+1 projections: U, S_i, M_{ij}.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline em_split
 total_stress_energy(const metric3 &m, const prim_vars &pv, const em_state &em) {
   const em_split f = em_stress_energy(m, em);
@@ -113,14 +113,14 @@ total_stress_energy(const metric3 &m, const prim_vars &pv, const em_state &em) {
                   })};
 }
 
-// Total (fluid + EM) contravariant T^{mu nu} and mixed T^0_i (a7, a10).
+// Total (fluid + EM) contravariant T^{mu nu} and mixed T^0_i.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline tmunu_up_mixed
 total_tmunu_up_mixed(const metric3 &m, const prim_vars &pv,
                      const em_state &em) {
   return tmunu_up_mixed_from_split(m, total_stress_energy(m, pv, em));
 }
 
-// Total (fluid + EM) covariant 4D T_{mu nu} (a7, a10).
+// Total (fluid + EM) covariant 4D T_{mu nu}.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline smat<CCTK_REAL, 4>
 total_tmunu_lo(const metric3 &m, const prim_vars &pv, const em_state &em) {
   return tmunu_lo_from_split(m, total_stress_energy(m, pv, em));

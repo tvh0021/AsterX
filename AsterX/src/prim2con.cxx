@@ -63,7 +63,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
 
   // Loop over the entire grid (0 to n-1 cells in each direction)
-  const int mio = metric_order(); // gpu4 E2 (S3)
+  const int mio = metric_order(); // 2 or 4, the order of the metric interpolation
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones,
@@ -89,7 +89,7 @@ extern "C" void AsterX_Prim2Con_Initial(CCTK_ARGUMENTS) {
         pv.Bvec(2) = Bvecz(p.I);
 
         cons cv;
-        if (use_resistive) { // totals (a7, a8), with the electric field
+        if (use_resistive) { // totals, with the electric field
           using namespace Resistive;
           const CCTK_REAL detg = calc_det(g);
           const metric3 m{1, {0, 0, 0}, g, calc_inv(g, detg), sqrt(detg)};

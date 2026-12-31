@@ -21,9 +21,9 @@ namespace AsterX {
 namespace Resistive {
 
 // metric3 at the cell centre p from vertex-centred ADMBaseX fields (calc_avg_v2c, as the
-// ideal con2prim and prim2con). mio = metric_order() (gpu4 E2, S3): 4 interpolates the
+// ideal con2prim and prim2con). mio = metric_order(): 4 interpolates the
 // ten components with the 4-point stencil (2nd order in the outermost ghost layer and
-// where the 3-metric is not positive definite); any other value is the v1 8-vertex mean.
+// where the 3-metric is not positive definite); any other value is the 8-vertex mean.
 template <typename T>
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline metric3
 cell_metric(const Loop::GF3D2<T> &alp, const vec<Loop::GF3D2<T>, 3> &beta,
@@ -66,7 +66,7 @@ graded_atmosphere(const EOS1 *eos_1p, const EOS3 *eos_3p, CCTK_REAL r,
                     rho * (1 + atmo_tol));
 }
 
-// Densitized conserved state of (pv, E, B) (a7), (a8): D = s rho W, tau = s u - D,
+// Densitized conserved state of (pv, E, B): D = s rho W, tau = s u - D,
 // S_i = s S_i, B = s B, E = s E; Q = Psi_E = 0 on the derived path.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
 cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {

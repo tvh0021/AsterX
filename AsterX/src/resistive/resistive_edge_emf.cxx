@@ -1,4 +1,4 @@
-// Upwind-CT edge electric field of resistive runs (Cheong 2022 eq. 85; equation set (a12)) at
+// Upwind-CT edge electric field of resistive runs (Cheong 2022 eq. 85) at
 // both orders. Replaces the flux-CT Ex, Ey, Ez of AsterX_CalcAuxTermsForAvecPsiRHS. The
 // quarter states of E^m at an edge are the mean of the two orders of 1D sweeps,
 // (j then k + k then j) / 2, the staggered B takes the 1D reconstruction of the ideal upwind CT.

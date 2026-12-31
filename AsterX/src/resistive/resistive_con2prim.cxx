@@ -1,4 +1,4 @@
-// Primitive recovery of the resistive mode at the stored electric field (d1)-(d3), its outer
+// Primitive recovery of the resistive mode at the stored electric field, its outer
 // boundary conditions, and the cells it has to visit after an implicit solve.
 
 #include <cctk.h>

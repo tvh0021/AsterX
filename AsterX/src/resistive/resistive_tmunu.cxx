@@ -1,4 +1,4 @@
-// Total (fluid and electromagnetic) T_{mu nu} (a7, a10) at the vertices, for TmunuBaseX.
+// Total (fluid and electromagnetic) T_{mu nu} at the vertices, for TmunuBaseX.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>

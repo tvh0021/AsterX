@@ -88,7 +88,7 @@ using source_t = std::array<CCTK_REAL, 7>;
 // 3+1 form with S^ij, S^i and U of fluid and field:
 //   tau: alpha S^ij K_ij - S^i d_i alpha,
 //   S_k: alpha S^ij d_k g_ij / 2 - U d_k alpha + S_i d_k beta^i  (both times sqrt(gamma)),
-//   E^i: -dE^k d_k beta^i - alpha Q v^i  (a3; dE, Q densitized).
+//   E^i: -dE^k d_k beta^i - alpha Q v^i  (dE, Q densitized).
 CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline source_t
 source_density(const geometry &G, const CCTK_REAL HW2, const CCTK_REAL press,
                const vec<CCTK_REAL, 3> &v, const em_state &em, const vec<CCTK_REAL, 3> &dE,
@@ -174,7 +174,7 @@ template <metric_stencil S> void source_terms(CCTK_ARGUMENTS) {
       };
       return (face(1) - face(0)) / dx[k];
     };
-    const CCTK_REAL aQ = m.alp * (dQ(0) + dQ(1) + dQ(2)); // derived charge Q = D^c(dE) (a13)
+    const CCTK_REAL aQ = m.alp * (dQ(0) + dQ(1) + dQ(2)); // derived charge Q = D^c(dE)
     const source_t r = source_density(
         G, HW2, press(p.I), z / W,
         {{Evecx(p.I), Evecy(p.I), Evecz(p.I)}, {Bvecx(p.I), Bvecy(p.I), Bvecz(p.I)}}, dE,

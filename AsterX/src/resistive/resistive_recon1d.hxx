@@ -2,7 +2,7 @@
 #define ASTERX_RESISTIVE_RECON1D_HXX
 
 // One-dimensional pure-scalar reconstruction and symmetrized 2D edge reconstruction
-// for Cheong eq. 85 (equation set (a12)).
+// for Cheong eq. 85.
 
 #include <array>
 
@@ -62,7 +62,7 @@ reconstruct_1d(const std::array<CCTK_REAL, 6> &q,
 
 // Symmetrized 2D edge reconstruction on a 6x6 stencil s[pj][qk] (edge between 2 and 3
 // along both transverse directions j and k). Returns {LL, LR, RL, RR} (first letter the
-// j side, second the k side) = 0.5 * (sweep_{j->k} + sweep_{k->j}) (a12).
+// j side, second the k side) = 0.5 * (sweep_{j->k} + sweep_{k->j}).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::array<CCTK_REAL, 4>
 reconstruct_edge_2d_sym(const std::array<std::array<CCTK_REAL, 6>, 6> &s,
                         ReconX::reconstruction_t method, CCTK_REAL dx_j,

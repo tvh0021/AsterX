@@ -1,4 +1,4 @@
-// Analysis-bin routine: the (b8) diagnostic E and QJoule with the stage assertion.
+// Analysis-bin routine: the diagnostic E and QJoule with the stage assertion.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -14,7 +14,7 @@ namespace AsterX {
 using namespace Loop;
 using namespace Resistive;
 
-// (b8): E_diag = -v x B + r + W^2 (r.v) v with r = Jbar/(sigma W), and
+// E_diag = -v x B + r + W^2 (r.v) v with r = Jbar/(sigma W), and
 // QJoule = alpha [Jbar^2 + W^2 (Jbar.v)^2]/(sigma W). Ediag = Evec bit for bit and QJoule = 0
 // at iteration 0, sigma = 0, frozen evolution, or before the first stage of a step. Also the
 // stage assertion: after the last stage of a step the stage index is nstages, the stage
