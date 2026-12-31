@@ -57,6 +57,14 @@ The speed work was done and measured with `IMEX32L`. Times in other entries of t
   - Version 0.2.3 did not repeat itself on GPUs in these two cases either. The cause there was not looked for.
   - A finer level that covers a periodic side only in part keeps the two sources (KNOWN-LIMITATIONS-resistive.md, section 6).
 
+### Added
+
+- **The electric field can evolve in the excised cells of a black hole: `AsterX::resistive_excised_drift_vw`.** The default 0 switches it off, and the results are then those of the code without it: in runs of 4 steps with `IMEX32L` and with `ARK436L2SA`, all norms and all `RESISTIVE-` log lines are the same byte for byte. Above 0, excised cells keep their fixed density and pressure and move with the drift velocity E x B / B², with W v at most the parameter, in place of the velocity of `Con2PrimFactory::vwlim_BH`. This removes the jump of E at the edge of the excised region that kept the tau clamp busy (METHODS-resistive.md, section 7).
+  - Set it to the value of `Con2PrimFactory::vw_lim` in runs with a magnetic field at the hole. It can be changed at a restart.
+  - Measured on a magnetized torus around a hole of spin 0.9375 at fourth order with `ARK436L2SA`: in 200 M the clamp added 0.017 in place of 150 to the energy. Accretion rate and magnetic flux at r = 1.7 M differ by at most 0.5% up to 40 M, and by 1.4% and 0.2% at 200 M. The time per step is the same.
+  - KNOWN-LIMITATIONS-resistive.md, section 5, says what it leaves open. The fields inside the excised region grow with it and are not a result.
+  - Suite: two new runs of row `BH-EXC`, `thr_d_drift` and `hold_drift`.
+
 ### Changed
 
 - **The HLL flux of the resistive mode is rounded differently.** It is now the weighted sum `w+ F_L + w- F_R - w+ a- (U_R - U_L)` with `w+ = a+ / (a+ + a-)` and `w- = a- / (a+ + a-)`, not one quotient. The formula is the same, so results differ from 0.2.3 by rounding only. `AsterX::Resistive::hll_component` returns the new form.
