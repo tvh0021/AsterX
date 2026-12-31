@@ -66,8 +66,8 @@ state_fields Resistive::read_state(CCTK_ARGUMENTS) {
       metric_order(), int(max_iter),
       bool(use_mask), bool(excise), bool(thermal_eos_atmo), bool(use_press_atmo),
       alp_thresh, r_atmo, rho_abs_min, n_rho_atmo, p_atmo, n_press_atmo, t_atmo, n_temp_atmo,
-      Ye_atmo, atmo_tol, rho_BH, eps_BH, vwlim_BH, vw_lim,
-      c2p_tol};
+      Ye_atmo, atmo_tol, rho_BH, eps_BH, vwlim_BH,
+      excised_drift_limit(resistive_excised_drift_vw, vw_lim), vw_lim, c2p_tol};
 }
 
 // Right after a restart (stage index -1) saved_prims keeps the values of the checkpoint: the next

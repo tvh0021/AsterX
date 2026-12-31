@@ -234,7 +234,7 @@ extern "C" void AsterX_Resistive_ImplicitStep_Solve(CCTK_ARGUMENTS) {
         res.E = Es;
         if (c.excised) {
           res.pv = bh_interior_state(*eos, m, Es, c.B, c.cv.mom, st.rho_BH, st.eps_BH, st.vwlim_BH,
-                                     st.Ye_atmo);
+                                     st.drift_vw, st.Ye_atmo);
           res.E = efield_fixed_velocity(m, res.pv.vel, res.pv.w_lor, c.B, Es, K * res.pv.w_lor);
         } else if (solves) {
           const stage_base base{c.cv.dens, c.cv.tau, c.cv.mom, c.cv.dBvec, c.Econs};

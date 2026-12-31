@@ -169,22 +169,41 @@ atmosphere_reset_totals(const EOS &, const metric3 &m,
   pv.E = Ephys;
 }
 
+// The limit of W v in the excised cells that AsterX::resistive_excised_drift_vw asks for: -1 stands
+// for vw_lim. Above 1e6 the Lorentz factor would lose its digits.
+CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
+excised_drift_limit(CCTK_REAL parameter, CCTK_REAL vw_lim) {
+  return parameter < 0 ? std::fmin(vw_lim, CCTK_REAL(1e6)) : parameter;
+}
+
 // BH-interior primitive state for resistive mode (mirrors Con2PrimFactory::c2p::bh_interior
 // with limiting = false, using the fluid momentum Sf = S - [ijk] calE^j calB^k and keeping
-// E and B untouched). At vwlim_bh <= 0 the velocity is identically zero (W = 1).
+// E and B untouched). At vwlim_bh <= 0 the velocity is identically zero (W = 1). With
+// drift_vw > 0 the velocity is E x B / B^2 instead, with W v at most drift_vw: Ohm's law then
+// relaxes only E along B and the part across B above v_max |B|.
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline prim_vars
 bh_interior_state(const EOS &eos, const metric3 &m,
                   const vec<CCTK_REAL, 3> &Ephys, const vec<CCTK_REAL, 3> &B,
                   const vec<CCTK_REAL, 3> &cv_mom, CCTK_REAL rho_bh,
-                  CCTK_REAL eps_bh, CCTK_REAL vwlim_bh, CCTK_REAL ye_atmo) {
+                  CCTK_REAL eps_bh, CCTK_REAL vwlim_bh, CCTK_REAL drift_vw,
+                  CCTK_REAL ye_atmo) {
   CCTK_REAL rho_loc = rho_bh, eps_loc = eps_bh, ye_loc = ye_atmo;
   const CCTK_REAL press = eos.press_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
   const CCTK_REAL temp = eos.temp_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
   const CCTK_REAL ent = eos.kappa_from_rho_eps_ye(rho_loc, eps_loc, ye_loc);
   vec<CCTK_REAL, 3> v{0, 0, 0};
   CCTK_REAL W = 1;
-  if (vwlim_bh > 0 && std::isfinite(vwlim_bh)) {
+  if (drift_vw > 0) {
+    const vec<CCTK_REAL, 3> ExB = cross_up(m, Ephys, B);
+    const CCTK_REAL S = std::sqrt(dot3(m, ExB, ExB));
+    if (S > 0) {
+      const CCTK_REAL speed =
+          std::fmin(S / dot3(m, B, B), drift_vw / std::sqrt(1 + drift_vw * drift_vw));
+      v = (speed / S) * ExB;
+      W = 1 / std::sqrt(1 - speed * speed);
+    }
+  } else if (vwlim_bh > 0 && std::isfinite(vwlim_bh)) {
     const CCTK_REAL wlim = std::sqrt(CCTK_REAL(1) + vwlim_bh * vwlim_bh);
     const CCTK_REAL vlim = vwlim_bh / wlim;
     if (std::isfinite(wlim) && vlim * vlim < CCTK_REAL(1)) {

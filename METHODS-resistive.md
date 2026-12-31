@@ -65,7 +65,7 @@ A solution is accepted in steps 2 to 4 if |F| / U_tot is at most `AsterX::resist
 
 With `AsterX::resistive_imp_fallback = "abort"` a cell that reaches step 5 stops the run with `RESISTIVE-RECOVERY-FAILED`. That value is meant for tests. The default, `"backup_chain"`, goes on.
 
-An excised cell is not solved. It takes the closed-form E at the velocity of the black-hole interior state.
+An excised cell is not solved. It takes the closed-form E at the velocity of the black-hole interior state. By default (after 0.2.3) that is the drift velocity of its own E and B (section 7). With `AsterX::resistive_excised_drift_vw` = 0 it is zero, or the velocity of `Con2PrimFactory::vwlim_BH`.
 
 ## 3. Stiffness continuation
 
@@ -197,6 +197,12 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 | Earlier torus at conductivity 1e6 without the clamp | One cell on the polar axis just outside the horizon failed on 8 steps in a row, and the run stopped after about 3,280 steps |
 
 The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 0.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
+
+**Why it acts next to an excised region, and what the code does against it.** Up to 0.2.3, and later with `AsterX::resistive_excised_drift_vw` = 0, an excised cell is at rest if `Con2PrimFactory::vwlim_BH` = 0. At high conductivity Ohm's law then takes its E to about zero while its B stays, and the evolved cell beside it sees a jump of E that no physics made. The flux across that jump drains the evolved cell until its recovery fails, and the clamp refills it, step after step. After 0.2.3 an excised cell keeps its fixed density and pressure but takes the velocity
+
+    v = E x B / B^2,   with |v| at most u_max / sqrt(1 + u_max^2)
+
+in place of the one of `vwlim_BH`. The parameter `AsterX::resistive_excised_drift_vw` gives u_max; its default -1 stands for the value of `Con2PrimFactory::vw_lim`, at most 1e6. The field that enters Ohm's law, E + v x B, is then the part of E along B, with E and B as the grid observer sees them. So the closed-form solution relaxes only that part and leaves the part across B to Maxwell's equations. There are three exceptions. Where the limit acts, it also relaxes the excess of the part across B. Where B = 0 the velocity is zero and it relaxes all of E, as with the parameter at 0. And at fourth order with `IMEX42L` or `ARK436L2SA` the solve works on the point values of E: the small remainder of the cell average that these do not carry is relaxed in all directions, as in every other cell, because it would grow otherwise. How large that remainder is in excised cells was not measured. In a magnetized torus around a hole of spin 0.9375 at fourth order, the clamp then added 0.017 in 200 M in place of 150. The fields inside the excised region are not a result, and the clamp stays on for the cells that still need it. KNOWN-LIMITATIONS-resistive.md, section 5, has the measurements and what was not tested.
 
 Evidence: log lines `RESISTIVE-TAU-CLAMP` and `RESISTIVE-TAU-CLAMP-CELL`; KNOWN-LIMITATIONS-resistive.md, section 5; project test records (not public).
 

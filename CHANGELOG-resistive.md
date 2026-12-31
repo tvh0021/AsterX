@@ -59,6 +59,15 @@ The speed work was done and measured with `IMEX32L`. Times in other entries of t
 
 ### Changed
 
+- **The electric field evolves in the excised cells of a black hole.** Excised cells keep their fixed density and pressure, but they now move with the drift velocity E x B / B², with W v at most `Con2PrimFactory::vw_lim`, in place of the velocity of `Con2PrimFactory::vwlim_BH`. Ohm's law then relaxes their E along B and leaves E across B to Maxwell's equations, with three exceptions: where the speed limit acts, where B = 0, and in the small remainder of the cell average at fourth order (METHODS-resistive.md, section 7). With `vwlim_BH` = 0, as in all runs below, the code before drove all of E to about zero at high conductivity, which made a jump of E at the edge of the excised region and kept the tau clamp busy.
+  - Affected: resistive runs with `AsterX::excise = yes` and a magnetic field in the excised cells, with every integrator and at every order. Other runs do not change.
+  - The new parameter `AsterX::resistive_excised_drift_vw` sets the speed limit. The default -1 takes the value of `Con2PrimFactory::vw_lim`, at most 1e6. With 0 the excised cells take the velocity of `vwlim_BH` as before: in runs of 4 steps with `IMEX32L` and with `ARK436L2SA`, all norms and all `RESISTIVE-` log lines were then the same byte for byte as without the change.
+  - `vwlim_BH` has no effect on a resistive run unless the parameter is 0. The range check at the start stays. A run with excision prints the line `RESISTIVE-EXCISED-DRIFT` with the limit in use.
+  - Restarts: a checkpoint of older code does not hold the parameter, so the run goes on with the new default. Set the parameter to 0 to finish it as it began.
+  - Measured on a magnetized torus around a hole of spin 0.9375 at fourth order with `ARK436L2SA`: in 200 M the clamp added 0.017 in place of 150 to the energy. Accretion rate and magnetic flux at r = 1.7 M differ by at most 0.5% up to 40 M, and by 1.4% and 0.2% at 200 M. The time per step is the same.
+  - KNOWN-LIMITATIONS-resistive.md, section 5, says what it leaves open and what was not tested. The fields inside the excised region grow with it and are not a result.
+  - Suite: two new runs of row `BH-EXC`, `thr_d_drift` and `hold_drift`. The older runs with a magnetic field in the excised cells set the parameter to 0.
+
 - **The HLL flux of the resistive mode is rounded differently.** It is now the weighted sum `w+ F_L + w- F_R - w+ a- (U_R - U_L)` with `w+ = a+ / (a+ + a-)` and `w- = a- / (a+ + a-)`, not one quotient. The formula is the same, so results differ from 0.2.3 by rounding only. `AsterX::Resistive::hll_component` returns the new form.
 
 - **Fourth-order resistive runs get other values next to the outer boundary and next to a refinement boundary.** Turning cell and face averages into point values takes several passes, and each pass reads the neighbouring cells. Up to 0.2.3 the ghost zones were exchanged only after every third pass. In between, the outer two or three cells of a level were computed from old ghost values, and more passes did not remove the error. The ghost zones now follow every pass.
