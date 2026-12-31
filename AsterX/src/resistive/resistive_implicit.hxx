@@ -1,8 +1,8 @@
 #ifndef ASTERX_RESISTIVE_IMPLICIT_HXX
 #define ASTERX_RESISTIVE_IMPLICIT_HXX
 
-// Implicit stage: equation set (c5)-(c8), (d4)-(d7), (d12).
-// Version 1 closes on IdealGas.
+// Implicit stage: the solve for E and the primitives, and its fallbacks.
+// IdealGas only.
 
 #include <loop_device.hxx>
 
@@ -17,7 +17,7 @@
 namespace AsterX {
 namespace Resistive {
 
-// (c6) stable large-lambda form: E = a E_* - (1 - a) C + (b - a) E_*par with
+// Frozen-velocity field, stable large-lambda form: E = a E_* - (1 - a) C + (b - a) E_*par with
 // a = 1/(1 + lambda), b = 1/(1 + lambda/W^2), C = v x B, E_*par = v (E_*.v)/v^2;
 // at v = 0 the last term is absent.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
@@ -34,7 +34,7 @@ efield_fixed_velocity(const metric3 &m, const vec<CCTK_REAL, 3> &v, CCTK_REAL W,
   return E;
 }
 
-// Solve A x = rhs by Gaussian elimination with partial pivoting (d6).
+// Solve A x = rhs by Gaussian elimination with partial pivoting.
 // Returns false on a zero or non-finite pivot.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 solve3_pivoted(Arith::mat<CCTK_REAL, 3> A, vec<CCTK_REAL, 3> rhs,
@@ -70,8 +70,8 @@ solve3_pivoted(Arith::mat<CCTK_REAL, 3> A, vec<CCTK_REAL, 3> rhs,
   return std::isfinite(x(0)) && std::isfinite(x(1)) && std::isfinite(x(2));
 }
 
-// Undensitized stage problem (d1): D, U_tot = tau/s + D, S_i, B^i, E_*^i, K = h alpha
-// sigma, k_g = (Gamma - 1)/Gamma (d5). p_held >= 0 is the problem of implicit_stage_hold: the
+// Undensitized stage problem: D, U_tot = tau/s + D, S_i, B^i, E_*^i, K = h alpha
+// sigma, k_g = (Gamma - 1)/Gamma. p_held >= 0 is the problem of implicit_stage_hold: the
 // pressure is given, and U_tot enters only the scale of the tolerance.
 struct stage_problem {
   CCTK_REAL D, U_tot;
@@ -80,8 +80,8 @@ struct stage_problem {
   CCTK_REAL p_held = -1;
 };
 
-// One trial point: w = W v (d4), E(w) by (c6), U_f at E(w), p and the residual
-// f_i = Z w_i / W + eps_ijk E^j B^k - S_i (d5) with |F| = sqrt(gamma^ij f_i f_j) (d7).
+// One trial point: w = W v and E(w) as the frozen-velocity field, U_f at E(w), p and the residual
+// f_i = Z w_i / W + eps_ijk E^j B^k - S_i with |F| = sqrt(gamma^ij f_i f_j).
 // At held pressure Z = rho h W^2 = D W + p W^2 / k_g, without U_f.
 struct stage_point {
   vec<CCTK_REAL, 3> w, v, E, F;
@@ -105,9 +105,9 @@ stage_eval(const metric3 &m, const stage_problem &pb, const vec<CCTK_REAL, 3> &w
   return pt;
 }
 
-// Analytic Jacobian J_ij = df_i/dw^j (d6) with A = Z/W and
+// Analytic Jacobian J_ij = df_i/dw^j with A = Z/W and
 // M_E dE/dw^j = -(dlambda/dw^j) r - lambda dC/dw^j + lambda[(E.dv) v + (E.v) dv],
-// solved in closed form: M_E^-1 y = a [y + lambda b (y.v) v] (the (c6) inverse).
+// solved in closed form: M_E^-1 y = a [y + lambda b (y.v) v] (the frozen-velocity inverse).
 // At held pressure A = D + p W / k_g and dA/dw^j = (p / k_g) w_j / W.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline Arith::mat<CCTK_REAL, 3>
 stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt) {
@@ -137,7 +137,7 @@ stage_jacobian(const metric3 &m, const stage_problem &pb, const stage_point &pt)
   return J;
 }
 
-// (d7) acceptance: |F|/U_tot <= tol, p > 0, and the state at the stored E passes (d2).
+// Acceptance: |F|/U_tot <= tol, p > 0, and the state at the stored E is admissible.
 // At held pressure: |F|/U_tot <= tol.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 stage_accept(const metric3 &m, const stage_problem &pb, const stage_point &pt,
@@ -154,7 +154,7 @@ struct newton_attempt {
   bool ok;
 };
 
-// One safeguarded Newton attempt from w0 (d7): step cap 2(1 + |w|), halving line
+// One safeguarded Newton attempt from w0: step cap 2(1 + |w|), halving line
 // search until |F| decreases, stopped below 1e-3,
 // at most ip.max_iter iterations.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline newton_attempt
@@ -217,8 +217,8 @@ stage_continuation(const metric3 &m, stage_problem pb, const vec<CCTK_REAL, 3> &
   return at;
 }
 
-// Pre-check of stage_solve: true if the fixed-E admissibility (d2) holds at the stage
-// base E_*, or, under ip.explicit_stiff_stage0, at the (c6) field of the seed velocity
+// Pre-check of stage_solve: true if the fixed-E admissibility holds at the stage
+// base E_*, or, under ip.explicit_stiff_stage0, at the frozen-velocity field of the seed velocity
 // (pt_seed, read only then). Shared with the RESISTIVE-STAGEDIAG diagnostic.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 stage_base_admissible(const metric3 &m, const stage_problem &pb, const imp_params &ip,
@@ -229,10 +229,10 @@ stage_base_admissible(const metric3 &m, const stage_problem &pb, const imp_param
           fixedE_admissible(m, pb.D, pt_seed.U_f, pb.S - cross_lo(m, pt_seed.E, pb.B)));
 }
 
-// Stage solve on the undensitized problem, chain of (d7): pre-check, grid seed,
+// Stage solve on the undensitized problem, in this order: pre-check, grid seed,
 // ideal-MHD seed, continuation (ip.continuation), last resort. The last resort is
-// stage_status::failed with E = E_* and pv = seed (d12); with ip.explicit_stiff_stage0
-// its E is the (c6) field at the seed velocity instead (see below). E is returned
+// stage_status::failed with E = E_* and pv = seed; with ip.explicit_stiff_stage0
+// its E is the frozen-velocity field at the seed velocity instead (see below). E is returned
 // undensitized; the adapter writes calE = calE_* + s (E - E_*).
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage_result
@@ -257,9 +257,9 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   const vec<CCTK_REAL, 3> w_grid = seed.w_lor * seed.vel;
   // With ip.explicit_stiff_stage0 (a_imp[0][0] == 0: IMEX42L, ARK436L2SA) intermediate
   // stage bases E_* carry a stage-0 term of size sigma dt |r| (see
-  // AsterX_Resistive_ImplicitStep_Solve). The solved E (c6) weights the part of E_*
+  // AsterX_Resistive_ImplicitStep_Solve). The solved E weights the part of E_*
   // perpendicular to v by 1/(1 + K W) and the part along v by 1/(1 + K/W). The pre-check
-  // and the last resort then use the (c6) field at the seed velocity, E_seed, in which
+  // and the last resort then use the frozen-velocity field at the seed velocity, E_seed, in which
   // the term carries those weights:
   // - pre-check: E_* is also tested at E_seed, closer to the solution than E_* is;
   // - last resort: E = E_seed (frozen-velocity implicit field). Keeping E_* would give
@@ -323,7 +323,7 @@ stage_solve(const metric3 &m, const stage_problem &pb, const imp_params &ip,
   return res;
 }
 
-// The undensitized problem of a densitized stage base, K = h alpha sigma (c5).
+// The undensitized problem of a densitized stage base, K = h alpha sigma.
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline stage_problem
 stage_problem_of(const metric3 &m, const stage_base &base, CCTK_REAL K, const EOS &eos) {
@@ -347,14 +347,14 @@ implicit_stage_solve(const metric3 &m, const stage_base &base, CCTK_REAL K,
 
 // A failed stage solve of a method with an explicit first stage (IMEX42L, ARK436L2SA), before
 // its last resort. Most such cells are cold and strongly magnetized, and their total energy
-// admits no pressure > 0. The last resort keeps the seed velocity, so the (c6) field does not
-// follow the change of the momentum S over the stage; the recovery at that field then gives all
-// of the change to the gas, which holds a small part of the momentum, and the cell leaves the
-// step far off the Ohm relation. Here the three momentum equations (d5) are solved for w with
-// E(w) by (c6), as in the full solve, and the pressure held at that of the seed, the last
-// recovered state of the cell; the energy equation is not used. On success res takes this E and
-// state and res.held is set; res.status stays stage_status::failed, and the repair at the end
-// of the step treats the cell as before.
+// admits no pressure > 0. The last resort keeps the seed velocity, so the frozen-velocity field
+// does not follow the change of the momentum S over the stage; the recovery at that field then
+// gives all of the change to the gas, which holds a small part of the momentum, and the cell
+// leaves the step far off the Ohm relation. Here the three momentum equations are solved for w
+// with E(w) as the frozen-velocity field, as in the full solve, and the pressure held at that of
+// the seed, the last recovered state of the cell; the energy equation is not used. On success
+// res takes this E and state and res.held is set; res.status stays stage_status::failed, and
+// the repair at the end of the step treats the cell as before.
 template <typename EOS>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
 implicit_stage_hold(const metric3 &m, const stage_base &base, CCTK_REAL K, const imp_params &ip,
@@ -381,7 +381,7 @@ implicit_stage_hold(const metric3 &m, const stage_base &base, CCTK_REAL K, const
   res.pv.E = pt.E;
 }
 
-// (c8) source of the densitized field at a stage with a_imp[m][m] = 0 (the first,
+// Source of the densitized field at a stage with a_imp[m][m] = 0 (the first,
 // explicit stage of IMEX42L and ARK436L2SA): -alpha s sigma W r.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
 implicit_rhs_E(const metric3 &m, const vec<CCTK_REAL, 3> &v, CCTK_REAL W,
@@ -389,7 +389,7 @@ implicit_rhs_E(const metric3 &m, const vec<CCTK_REAL, 3> &v, CCTK_REAL W,
   return (-m.alp * m.sqrtg) * conduction_current(m, v, W, sigma, em);
 }
 
-// Masked HOFV point-to-cell-average operator A_d at cell index I (e1, e8, e10):
+// Masked HOFV point-to-cell-average operator A_d at cell index I:
 //   A_d(gf)_I = gf(I) + (theta_c / 24) * sum_{j=0}^2 (gf(I+e_j) - 2 gf(I) + gf(I-e_j)).
 template <typename T>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::remove_const_t<T>
@@ -401,7 +401,7 @@ hofv_cell_avg_Ad(const Loop::GF3D2<T> &gf, const Loop::PointDesc &p,
   std::remove_const_t<T> lap = 0;
   for (int j = 0; j < 3; ++j)
     lap += gf(I + p.DI[j]) - 2 * c0 + gf(I - p.DI[j]);
-  return c0 + lap / 24; // (e1): 1/24
+  return c0 + lap / 24; // the 1/24 of A_d
 }
 
 template <typename T>

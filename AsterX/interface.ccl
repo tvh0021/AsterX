@@ -14,8 +14,8 @@ USES INCLUDE HEADER: reconstruct.hxx
 USES INCLUDE HEADER: aster_fd.hxx aster_interp.hxx aster_utils.hxx
 USES INCLUDE HEADER: prims.hxx cons.hxx atmo.hxx
 
-# Tableau facts of the active IMEX method, provided by ODESolvers (interface.ccl there;
-# gpu4 ledger K003). The resistive integrator reads the stage count, the implicit weights
+# Tableau facts of the active IMEX method, provided by ODESolvers (declared in its interface.ccl).
+# The resistive integrator reads the stage count, the implicit weights
 # b_imp[i] (which can be negative) and the implicit diagonals from these instead of keeping
 # copies keyed on the method name. Host functions.
 CCTK_INT FUNCTION ODESolvers_IMEXNumStages()
@@ -293,7 +293,7 @@ CCTK_REAL a_zface TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"'
   amax_zface, amin_zface
 } "max and min characteristic speeds on z-face"
 
-# ----- resistive GRMHD (v1). Every group below is PUBLIC and receives STORAGE only
+# ----- resistive GRMHD. Every group below is PUBLIC and receives STORAGE only
 # inside if (use_resistive) in schedule.ccl, so ideal runs allocate nothing.
 # Prolongation of dEvec:
 # conservative, order 1 (CarpetX maps it to the order-2 conservative cell-centred stencil,
@@ -343,10 +343,6 @@ CCTK_REAL dEvec_imp_tmp TYPE=gf CENTERING={ccc} TAGS='parities={-1 +1 +1   +1 -1
 CCTK_REAL Qface_low_x TYPE=gf CENTERING={vcc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on x faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_y TYPE=gf CENTERING={cvc} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on y faces (0.0 or 1.0)"
 CCTK_REAL Qface_low_z TYPE=gf CENTERING={ccv} TAGS='checkpoint="no"' "HOFV fixed-stage low-order mask on z faces (0.0 or 1.0)"
-
-# Charge density of the removed evolved-charge mode. It never gets storage. A schedule entry of the reader thorn
-# AthenaKReaderX still names it, in a branch that never runs. Delete it with that entry.
-CCTK_REAL Qcons TYPE=gf CENTERING={ccc} TAGS='checkpoint="no"'
 
 # Con2prim bookkeeping. resistive_c2p_outcome holds exactly 0.0 (closed), 1.0 (adjusted) or
 # 2.0 (failed); a real grid function avoids CarpetX's assertion on integer grid functions.

@@ -1,4 +1,4 @@
-// Face fluxes of resistive runs: the light-cone HLL flux (a11) of the fluid and E, from
+// Face fluxes of resistive runs: the light-cone HLL flux of the fluid and E, from
 // reconstructed primitives, E and staggered B. The magnetic flux is formed only where flux-CT
 // reads it (!upwind_edges()).
 
@@ -299,7 +299,7 @@ void face_fluxes(CCTK_ARGUMENTS, const EOS *eos_3p, const velocity_var vel_var,
         all_fluxes H = flux_of(p.I, m, s, ap, am);
 
         // Positivity limiter: blend with the first-order flux so that the update of either
-        // cell keeps D above the atmosphere and the fluid admissible (d2) at fixed E and B.
+        // cell keeps D above the atmosphere and the fluid admissible at fixed E and B.
         // Off between two atmosphere cells, which a graded atmosphere would trigger.
         const auto in_atmosphere = [&](const vect<int, dim> &I, const int f) {
           return rho(I) <= rho_atmosphere(p, f) * (1 + atmo_tol);

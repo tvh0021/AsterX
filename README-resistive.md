@@ -361,6 +361,7 @@ You do not need these three in a normal run. All can be changed at a restart. ME
 
 - Start: "AsterX for Einstein Toolkit users", "Get the code and build", "Turn it on", "Convert an ideal parfile", "Run a first problem".
 - Method: "How it is built" and the methods pages; METHODS-resistive.md in this repository for the implicit solve and the end-of-step repair, at the level of a method paper.
+- Words: GLOSSARY-resistive.md in this repository for the short terms in the code and for the labels, such as `(c6)`, in older commits and logs.
 - Reference: parameters, variables, schedule, functions, files, messages, notation.
 - Project: "Known limits", "Versions", "References".
 - Site: https://tvh0021.github.io/asterx-resistive-docs/

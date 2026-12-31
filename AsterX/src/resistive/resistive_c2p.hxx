@@ -1,8 +1,8 @@
 #ifndef ASTERX_RESISTIVE_C2P_HXX
 #define ASTERX_RESISTIVE_C2P_HXX
 
-// Con2prim with fixed E: equation set (d1)-(d3). Floors and ceilings are off here;
-// version 1 closes on IdealGas only (resistive-mode floors are tests only); the EOS stays a
+// Con2prim with the electric field held fixed. Floors and ceilings are off here;
+// resistive runs accept IdealGas only (resistive-mode floors are tests only); the EOS stays a
 // template parameter. Con2PrimFactory's solvers are called unchanged.
 
 #include <algorithm>
@@ -17,7 +17,7 @@ namespace Resistive {
 
 enum class c2p_fixedE_outcome : int { closed = 0, adjusted = 1, failed = 2, open = 3 };
 
-// (d2) admissibility of the fluid part, undensitized: D > 0 and U_f > sqrt(D^2 + S_f^2)
+// Admissibility of the fluid part, undensitized: D > 0 and U_f > sqrt(D^2 + S_f^2)
 // with S_f^2 = gamma^ij S_f,i S_f,j. The squared form is rejected.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline bool
 fixedE_admissible(const metric3 &m, CCTK_REAL D, CCTK_REAL U_f,
@@ -59,7 +59,7 @@ public:
       CCTK_REAL c2p_tol_, int max_iter_, const atmosphere &atmo_)
       : c2p_tol(c2p_tol_), max_iter(max_iter_), atmo(atmo_) {}
 
-  // Fixed-E recovery (d2), (d3) of the densitized totals cv at the physical E^i = Ephys
+  // Fixed-E recovery of the densitized totals cv at the physical E^i = Ephys
   // and B^i = pv.Bvec (the stored fields). pv carries the seed and, on failed, keeps it.
   // pv.E = Ephys and pv.Bvec are restored on every exit; cv is not written.
   // With fast = true, only Palenzuela runs with iter_limit iterations and no RePrimAnd
@@ -70,8 +70,8 @@ public:
         const vec<CCTK_REAL, 3> &Ephys, const int iter_limit = 0) const {
     const CCTK_REAL s = m.sqrtg;
     const vec<CCTK_REAL, 3> B = pv.Bvec;
-    // (d1) densitized: S_f = S - [ijk] calE^j calB^k (as in the atmosphere reset below),
-    // tau_f = tau - s u_EM. (d3): B = 0 in the workspace only.
+    // Fluid part, densitized: S_f = S - [ijk] calE^j calB^k (as in the atmosphere reset below),
+    // tau_f = tau - s u_EM. B = 0 in the workspace only.
     const vec<CCTK_REAL, 3> Sf = cv.mom - levi_civita(s * Ephys, s * B);
     const CCTK_REAL uem = 0.5 * (dot3(m, Ephys, Ephys) + dot3(m, B, B));
     const cons_vars ws(cv.dens, Sf, cv.tau - s * uem, cv.DYe, cv.DEnt,

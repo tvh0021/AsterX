@@ -1,7 +1,7 @@
 #ifndef ASTERX_RESISTIVE_EDGE_EMF_HXX
 #define ASTERX_RESISTIVE_EDGE_EMF_HXX
 
-// General-metric Cheong 2022 eq. 85 upwind-CT edge EMF (equation set (a12)).
+// General-metric Cheong 2022 eq. 85 upwind-CT edge EMF.
 
 #include "resistive_types.hxx"
 
@@ -14,7 +14,7 @@ struct edge_E_quarters {
   vec<CCTK_REAL, 3> LL, LR, RL, RR;
 };
 
-// One quarter state (a12): Ehat_i^{ab} = alp gamma_{im} E^{m,ab} + beta^j Bk_a - beta^k Bj_b.
+// One quarter state: Ehat_i^{ab} = alp gamma_{im} E^{m,ab} + beta^j Bk_a - beta^k Bj_b.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
 edge_quarter_emf(int i, const metric3 &m, const vec<CCTK_REAL, 3> &E,
                  CCTK_REAL Bk_a, CCTK_REAL Bj_b) {

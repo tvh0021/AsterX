@@ -1,6 +1,6 @@
 // Implicit-stage schedule routines
-// (CCTK_PRESTEP, ODESolvers_ImplicitRHS, ODESolvers_ImplicitStep); equation set (b8), (c5),
-// (c8); stage counters reported in the RESISTIVE-COUNTERS line.
+// (CCTK_PRESTEP, ODESolvers_ImplicitRHS, ODESolvers_ImplicitStep). The stage counters are
+// reported in the RESISTIVE-COUNTERS line.
 
 #include <cctk.h>
 #include <cctk_Arguments.h>
@@ -28,7 +28,7 @@ using namespace Resistive;
 
 namespace {
 // Tableau facts of ODESolvers::method are read from ODESolvers (aliased functions of
-// ODESolvers/interface.ccl, gpu4 ledger K003) instead of being copied here. The stage index
+// ODESolvers/interface.ccl) instead of being copied here. The stage index
 // m is resistive_imex_stage. The weight b_imp[m] can be negative (ARK436L2SA: b_imp[4] =
 // -2260/8211); nothing below assumes a sign. Host-side calls only, never inside a kernel.
 // ODESolvers stops the run if the stage index is outside its tableau.
@@ -94,9 +94,9 @@ extern "C" void AsterX_Resistive_MarkRestart(CCTK_ARGUMENTS) {
       {CCTK_GroupIndex("AsterX::cons_vector_pv"), CCTK_GroupIndex("AsterX::dEvec_pv")});
 }
 
-// Row 272, (c8): the source dEvec_rhs = -alpha s sigma W r of a stage with a_imp[m][m] = 0
+// The source dEvec_rhs = -alpha s sigma W r of a stage with a_imp[m][m] = 0
 // (the first, explicit stage of IMEX42L and ARK436L2SA) at the stage state, and
-// Jbar_cond += b_imp[m] W sigma r (b8).
+// Jbar_cond += b_imp[m] W sigma r.
 extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitRHS_Eval;
   DECLARE_CCTK_PARAMETERS;
@@ -118,7 +118,7 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
         vec<CCTK_REAL, 3> R = implicit_rhs_E(c.m, pv.vel, pv.w_lor, sigma, em);
         vec<CCTK_REAL, 3> J = conduction_current(c.m, pv.vel, pv.w_lor, sigma, em);
         if (ho) {
-          // The cell average of the source at the point values (e8), and the source of the rest
+          // The cell average of the source at the point values, and the source of the rest
           // calE - A_d(calE_pv) that the point values leave out: its linear part (B = 0).
           const bool theta_c = LOflag(p.I) == 0 || !fb;
           vec<CCTK_REAL, 3> lap{0, 0, 0};
@@ -144,21 +144,21 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
       });
 }
 
-// (c5)-(d7): solve the stage with K = h alpha sigma, h = cctk_delta_time (ODESolvers sets it to
+// Solve the stage with K = h alpha sigma, h = cctk_delta_time (ODESolvers sets it to
 // a_ii dt here), write E and the primitives that the recovery would find at the new E. A failed
 // cell gets bit 2^m in resistive_step_flagged and is counted. It keeps calE_*, except under
 // methods with an explicit stage 0 (a_imp[0][0] == 0, i.e. IMEX42L and ARK436L2SA), where it
 // takes the state of the solve at held pressure (implicit_stage_hold) or, if that fails too, the
-// frozen-velocity (c6) field.
+// frozen-velocity field.
 // Jbar_cond += b_imp[m] sigma W [E_* + v x B - b v (E_*.v)] / (1 + lambda), lambda = K W,
-// b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h) (b8).
+// b = 1/(1 + lambda/W^2): the closed form of -(E - E_*)/(alpha h).
 //
 // Explicit stage 0. Those methods take the stiff source R_0 explicitly. Where the step-start E is
 // off the Ohm relation, dt R_0 has size sigma dt |r| and the intermediate bases calE_* carry it;
 // it cancels in the final stage base only if every implicit stage returns an O(1) state. A stage
 // that kept its base would leave a fraction of dt R_0, which the next stage 0 multiplies by about
 // sigma dt (seen in a TOV star with Z4cow). Hence a failed cell never keeps its base: it takes the
-// held-pressure state or the (c6) field.
+// held-pressure state or the frozen-velocity field.
 //
 // Fourth order. The solve works on the point values, and A_d of their increment goes to the cell
 // average (AsterX_Resistive_ImplicitStep_Write). The point values are a truncated inverse of A_d:
@@ -166,9 +166,9 @@ extern "C" void AsterX_Resistive_ImplicitRHS_Eval(CCTK_ARGUMENTS) {
 // eps = 1/3 (2D) or 1/2 (3D) at the grid frequency. The solve does not see r. With an explicit
 // stage 0, r would reach the next step multiplied by about eps^(n+1) sigma dt and grow without
 // bound once that exceeds 1. r therefore takes the linear part of the same solve at the solved
-// velocity, r -> (c6)(E_* = r, B = 0), with its current in Jbar_cond; stage 0 has the
-// matching explicit source. A_d does not commute with a varying Ohm coefficient, which leaves a
-// small floor of low order in time with n = 1 (KNOWN-LIMITATIONS-resistive.md, section 6).
+// velocity, the frozen-velocity field of (E_* = r, B = 0), with its current in Jbar_cond; stage
+// 0 has the matching explicit source. A_d does not commute with a varying Ohm coefficient, which
+// leaves a small floor of low order in time with n = 1 (KNOWN-LIMITATIONS-resistive.md, part 6).
 //
 // Uncovered outer faces: the point values of the stage base come from averages that include the
 // ghost cells, so A_d(increment) next to such a face undoes that conversion only if the ghost
@@ -350,7 +350,7 @@ extern "C" void AsterX_Resistive_SyncIncrement(CCTK_ARGUMENTS) {
   CCTK_SyncGroupsByDirI(cctkGH, 1, &gi, nullptr); // the version for subcycling where that is on
 }
 
-// (e5) under use_ho_fv: the averages take A_d of the increment.
+// Under use_ho_fv the averages take A_d of the increment.
 extern "C" void AsterX_Resistive_ImplicitStep_Write(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_ImplicitStep_Write;
   DECLARE_CCTK_PARAMETERS;

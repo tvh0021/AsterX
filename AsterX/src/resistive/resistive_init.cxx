@@ -16,7 +16,7 @@ using namespace Loop;
 using namespace Resistive;
 
 namespace {
-// (e11): Qface_low_k = 1 on a shock face (LOflag > 0 on either side); faces whose four-point
+// Qface_low_k = 1 on a shock face (LOflag > 0 on either side); faces whose four-point
 // stencil I-2..I+1 leaves the box keep the second-order value. The box is [0, lsh), not the CPU
 // tile that clips p.loop_min/max (a tile seam is not a box edge).
 template <int k, typename Grid>
@@ -43,7 +43,7 @@ extern "C" void AsterX_InitElectricField(CCTK_ARGUMENTS) {
   *resistive_nflag_after_repair = 0;
   const vec<GF3D2<const CCTK_REAL>, 3> gf_beta{betax, betay, betaz};
   const smat<GF3D2<const CCTK_REAL>, 3> gf_g{gxx, gxy, gxz, gyy, gyz, gzz};
-  const int mio = metric_order(); // gpu4 E2 (S3)
+  const int mio = metric_order(); // 2 or 4, the order of the metric interpolation
 
   grid.loop_int_device<1, 1, 1>(
       grid.nghostzones, [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
@@ -88,7 +88,7 @@ extern "C" void AsterX_Resistive_InitPointValues(CCTK_ARGUMENTS) {
                                     CCTK_ATTRIBUTE_ALWAYS_INLINE { Qface_low_z(p.I) = 0; });
 }
 
-// (e11) (HOFV): the charge face masks, after the PV solve of every PostStep.
+// HOFV: the charge face masks, after the PV solve of every PostStep.
 extern "C" void AsterX_Resistive_SetQfaceLow(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Resistive_SetQfaceLow;
   qface_low<0>(grid, Qface_low_x, LOflag);

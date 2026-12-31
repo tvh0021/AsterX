@@ -13,7 +13,7 @@
 namespace AsterX {
 namespace Resistive {
 
-// True 3D 4th-order vertex-to-cell-center derivative along dir (a4, a16-e):
+// True 3D 4th-order vertex-to-cell-center derivative along dir:
 //   (d_dir^(4) f)_I = (1 / (24 dx^dir)) sum_{a,b,c in {-1,0,1,2}}
 //                       w4[a] w4[b] d4[c] f(I + a e_j + b e_k + c e_dir),
 // with w4 = (-1/16, 9/16, 9/16, -1/16) and d4 = (+1, -27, +27, -1).

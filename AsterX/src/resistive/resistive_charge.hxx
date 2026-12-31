@@ -1,7 +1,7 @@
 #ifndef ASTERX_RESISTIVE_CHARGE_HXX
 #define ASTERX_RESISTIVE_CHARGE_HXX
 
-// Derived-charge face divergences (charge bookkeeping; equation set (a14-d)).
+// Derived-charge face divergences (charge bookkeeping).
 
 #include "resistive_types.hxx"
 

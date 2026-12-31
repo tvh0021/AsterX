@@ -278,7 +278,7 @@ extern "C" void AsterX_CommIndicator(CCTK_ARGUMENTS) {
   // boxes and periodic wraparound WITHOUT applying physical outer boundary
   // conditions. Calling SyncGroupsByDirIGhostOnly would invoke FillPatch_Sync
   // and extrapolate 1.0 into physical outer ghosts, defeating the indicator
-  // (Bug A1 / HOFV-BC-001). Single-patch only (matching FillGhostsFromNeighbours
+  // (it must be zero there). Single-patch only (matching FillGhostsFromNeighbours
   // in sync.cxx; multipatch would require inter-patch interpolation).
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::a_xface"),
                                           CCTK_GroupIndex("AsterX::a_yface"),
@@ -343,7 +343,7 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
     // Keep physical outer and symmetry ghosts consistent with the current
     // deconvolved iterate without extra MPI communication. Leaving physical
     // ghosts frozen at dB_stag_fa injects an O(h^2) transverse jump into
-    // laplace_perp at boundary-adjacent interior faces (Bug A2 / HOFV-ORDER-001).
+    // laplace_perp at boundary-adjacent interior faces.
     assert(CarpetX::active_levels);
     for (const int gi : groups) {
       CarpetX::active_levels->loop_serially([&](auto &restrict leveldata) {

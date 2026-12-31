@@ -139,7 +139,7 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
   0:* :: "Must be no smaller than 0"
 } 1
 
-# ----- resistive GRMHD (v1).
+# ----- resistive GRMHD.
 # use_resistive, conductivity_sigma, initial_E_type and resistive_charge_mode are restricted
 # (below) so that AsterAnalysis, AsterSeeds and the suite thorns can share them.
 

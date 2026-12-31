@@ -25,7 +25,7 @@ using Con2PrimFactory::atmosphere;
 using Con2PrimFactory::cons_vars;
 using Con2PrimFactory::prim_vars;
 
-// The stubs return this. Evaluated by the compiler, no library call at run time.
+// Quiet NaN, for a result that does not exist. Evaluated by the compiler, no library call at run time.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL nan_real() {
   return std::numeric_limits<CCTK_REAL>::quiet_NaN();
 }
@@ -67,14 +67,14 @@ levi_civita(const vec<CCTK_REAL, 3> &a, const vec<CCTK_REAL, 3> &b) {
                            a(0) * b(1) - a(1) * b(0)};
 }
 
-// (a x b)^i = [ijk] a_j b_k / s with lowered a_j, b_k (equation set sec. 0).
+// (a x b)^i = [ijk] a_j b_k / s with lowered a_j, b_k and s = sqrt(det gamma_ij).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
 cross_up(const metric3 &m, const vec<CCTK_REAL, 3> &a,
          const vec<CCTK_REAL, 3> &b) {
   return levi_civita(lower3(m, a), lower3(m, b)) / m.sqrtg;
 }
 
-// (a x b)_i = s [ijk] a^j b^k (equation set sec. 0).
+// (a x b)_i = s [ijk] a^j b^k, s = sqrt(det gamma_ij).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline vec<CCTK_REAL, 3>
 cross_lo(const metric3 &m, const vec<CCTK_REAL, 3> &a,
          const vec<CCTK_REAL, 3> &b) {

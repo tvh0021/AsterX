@@ -23,7 +23,7 @@ struct face_state {
 //   F_D = dD V^k, F_S,i = alpha s M^k_i - beta^k dS_i, F_tau = alpha (s S^k - dD v^k) - beta^k dT,
 //   F_B^i = beta^i dB^k - beta^k dB^i + alpha [ikj] E_j,
 //   F_E^i = -beta^k dE^i - alpha [ikj] B_j + alpha gamma^{ki} PsiE,
-//   F_Q = s q V^k, F_PsiE = alpha dE^k - beta^k PsiE  (a4, a5, a8, a14-e, a16-e).
+//   F_Q = s q V^k, F_PsiE = alpha dE^k - beta^k PsiE.
 // q is the undensitized charge density, PsiE = s psi_E is densitized.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
 physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em, CCTK_REAL q,
@@ -68,7 +68,7 @@ physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em
   return physical_flux(dir, m, pv, em, q, PsiE, U);
 }
 
-// The HLL flux (a11): [a+ F_L + a- F_R - a+ a- (U_R - U_L)] / (a+ + a-). A one-sided fan
+// The HLL flux: [a+ F_L + a- F_R - a+ a- (U_R - U_L)] / (a+ + a-). A one-sided fan
 // (a- = 0 or a+ = 0) returns the upwind flux itself. It is selected, not computed: with
 // -ffast-math x / x need not be 1.
 struct hll_solver {
@@ -89,7 +89,7 @@ struct hll_solver {
   }
 };
 
-// One value or vector of that flux. The acceptance suite (row K7) tests the solver through it.
+// One value or vector of that flux. The project's tests call the solver through it.
 template <typename T>
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline T
 hll_component(const T &FL, const T &FR, const T &UL, const T &UR, const CCTK_REAL ap,
@@ -111,7 +111,7 @@ hll_flux(const face_state &FL, const face_state &FR, const face_state &UL,
           hll(FL.psiE, FR.psiE, UL.psiE, UR.psiE)};
 }
 
-// Light-cone speeds lambda_pm^(k) = -beta^k pm alpha sqrt(gamma^{kk}) (a11, no sum over k).
+// Light-cone speeds lambda_pm^(k) = -beta^k pm alpha sqrt(gamma^{kk}) (no sum over k).
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline std::array<CCTK_REAL, 2>
 lightcone_speeds(int dir, const metric3 &m) {
   const CCTK_REAL c = m.alp * std::sqrt(m.gup(dir, dir));
