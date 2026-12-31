@@ -36,6 +36,13 @@ enum C2PFlag : CCTK_INT {
   C2P_FAIL = 8     // when C2P fails
 };
 
+// With CUDA each gas law compiles in its own file, con2prim_<gas>.cxx, which
+// includes this one. Without CUDA this file is one unit; the others are empty.
+#if defined(AMREX_USE_CUDA) && !defined(CON2PRIM_INSTANCE)
+template <typename EOSIDType, typename EOSType>
+void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
+                             EOSType *eos_3p);
+#else
 template <typename EOSIDType, typename EOSType>
 void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
                              EOSType *eos_3p) {
@@ -551,7 +558,9 @@ void AsterX_Con2Prim_typeEoS(CCTK_ARGUMENTS, EOSIDType *eos_1p,
 
   cctk_grid.loop_all_device<1, 1, 1>(grid.nghostzones, c2p_impl);
 }
+#endif
 
+#ifndef CON2PRIM_INSTANCE
 extern "C" void AsterX_Con2Prim(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTS_AsterX_Con2Prim;
   DECLARE_CCTK_PARAMETERS;
@@ -723,5 +732,6 @@ extern "C" void AsterX_Con2Prim_Interpolate_Failed(CCTK_ARGUMENTS) {
         }
       });
 }
+#endif // CON2PRIM_INSTANCE
 
 } // namespace AsterX

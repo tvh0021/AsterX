@@ -4,6 +4,10 @@
 # none of them is left to run alone at the end of the build
 SRCS = \
   con2prim.cxx \
+  con2prim_tabulated.cxx \
+  con2prim_idealgas.cxx \
+  con2prim_hybrid.cxx \
+  con2prim_hybrid_pwpoly.cxx \
   rhs.cxx \
   fluxes_idealgas_x.cxx \
   fluxes_idealgas_y.cxx \
