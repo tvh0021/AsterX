@@ -251,6 +251,12 @@ The mode is part of one Cactus executable built from the checkouts above, with t
 - Name an AMReX install built with the same compiler in `AMREX_DIR`. Without one, `AMREX_DIR = BUILD` makes the thorn `ExternalLibraries/AMReX` build the AMReX release it carries; that route was not checked.
 - Point the Open MPI compiler wrappers at the compilers of your option list, and set `CC`, `CXX` and `FC` to the wrappers, as in the lines below. Without this, the CMake step of the ADIOS2 library that Cactus builds calls the Homebrew `mpicc` with its default compiler, Apple clang, which has no `-fopenmp`, and the build stops.
 
+**Libraries built once.** Cactus compiles ADIOS2, openPMD, GSL and the other bundled libraries again in every new configuration. You can build them once per machine, keep them in a folder, and name that folder in the option list (`<LIB>_DIR`, `<LIB>_INC_DIRS`, `<LIB>_LIB_DIRS` and `<LIB>_LIBS` for each library). The option lists of the acceptance suite do this. Its script `extlibs.py` builds the folder with the library thorns themselves, so versions and configure options are those of a bundled build. The lists for the Mac and the GPU cluster name that folder in the entry `EXTLIBS_DIR`.
+
+The whole way from a new machine to a linked program, and what to do after a change, is in `README-COMPILE.md` of the workspace repository, which also holds the acceptance suite and `extlibs.py`.
+
+The first build on a new machine makes the folder and pays the full time. When a library version, a flag or the compiler changes, build the folder again: run `extlibs.py ensure`, then `extlibs.py write` (suite `README.md`, "Libraries built once").
+
 ```bash
 cd "$CACTUS"
 export OMPI_CC=/opt/homebrew/bin/gcc-15 OMPI_CXX=/opt/homebrew/bin/g++-15 OMPI_FC=/opt/homebrew/bin/gfortran-15

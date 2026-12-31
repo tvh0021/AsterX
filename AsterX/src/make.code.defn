@@ -1,20 +1,32 @@
 # Main make.code.defn file for thorn AsterX
 
-# Source files in this directory
+# Source files in this directory; the ones that compile longest come first, so that
+# none of them is left to run alone at the end of the build
 SRCS = \
+  con2prim.cxx \
+  con2prim_tabulated.cxx \
+  con2prim_idealgas.cxx \
+  con2prim_hybrid.cxx \
+  con2prim_hybrid_pwpoly.cxx \
+  rhs.cxx \
+  fluxes_idealgas_x.cxx \
+  fluxes_idealgas_y.cxx \
+  fluxes_idealgas_z.cxx \
+  fluxes_tabulated_x.cxx \
+  fluxes_tabulated_y.cxx \
+  fluxes_tabulated_z.cxx \
+  fluxes.cxx \
+  fluxes_hybrid.cxx \
   ca_pv_conversions.cxx \
   computeBfromA.cxx \
-  con2prim.cxx \
   dissipation.cxx \
   estimate_error.cxx \
-  fluxes.cxx \
   gauge_register.cxx \
   hofv_amr.cxx \
   check_prims.cxx \
   lo_flag.cxx \
   prim2con.cxx \
   resistive_point_values.cxx \
-  rhs.cxx \
   sync.cxx \
   source.cxx \
   tmunu.cxx \
