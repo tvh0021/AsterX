@@ -138,7 +138,7 @@ struct state_fields {
       atomics::Add(counters + cnt_adjusted, CCTK_INT(1));
     mask_cc(p.I) = c.mask;
     outcome(p.I) = CCTK_REAL(int(out));
-    // con2prim.hxx: C2P_FAIL, C2P_PRIME
+    // con2prim.cxx: C2P_FAIL, C2P_PRIME
     c2p_flag(p.I) = out == c2p_fixedE_outcome::failed ? 8 : 1;
     store(p, c.m, pv, c.E, save && out != c2p_fixedE_outcome::failed);
     return true;

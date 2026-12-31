@@ -3,22 +3,18 @@
 # Source files in this directory; the ones that compile longest come first, so that
 # none of them is left to run alone at the end of the build
 SRCS = \
+  con2prim.cxx \
   rhs.cxx \
   fluxes_idealgas_x.cxx \
   fluxes_idealgas_y.cxx \
   fluxes_idealgas_z.cxx \
-  con2prim_tabulated.cxx \
   fluxes_tabulated_x.cxx \
   fluxes_tabulated_y.cxx \
   fluxes_tabulated_z.cxx \
   fluxes.cxx \
   fluxes_hybrid.cxx \
-  con2prim_idealgas.cxx \
-  con2prim_hybrid.cxx \
-  con2prim_hybrid_pwpoly.cxx \
   ca_pv_conversions.cxx \
   computeBfromA.cxx \
-  con2prim.cxx \
   dissipation.cxx \
   estimate_error.cxx \
   gauge_register.cxx \
