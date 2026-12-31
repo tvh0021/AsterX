@@ -29,7 +29,7 @@ The equations of the implicit solve and the repair at the end of a step are in M
 | atmosphere reset | Replacing the fluid of a cell by the atmosphere at rest, E and B kept |
 | caps | Optional ceilings on b^2/rho and b^2/(2p). Unrelated to `cap_hits`, which counts solves that used every iteration |
 | fail streak | Number of steps in a row in which a cell still failed |
-| excised cell | A cell inside a black hole whose fluid is set to a fixed interior state. In resistive runs its E still evolves, unless `AsterX::resistive_excised_drift_vw = 0` |
+| excised cell | A cell inside a black hole whose fluid is set to a fixed interior state. In resistive runs its E is still computed. By default the fluid there gets the drift velocity E x B / B^2, so Ohm's law relaxes E along B and leaves E across B to Maxwell's equations (up to a speed limit). With `AsterX::resistive_excised_drift_vw = 0` it gets the velocity of `vwlim_BH`, and all of E relaxes toward the value that velocity gives |
 | covered cell | A coarse cell under a finer refinement level |
 | derived charge | The charge density is the divergence of E, not an evolved variable |
 | Psi, psi_E | `Psi` is s times the scalar potential of the gauge. `psi_E` was the cleaning field of the removed evolved charge; where it is still an argument it is 0 |
@@ -106,7 +106,7 @@ The tags come from the equation list of the design phase (December 2026), which 
 | (e8) | Stage-0 source at fourth order | `AsterX_Resistive_ImplicitRHS_Eval` |
 | (e9) | Edge value to line average, applied once | `rhs.cxx` |
 | (e10) | Shock mask of the conversions | `LOflag` |
-| (e11) | Charge density at fourth order | `resistive_init.cxx`, `resistive_charge.hxx` |
+| (e11) | Charge density at fourth order, with its shock-face masks | `resistive_init.cxx`, `resistive_charge.hxx` |
 | (e12) | Reconstruction of E at fourth order | `resistive_fluxes.cxx` |
 | (e13) | Floors and repair at fourth order | `AsterX_Resistive_RepairApplyHO` |
 

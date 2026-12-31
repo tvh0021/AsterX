@@ -65,11 +65,13 @@ void SyncGhostsOnly(const cGH *const cctkGH, const std::vector<int> &groups) {
 // leaves the two copies of a point on a periodic boundary apart. This routine
 // does not: OverrideSync gets the periodicity, and the owner of such a point is
 // the copy at the lower end of the domain. A user whose vector potential is not
-// periodic (for example a linear part) must therefore wrap this routine, as the
-// suite does with PerA_Sub (BEFORE) and PerA_Add (AFTER): subtract the jump
-// before and add it back after, or the reconcile erases the jump across the
-// seam. Refined grids next to such a boundary need more care: see
-// KNOWN-LIMITATIONS-resistive.md, "A field that is not periodic".
+// periodic (for example a linear part) must therefore wrap every SYNC of
+// Avec_x/y/z, this routine's and the initial one included: subtract the jump
+// before and add it back after, or the ghosts beyond the seam lose the jump and
+// the reconcile erases it on the seam itself. The suite does this with PerA_Sub
+// or PerA_SubInit (BEFORE) and PerA_Add (AFTER). Refined grids next to such a
+// boundary need more care: see KNOWN-LIMITATIONS-resistive.md, "A field that is
+// not periodic".
 extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
   DECLARE_CCTK_PARAMETERS;
   if (!(use_resistive && use_ho_fv))
