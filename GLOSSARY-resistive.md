@@ -32,7 +32,7 @@ The equations of the implicit solve and the repair at the end of a step are in M
 | excised cell | A cell inside a black hole whose fluid is set to a fixed interior state. In resistive runs its E is still computed. By default the fluid there gets the drift velocity E x B / B^2, so Ohm's law relaxes E along B and leaves E across B to Maxwell's equations (up to a speed limit). With `AsterX::resistive_excised_drift_vw = 0` it gets the velocity of `vwlim_BH`, and all of E relaxes toward the value that velocity gives |
 | covered cell | A coarse cell under a finer refinement level |
 | derived charge | The charge density is the divergence of E, not an evolved variable |
-| Psi, psi_E | `Psi` is s times the scalar potential of the gauge. `psi_E` was the cleaning field of the removed evolved charge; where it is still an argument it is 0 |
+| Psi, psi_E | `Psi` is s times the scalar potential of the gauge. `psi_E` was the cleaning field of the removed evolved charge |
 | IG | Optional record of the gauge source integrated in time (`gauge_register`) |
 | HLL, light-cone speeds | The face flux used by resistive runs, with the speeds of light as its wave speeds |
 | flux-CT, upwind CT (UCT) | The two forms of the edge electric field that keeps the divergence of B at zero |
@@ -51,7 +51,7 @@ The tags come from the equation list of the design phase (December 2026), which 
 |---|---|---|
 | (a1) | Evolved variables | `interface.ccl` |
 | (a2) | Electric field groups: `dEvec`, `Evec`, `Eflux_*` | `interface.ccl` |
-| (a3) | Ampere's law for the densitized E, with its source terms | `resistive_sources.hxx`, `.cxx` |
+| (a3) | Ampere's law for the densitized E, with its source terms | `resistive_sources.cxx` |
 | (a4) | Flux of E | `resistive_flux.hxx` |
 | (a5) | Faraday's law through the vector potential | `rhs.cxx`, `computeBfromA.cxx` |
 | (a6) | Lorenz gauge equation | `rhs.cxx`, shared with ideal runs |

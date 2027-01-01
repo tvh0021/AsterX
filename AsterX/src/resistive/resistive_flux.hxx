@@ -1,7 +1,7 @@
 #ifndef ASTERX_RESISTIVE_FLUX_HXX
 #define ASTERX_RESISTIVE_FLUX_HXX
 
-// Face fluxes of the fluid, B, E, Q and Psi_E and the light-cone speeds.
+// Face fluxes of the fluid, B and E and the light-cone speeds.
 
 #include <array>
 
@@ -14,7 +14,6 @@ namespace Resistive {
 struct face_state {
   CCTK_REAL D, tau;
   vec<CCTK_REAL, 3> S_lo, Bcons, Econs;
-  CCTK_REAL Q, psiE;
 };
 
 // Physical flux F^k (k = dir) of the total fluid and field, and the densitized conserved state U
@@ -22,17 +21,14 @@ struct face_state {
 // M^k_i = rho h W^2 v^k v_i + (p + u_em) delta^k_i - E^k E_i - B^k B_i:
 //   F_D = dD V^k, F_S,i = alpha s M^k_i - beta^k dS_i, F_tau = alpha (s S^k - dD v^k) - beta^k dT,
 //   F_B^i = beta^i dB^k - beta^k dB^i + alpha [ikj] E_j,
-//   F_E^i = -beta^k dE^i - alpha [ikj] B_j + alpha gamma^{ki} PsiE,
-//   F_Q = s q V^k, F_PsiE = alpha dE^k - beta^k PsiE.
-// q is the undensitized charge density, PsiE = s psi_E is densitized.
+//   F_E^i = -beta^k dE^i - alpha [ikj] B_j.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
-physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em, CCTK_REAL q,
-              CCTK_REAL PsiE, face_state &U) {
+physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em,
+              face_state &U) {
   const CCTK_REAL s = m.sqrtg;
   const CCTK_REAL bk = m.betaup(dir);
   const CCTK_REAL Vk = m.alp * pv.vel(dir) - bk;
   const vec<CCTK_REAL, 3> ek = vec<CCTK_REAL, 3>::unit(dir);
-  const vec<CCTK_REAL, 3> gk{m.gup(dir, 0), m.gup(dir, 1), m.gup(dir, 2)};
   const vec<CCTK_REAL, 3> vl = lower3(m, pv.vel);
   const vec<CCTK_REAL, 3> El = lower3(m, em.E);
   const vec<CCTK_REAL, 3> Bl = lower3(m, em.B);
@@ -45,8 +41,6 @@ physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em
   U.S_lo = s * (HW2 * vl + cross_lo(m, em.E, em.B));
   U.Bcons = s * em.B;
   U.Econs = s * em.E;
-  U.Q = s * q;
-  U.psiE = PsiE;
   face_state f;
   f.D = dD * Vk;
   f.tau = m.alp * (s * HW2 * pv.vel(dir) + levi_civita(El, Bl)(dir) - dD * pv.vel(dir)) -
@@ -55,17 +49,14 @@ physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em
                           em.B(dir) * Bl) -
            bk * U.S_lo;
   f.Bcons = (s * em.B(dir)) * m.betaup - bk * U.Bcons + m.alp * levi_civita(ek, El);
-  f.Econs = m.alp * (PsiE * gk - levi_civita(ek, Bl)) - bk * U.Econs;
-  f.Q = U.Q * Vk;
-  f.psiE = m.alp * U.Econs(dir) - bk * PsiE;
+  f.Econs = -m.alp * levi_civita(ek, Bl) - bk * U.Econs;
   return f;
 }
 
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
-physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em, CCTK_REAL q,
-              CCTK_REAL PsiE) {
+physical_flux(int dir, const metric3 &m, const prim_vars &pv, const em_state &em) {
   face_state U;
-  return physical_flux(dir, m, pv, em, q, PsiE, U);
+  return physical_flux(dir, m, pv, em, U);
 }
 
 // The HLL flux: [a+ F_L + a- F_R - a+ a- (U_R - U_L)] / (a+ + a-). A one-sided fan
@@ -106,9 +97,7 @@ hll_flux(const face_state &FL, const face_state &FR, const face_state &UL,
           hll(FL.tau, FR.tau, UL.tau, UR.tau),
           hll(FL.S_lo, FR.S_lo, UL.S_lo, UR.S_lo),
           hll(FL.Bcons, FR.Bcons, UL.Bcons, UR.Bcons),
-          hll(FL.Econs, FR.Econs, UL.Econs, UR.Econs),
-          hll(FL.Q, FR.Q, UL.Q, UR.Q),
-          hll(FL.psiE, FR.psiE, UL.psiE, UR.psiE)};
+          hll(FL.Econs, FR.Econs, UL.Econs, UR.Econs)};
 }
 
 // Light-cone speeds lambda_pm^(k) = -beta^k pm alpha sqrt(gamma^{kk}) (no sum over k).

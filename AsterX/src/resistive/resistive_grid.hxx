@@ -67,13 +67,13 @@ graded_atmosphere(const EOS1 *eos_1p, const EOS3 *eos_3p, CCTK_REAL r,
 }
 
 // Densitized conserved state of (pv, E, B): D = s rho W, tau = s u - D,
-// S_i = s S_i, B = s B, E = s E; Q = Psi_E = 0 on the derived path.
+// S_i = s S_i, B = s B, E = s E.
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline face_state
 cons_state(const metric3 &m, const prim_vars &pv, const em_state &em) {
   const em_split sp = total_stress_energy(m, pv, em);
   const CCTK_REAL D = m.sqrtg * pv.rho * pv.w_lor;
   return face_state{D, m.sqrtg * sp.u - D, m.sqrtg * sp.S_lo, m.sqrtg * em.B,
-                    m.sqrtg * em.E, 0, 0};
+                    m.sqrtg * em.E};
 }
 
 // N values in device-accessible memory, process-local, zero at first; one array per Tag type.

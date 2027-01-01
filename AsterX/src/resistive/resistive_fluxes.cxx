@@ -50,8 +50,8 @@ light_cone_flux(const int dir, const metric3 &m, const CCTK_REAL ap, const CCTK_
                 const prim_vars &pL, const prim_vars &pR, const vec<CCTK_REAL, 3> &EL,
                 const vec<CCTK_REAL, 3> &ER) {
   face_state UL, UR;
-  const face_state FL = physical_flux(dir, m, pL, em_state{EL, pL.Bvec}, 0, 0, UL);
-  const face_state FR = physical_flux(dir, m, pR, em_state{ER, pR.Bvec}, 0, 0, UR);
+  const face_state FL = physical_flux(dir, m, pL, em_state{EL, pL.Bvec}, UL);
+  const face_state FR = physical_flux(dir, m, pR, em_state{ER, pR.Bvec}, UR);
   const hll_solver hll(ap, am);
   const face_state F = hll_flux(FL, FR, UL, UR, -am, ap);
   // The passive scalars ride on the D flux, F(D X) = F_D X per side.
