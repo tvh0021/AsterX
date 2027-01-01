@@ -141,7 +141,7 @@ The speed work was done and measured with `IMEX32L`. Times in other entries of t
 ### Removed
 
 - **The evolved charge mode is gone.** `AsterX::resistive_charge_mode = "evolved"`, deprecated since 0.2.2, evolved the charge density `Qcons` and a damping field `psi_E` for the Gauss constraint. Every resistive run now derives the charge from the divergence of the electric field, which was the default. Results of runs with the default do not change, apart from rounding: the compiler groups the shorter expressions differently.
-  - `AsterX::resistive_charge_mode` keeps the single value `"derived"` for one release, so that parameter files that set it still run. A file that sets `"evolved"` stops at start-up.
+  - `AsterX::resistive_charge_mode` is removed too. Delete the parameter from files that set it, also where the value is `"derived"`; Cactus stops on a parameter that does not exist. `"derived"` was the default, so a file without the line gives the same run, in 0.2.3 too. A checkpoint written by a version with the parameter still recovers.
   - `AsterX::resistive_glm_kappa` is removed, and with it the lines `RESISTIVE-GLM-BOUND`, `RESISTIVE-WARN-GLM-BOUND` and `RESISTIVE-REFUSE-GLM-BOUND`. Delete the parameter from files that set it.
   - Release 0.2.3 is the last one with the mode. The last commit with it is `675c3c7a`, which is 0.2.3 plus one fix. The mode is not kept up with later code.
   - To bring it back, start by undoing the merge that removed it together with the projected output: `git revert -m 1 01aadb99`. The code has been rearranged since then, so most of the files of that merge conflict and have to be fitted by hand.

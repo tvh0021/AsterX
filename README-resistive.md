@@ -123,7 +123,7 @@ What still does not work is under "Known limits in brief" below.
 | Resistive mode switch | `AsterX::use_resistive` | Turn it on |
 | Ohm's law, one constant conductivity | `AsterX::conductivity_sigma` | Ohm's law and the conductivity model |
 | Implicit conduction term | `ODESolvers::method` (`IMEX32L`, `IMEX42L`, `ARK436L2SA`) | Stiffness and the IMEX split |
-| Charge density, always derived from the electric field. The parameter has one value, `derived`, and stays for one release | `AsterX::resistive_charge_mode` | Charge mode |
+| Charge density, always derived from the electric field. 0.2.3 still has the parameter `AsterX::resistive_charge_mode`, with the default `derived`; later code does not | none | Charge mode |
 | Initial electric field | `AsterX::initial_E_type` | Initial electric field |
 | Primitive recovery at fixed electric field, failure handling, end-of-step repair | `AsterX::resistive_imp_fallback`, `AsterX::resistive_fail_streak_limit` | Atmosphere and end-of-step repair |
 | Upwind constrained transport for the edge EMF: at second order with Godunov, minmod and monocentral reconstruction (flux-CT with the others), and with the fourth-order option | `ReconX::reconstruction_method`, `AsterX::use_ho_fv`. `AsterX::use_uct` has no effect in a resistive run | CHANGELOG-resistive.md; Fourth-order option |
