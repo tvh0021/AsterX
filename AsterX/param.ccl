@@ -140,8 +140,8 @@ CCTK_INT unit_test_repetitions "Number of times each unit test should be repeate
 } 1
 
 # ----- resistive GRMHD.
-# use_resistive, conductivity_sigma, initial_E_type and resistive_charge_mode are restricted
-# (below) so that AsterAnalysis, AsterSeeds and the suite thorns can share them.
+# use_resistive, conductivity_sigma and initial_E_type are restricted (below) so that
+# AsterAnalysis, AsterSeeds and the suite thorns can share them.
 
 CCTK_REAL resistive_imp_tol "Relative tolerance of the implicit stage solve" STEERABLE=recover
 {
@@ -191,11 +191,6 @@ KEYWORD initial_E_type "How the initial electric field is set" STEERABLE=never
   "zero" :: "E = 0"
   "test_specific" :: "leave Evec as written by the initial data thorn"
 } "ideal"
-
-KEYWORD resistive_charge_mode "How the charge density enters Ohm's law. One value is left; the parameter stays for one release, for old parameter files" STEERABLE=never
-{
-  "derived" :: "Q = D_k E^k at every evaluation"
-} "derived"
 
 BOOLEAN use_ho_fv "HO FV terms" STEERABLE=never
 {
