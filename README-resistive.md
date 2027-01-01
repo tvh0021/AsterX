@@ -132,7 +132,7 @@ What still does not work is under "Known limits in brief" below.
 | Start-up and runtime refusals of unsupported settings | several | Turn it on; Known limits |
 | Refined-mesh checks at start-up and during the run (no subcycling) | `CarpetX::do_reflux`, `AsterX::restrict_fluxes`, `CarpetX::restrict_during_sync` | CHANGELOG-resistive.md |
 | Black-hole excision, off by default | `AsterX::excise`, `AsterX::use_mask`, `Con2PrimFactory::alp_thresh`, `rho_BH`, `eps_BH`, `vwlim_BH` | CHANGELOG-resistive.md |
-| Electric field that evolves in the excised cells of a black hole, on by default (after 0.2.3) | `AsterX::resistive_excised_drift_vw` | METHODS-resistive.md, section 7 |
+| Electric field that evolves in the excised cells of a black hole, on by default (after 0.2.3) | `AsterX::resistive_excised_drift_vw` | METHODS-resistive.md, section 7. It fails at fourth order on the metric of FishboneMoncriefIDX with spin: KNOWN-LIMITATIONS-resistive.md, section 5 |
 | Evolving spacetime with Z4cow (SpacetimeX fork) | `Z4cow::set_initial_lapse_to_W` | CHANGELOG-resistive.md |
 | Fourth-order metric interpolation, sources and outer ghost zones in resistive runs with the fourth-order option | `AsterX::use_ho_fv` | CHANGELOG-resistive.md |
 | Lighter updates around each implicit stage on a fixed spacetime, on by default (after 0.2.3) | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
