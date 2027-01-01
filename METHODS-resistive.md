@@ -1,6 +1,6 @@
 # How resistive mode solves and repairs a cell
 
-This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 0.2.3 and, in sections 2, 4, 10 and 11, the solve at held pressure that the code after 0.2.3 has (CHANGELOG-resistive.md, "Unreleased"). The releases 0.0.1 to 0.2.2 were published as 1.0.1 to 1.2.2; CHANGELOG-resistive.md has the table. The text follows the code in `AsterX/src/resistive/`; each section names the file.
+This file describes two parts of resistive mode that no parameter controls, or controls only in part, and that a user of the results should know: the implicit solve for the electric field, and the repair at the end of each step. It describes version 0.3.0. The solve at held pressure (sections 2, 4, 10 and 11) is new in this version. So is the electric field that evolves in excised cells (sections 2 and 7). The releases 0.0.1 to 0.2.2 were published as 1.0.1 to 1.2.2; CHANGELOG-resistive.md has the table. The text follows the code in `AsterX/src/resistive/`; each section names the file.
 
 Contents:
 
@@ -65,7 +65,7 @@ A solution is accepted in steps 2 to 4 if |F| / U_tot is at most `AsterX::resist
 
 With `AsterX::resistive_imp_fallback = "abort"` a cell that reaches step 5 stops the run with `RESISTIVE-RECOVERY-FAILED`. That value is meant for tests. The default, `"backup_chain"`, goes on.
 
-An excised cell is not solved. It takes the closed-form E at the velocity of the black-hole interior state. By default (after 0.2.3) that is the drift velocity of its own E and B (section 7). With `AsterX::resistive_excised_drift_vw` = 0 it is zero, or the velocity of `Con2PrimFactory::vwlim_BH`.
+An excised cell is not solved. It takes the closed-form E at the velocity of the black-hole interior state. By default (since 0.3.0) that is the drift velocity of its own E and B (section 7). With `AsterX::resistive_excised_drift_vw` = 0 it is zero, or the velocity of `Con2PrimFactory::vwlim_BH`.
 
 ## 3. Stiffness continuation
 
@@ -198,7 +198,7 @@ This is the smallest admissible energy plus a margin: the internal energy of the
 
 The numbers of cells and the energies in the torus rows are from the log. They are upper bounds, because the log of 0.2.2 and earlier, with which these runs were made, includes covered coarse cells (section 11).
 
-**Why it acts next to an excised region, and what the code does against it.** Up to 0.2.3, and later with `AsterX::resistive_excised_drift_vw` = 0, an excised cell is at rest if `Con2PrimFactory::vwlim_BH` = 0. At high conductivity Ohm's law then takes its E to about zero while its B stays, and the evolved cell beside it sees a jump of E that no physics made. The flux across that jump drains the evolved cell until its recovery fails, and the clamp refills it, step after step. After 0.2.3 an excised cell keeps its fixed density and pressure but takes the velocity
+**Why it acts next to an excised region, and what the code does against it.** Up to 0.2.3, and later with `AsterX::resistive_excised_drift_vw` = 0, an excised cell is at rest if `Con2PrimFactory::vwlim_BH` = 0. At high conductivity Ohm's law then takes its E to about zero while its B stays, and the evolved cell beside it sees a jump of E that no physics made. The flux across that jump drains the evolved cell until its recovery fails, and the clamp refills it, step after step. By default, since 0.3.0, an excised cell keeps its fixed density and pressure but takes the velocity
 
     v = E x B / B^2,   with |v| at most u_max / sqrt(1 + u_max^2)
 
