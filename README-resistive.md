@@ -88,7 +88,7 @@ New settings:
 
 - `ODESolvers::method = "ARK436L2SA"`, a fourth-order integrator, for fourth-order runs on a uniform grid. `IMEX32L` remains recommended for second-order runs, and `IMEX42L` stays available through 0.x.
 - 0.2.0 also added four fourth-order settings for the metric, the sources and the outer ghost zones. 0.2.2 removed them: a resistive run with `AsterX::use_ho_fv = yes` always uses the fourth-order forms, and every other run the second-order ones.
-- `ODESolvers::imex_stage_base_poststep = "auto"`, the new default: `"light"` on a fixed spacetime, `"full"` where the spacetime evolves.
+- `ODESolvers::imex_stage_base_poststep = "light"`, for resistive runs on a fixed spacetime only. After 0.2.3 no setting is needed: the new default, `"auto"`, takes the lighter update by itself where it is possible, and never where the spacetime evolves (CHANGELOG-resistive.md, "Unreleased").
 
 Check earlier results if they come from one of these runs:
 
@@ -135,7 +135,7 @@ What still does not work is under "Known limits in brief" below.
 | Electric field that evolves in the excised cells of a black hole, on by default (after 0.2.3) | `AsterX::resistive_excised_drift_vw` | METHODS-resistive.md, section 7 |
 | Evolving spacetime with Z4cow (SpacetimeX fork) | `Z4cow::set_initial_lapse_to_W` | CHANGELOG-resistive.md |
 | Fourth-order metric interpolation, sources and outer ghost zones in resistive runs with the fourth-order option | `AsterX::use_ho_fv` | CHANGELOG-resistive.md |
-| Lighter updates around each implicit stage on a fixed spacetime, on by default | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
+| Lighter updates around each implicit stage on a fixed spacetime, on by default (after 0.2.3) | `ODESolvers::imex_stage_base_poststep` | CHANGELOG-resistive.md |
 | Diagnostics of each implicit stage solve, off by default | `AsterX::debug_mode` | CHANGELOG-resistive.md |
 
 ## Status and evidence

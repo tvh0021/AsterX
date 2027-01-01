@@ -127,7 +127,7 @@ With `AsterX::use_ho_fv = yes` the code evolves cell averages but solves the sta
 The solve gives the change of the point value of E in each cell. The formula above turns these changes into the change of the cell averages. This works only if it undoes exactly what the earlier conversion from averages to point values did, and next to an outer boundary that conversion read the ghost cells. The ghost cell therefore needs the change that the same solve gives there:
 
 - **Periodic faces and faces with a CarpetX boundary condition** get it from the synchronisation.
-- **Faces where a scheduled routine fills the ghost cells** have no such source. There the code runs the same solve in the first layer of ghost cells (`AsterX_Resistive_ImplicitStep_SolveGhosts`).
+- **Faces where a scheduled routine fills the ghost cells** have no such source. There the code runs the same solve in the ghost cells too, in the same routine (`AsterX_Resistive_ImplicitStep_Solve`).
 
 Up to v0.2.1 the change was extrapolated from the interior at the second kind of face. A part of an error in the last cell then stayed behind: about 0.15 of it next to one such face, and where two such faces meet about 0.3 of an error that is uniform along the edge and about 0.4 of one that varies along it. `IMEX42L` and `ARK436L2SA` multiply what stays behind by about sigma times the time step in the next step, so such runs stopped within a few steps when that product was large.
 
@@ -268,6 +268,7 @@ To see a stop coming, read the `RESISTIVE-STREAK` lines: `max` is the longest st
 | `RESISTIVE-REPAIR`, `RESISTIVE-REPAIR-REGRID`, `RESISTIVE-REPAIR-RESTRICT` | when a cell is reset at the end of a step, after a regrid, after restriction | `n_reset` and the changes `dD`, `dT` and `dS` of the stored D, tau and S in evolved cells; `n_reset_covered`, `dD_covered` and `dT_covered` for coarse cells that a finer level covers |
 | `RESISTIVE-CAP`, `RESISTIVE-CAP-REGRID`, `RESISTIVE-CAP-RESTRICT` | with a cap on: every step; after a regrid or restriction only if a cell was capped | `n_cap`, `dD`, `dT`, `dS` for recovered cells. The same with `_reset` for cells that took the capped drift state in place of the atmosphere at rest; there the amounts are the difference between these two states |
 | `RESISTIVE-NOTE-CAPS-OFF` | once at the start of a run | both caps are off |
+| `RESISTIVE-EXCISED-DRIFT` | once at the start of a run or restart, with `AsterX::excise = yes` and a speed limit above 0 | the largest W v of the excised cells (section 7) |
 | `RESISTIVE-FAIL-STREAK` | stops the run | section 10 |
 | `RESISTIVE-RECOVERY-FAILED` | stops the run after a stage, a step, a regrid or restriction, only with `resistive_imp_fallback = "abort"` | number of cells that failed the solve or the recovery |
 | `RESISTIVE-STAGEDIAG` | before each implicit solve, with `AsterX::debug_mode = yes` | distance of E from the ideal field, and the number of stage bases that fail the pre-check of section 2 |

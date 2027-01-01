@@ -15,7 +15,7 @@ The equations of the implicit solve and the repair at the end of a step are in M
 | IMEX | Implicit-explicit Runge-Kutta integrator. The conduction current is implicit, all else explicit |
 | stage base, E_* | The state that the explicit part of a stage hands to the implicit solve, and its electric field |
 | frozen-velocity field | The closed-form E that solves Ohm's law in a stage for a given velocity (`efield_fixed_velocity`) |
-| implicit hook, stage solve | The solve for E and the primitives in one stage (`AsterX_Resistive_ImplicitStep`, `stage_solve`) |
+| implicit hook, stage solve | The solve for E and the primitives in one stage (`AsterX_Resistive_ImplicitStep_Solve`, `stage_solve`) |
 | pre-check | Test that the stage base can hold a fluid at all, before the solve starts |
 | seed | Velocity that the solve starts from |
 | rung | Which attempt of the solve succeeded (`res.rung`): 0 Newton from the current velocity, 1 Newton from the ideal-MHD velocity, 2 stiffness continuation, -1 none |
