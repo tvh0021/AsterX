@@ -91,7 +91,7 @@ CCTK_REAL dtemp_thresh "For activating LOflag when EOS gradients are high" STEER
   0:* :: "Larger than zero"
 } 0.05
 
-CCTK_REAL loworder_rho_thresh "Set low-order flag to 0 below density threshold" STEERABLE=always
+CCTK_REAL loworder_rho_thresh "Set low-order flag to 1 below density threshold" STEERABLE=always
 {
   0:* :: "Larger than zero"
 } 0.0
